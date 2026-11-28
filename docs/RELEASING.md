@@ -39,7 +39,7 @@ How to cut a release and publish to both the VS Code Marketplace and Open VSX. T
 
 Everything below this point is the manual token path. It remains the fallback if a workflow publish fails, and it is how every release went out before this workflow existed.
 
-> ⚠️ **The Marketplace PAT path ends on 2027-01-27.** Microsoft retires global Azure DevOps PATs that day ([announcement](https://devblogs.microsoft.com/devops/retirement-of-global-personal-access-tokens-in-azure-devops/); on 2026-10-23 it was postponed from 2026-12-01, which some Microsoft pages still show), and the Marketplace token has to be global (**All accessible organizations**; an org-scoped token fails with a 401, as noted below). After that date the manual Marketplace path stops working. Trusted publishing is then the only route unless the publisher moves to an organizational Entra tenant. Open VSX tokens are unaffected.
+> ⚠️ **The Marketplace PAT path ends on 2027-01-27.** Microsoft retires global Azure DevOps PATs that day ([announcement](https://devblogs.microsoft.com/devops/retirement-of-global-personal-access-tokens-in-azure-devops/); on 2026-10-23 it was postponed from 2026-12-01, which some Microsoft pages still show), and the Marketplace token has to be global (**All accessible organizations**; an org-scoped token fails with a 401, as noted below). After that date the manual Marketplace path stops working. Trusted publishing is then the only Marketplace route unless the publisher moves to an organizational Entra tenant. Open VSX tokens are unaffected, and so is its manual path.
 
 ### VS Code Marketplace (publisher `OwenPKent`)
 
@@ -208,7 +208,7 @@ git merge-base --is-ancestor v<version> origin/main && echo "on main"
 git show v<version>:package.json | rg '"version"'
 ```
 
-Only when the mismatch is confirmed, or a re-run cannot fix the failure, nothing has been published and the fix is forward: the tag is protected, so never move or delete it. Pick the next free patch version before preparing the replacement release commit. The ordinary `npm version patch` can land on the mistaken tag itself, so check that the new tag is unused, on the remote and on both registries, and bump again if it is taken:
+Only when the mismatch is confirmed, which only a rejected tag in `build` can mean (nothing has been published then), is the fix forward: the tag is protected, so never move or delete it. For a failure in a later job that a re-run cannot fix, first check what is already public: the GitHub Release (`gh release view v<version> -R owenpkent/markcopy`) and the two live versions with the commands below. If one registry already serves the version and the other does not, do not bump: publish the same verified file to the other one with the [token fallback](#token-fallback-when-trusted-publishing-is-refused). Cut a new patch only when neither registry has the version. Pick the next free patch version before preparing the replacement release commit. The ordinary `npm version patch` can land on the mistaken tag itself, so check that the new tag is unused, on the remote and on both registries, and bump again if it is taken:
 
 ```bash
 git ls-remote --tags origin v<new>                     # no output means free
@@ -216,19 +216,37 @@ npx vsce show OwenPKent.markcopy                       # the live Marketplace ve
 curl -s https://open-vsx.org/api/OwenPKent/markcopy    # the live Open VSX version (.version)
 ```
 
-Then cut it through Phase 1 and tag that.
+Then cut it through Phase 1 and tag that. Commands for the live versions are the same ones used here and in the fallback.
 
 ##### Token fallback when trusted publishing is refused
 
-The first tagged release is the first test of the Marketplace policy (see the warning in [section c](#c-marketplace-trusted-publishing-policy)). If a publish job is refused and a re-run cannot fix it, publish the run's own attested file with tokens. Needs `github-release` green (re-run it first if not), so the GitHub Release holds the same bytes, and the [2027-01-27 Marketplace token retirement](#manual-fallback-tokens) not yet passed. Work from the main checkout, where `.env` lives, in Git Bash. **Stop at the first command that fails; do not continue or work around it.**
+The first tagged release is the first test of the Marketplace policy (see the warning in [section c](#c-marketplace-trusted-publishing-policy)). If a publish job is refused and a re-run cannot fix it, publish the file on the GitHub Release for the tag with tokens. The release is the single source: it is what `github-release` verified against the attested build, and what users download. If no release exists for the tag yet, this is not the route: re-run `github-release` first.
 
-1. Start strict and load the tokens (see [Publishing secrets](#publishing-secrets-env)), so no command carries a credential on its command line: `set -euo pipefail; set -a; source .env; set +a`
-2. Make a new empty directory and find the run: `dir=$(mktemp -d)` and `gh run list -R owenpkent/markcopy -w release.yml -b v<version> --json databaseId,conclusion`.
-3. Download the artifact once: `gh run download <run-id> -R owenpkent/markcopy -n markcopy-vsix -D "$dir"`.
-4. Verify the checksum against the artifact's own file: `(cd "$dir" && sha256sum --check markcopy-<version>.vsix.sha256)`.
-5. Verify the attestation: `gh attestation verify "$dir/markcopy-<version>.vsix" -R owenpkent/markcopy`.
-6. Publish that file to each registry still missing the version, and only those: `npx vsce publish --packagePath "$dir/markcopy-<version>.vsix"` and `npx ovsx publish "$dir/markcopy-<version>.vsix"`.
-7. Verify both registries as in step 5 of the primary path, then delete `$dir`.
+Publish only to a registry still missing the version. The Marketplace route needs a token and stops on [2027-01-27](#manual-fallback-tokens), when Microsoft retires global PATs; after that date `publish-marketplace` has only trusted publishing. Open VSX tokens are unaffected, so an Open VSX-only recovery stays available.
+
+Work from the main checkout, where `.env` lives, in Git Bash. A failed command inside a `( ... )` group ends only that group, not your shell, so the path to the verified file survives for a retry. Do not run `set -e` in your own shell.
+
+1. Make a fixed, new, empty directory and keep its path (a retry reuses it; `mkdir` fails if it already exists, so remove an old one first): `dir=$HOME/markcopy-<version>-fallback; mkdir "$dir"; echo "$dir"`
+2. Download and verify in one group. It stops at the first failing command and prints `STOP` if anything fails. Do not publish after a `STOP`:
+   ```bash
+   (
+     set -euo pipefail
+     gh release download v<version> -R owenpkent/markcopy --dir "$dir"
+     cd "$dir"
+     sha256sum --check markcopy-<version>.vsix.sha256
+     gh attestation verify markcopy-<version>.vsix -R owenpkent/markcopy
+     want="sha256:$(sha256sum markcopy-<version>.vsix | cut -d' ' -f1)"
+     got="$(gh release view v<version> -R owenpkent/markcopy --json assets --jq '.assets[] | select(.name == "markcopy-<version>.vsix") | .digest')"
+     [ "$want" = "$got" ]
+   ) && echo "VERIFIED: $dir" || echo "STOP: verification failed"
+   ```
+3. Publish the verified file, one registry per group, each loading the tokens itself (see [Publishing secrets](#publishing-secrets-env)) so no command carries a credential on its command line:
+   ```bash
+   ( set -euo pipefail; set -a; source .env; set +a; npx vsce publish --packagePath "$dir/markcopy-<version>.vsix" )   # Marketplace, before 2027-01-27
+   ( set -euo pipefail; set -a; source .env; set +a; npx ovsx publish "$dir/markcopy-<version>.vsix" )                  # Open VSX
+   ```
+4. If a shell closes and you need to retry, run `dir=$HOME/markcopy-<version>-fallback` again and repeat step 3 on the same file. If you are unsure the file is intact, repeat the `sha256sum --check` and `gh attestation verify` lines from step 2 in `$dir` first.
+5. Verify both registries as in step 5 of the primary path, then delete `$dir`.
 
 #### Smoke-testing the file
 
