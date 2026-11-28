@@ -29,7 +29,7 @@ How to cut a release and publish to both the VS Code Marketplace and Open VSX. T
 2. Add a policy: a name (`markcopy-release`), repository owner `owenpkent`, repository `markcopy`, workflow file `release.yml`, environment `release`.
 3. Save. The job needs `id-token: write` (it has it) and runs `npx @vscode/vsce publish --oidc`; see [Publishing extensions](https://code.visualstudio.com/api/working-with-extensions/publishing-extension).
 
-> **A personal Microsoft account publisher works.** `OwenPKent` is owned by a personal Microsoft account; its **Trusted Publishing** page accepted the policy, and v1.9.0 published through it on 2026-11-28. If a later publish is refused, follow [When a job fails](#when-a-job-fails) and, if the Marketplace is the registry missing the version, the [token fallback](#token-fallback-when-trusted-publishing-is-refused), which publishes the verified release file and never rebuilds.
+> **A personal Microsoft account publisher works.** `OwenPKent` is owned by a personal Microsoft account; its **Trusted Publishing** page accepted the policy, and v1.9.0 published through it on 2026-11-28. If a later publish is refused, follow [When a job fails](#when-a-job-fails) and, if the Marketplace is the registry missing the version, the [token fallback](#token-fallback-when-trusted-publishing-is-refused) before 2027-01-27 (it publishes the verified release file and never rebuilds). After that date the Marketplace has no token route: fix trusted publishing and re-run, as [When a job fails](#when-a-job-fails) says.
 
 ### d. Open VSX trusted publisher
 
