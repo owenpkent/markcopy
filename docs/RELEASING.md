@@ -29,7 +29,7 @@ How to cut a release and publish to both the VS Code Marketplace and Open VSX. T
 2. Add a policy: a name (`markcopy-release`), repository owner `owenpkent`, repository `markcopy`, workflow file `release.yml`, environment `release`.
 3. Save. The job needs `id-token: write` (it has it) and runs `npx @vscode/vsce publish --oidc`; see [Publishing extensions](https://code.visualstudio.com/api/working-with-extensions/publishing-extension).
 
-> **A personal Microsoft account publisher works.** `OwenPKent` is owned by a personal Microsoft account; its **Trusted Publishing** page accepted the policy, and v1.9.0 published through it on 2026-11-28. If a later publish is refused, use the [manual fallback](#manual-fallback-tokens) below for that release.
+> **A personal Microsoft account publisher works.** `OwenPKent` is owned by a personal Microsoft account; its **Trusted Publishing** page accepted the policy, and v1.9.0 published through it on 2026-11-28. If a later publish is refused, follow [When a job fails](#when-a-job-fails) and, if the Marketplace is the registry missing the version, the [token fallback](#token-fallback-when-trusted-publishing-is-refused), which publishes the verified release file and never rebuilds.
 
 ### d. Open VSX trusted publisher
 
@@ -404,5 +404,5 @@ The first `npm run vsix` for 0.16.0 failed because the local `node_modules` pred
 
 - Packaging from source runs `vscode:prepublish`, which invokes `npm run package` to make a production build. Publishing an existing `.vsix` skips rebuilding and uploads that artifact; the release steps above use this path for both registries.
 - The Marketplace signs every extension server-side on publish, and VS Code checks that signature on install. Open VSX signing was not confirmed when this was written (2026-11-24). Neither registry offers a publisher-managed signing key.
-- Both registries require a token for this MSA-owned publisher: a Marketplace **PAT** for VS Code and an **Open VSX token** for Open VSX. Keep both out of git via a local `.env` (see [Publishing secrets](#publishing-secrets-env)); `.env` is gitignored and `.vscodeignore` keeps it out of the `.vsix`.
+- Tokens are needed only for manual publication (the token fallback and the first-time setup): a Marketplace **PAT** for VS Code and an **Open VSX token** for Open VSX. The normal tagged release uses trusted publishing on both registries and needs neither (v1.9.0 did, 2026-11-28). Keep both out of git via a local `.env` (see [Publishing secrets](#publishing-secrets-env)); `.env` is gitignored and `.vscodeignore` keeps it out of the `.vsix`.
 - The Entra ID path (`--azure-credential`) would require moving the publisher to an organizational Entra tenant with a service principal added as a publisher member, and was not worth it for a solo publisher. The release workflow uses the Marketplace's own Trusted Publishing instead, which needs no tenant; v1.9.0 confirmed that a personal-account publisher can use it.
