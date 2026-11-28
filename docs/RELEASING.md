@@ -188,18 +188,35 @@ Needs the [one-time setup](#one-time-setup-automated-release-github-actions) don
 
 Start from the job that failed on the run page; this table is the only entry point.
 
-| Failed job                                 | Go to                                                                       |
-| ------------------------------------------ | --------------------------------------------------------------------------- |
-| `build`, at the tag or `main` check        | [The tag is wrong](#the-tag-is-wrong): fix the version or tag in Phase 1    |
-| `build`, at any other step                 | [The build failed on an eligible tag](#the-build-failed-on-an-eligible-tag) |
-| `github-release`                           | [`github-release` failed](#github-release-failed)                           |
-| `publish-marketplace` or `publish-openvsx` | [A registry job failed](#a-registry-job-failed)                             |
+| Failed job                                            | Go to                                                                       |
+| ----------------------------------------------------- | --------------------------------------------------------------------------- |
+| `build`, tag or `main` check rejected the tag         | [The tag is wrong](#the-tag-is-wrong): fix the version or tag in Phase 1    |
+| `build`, the check itself could not run (fetch error) | Click **Re-run failed jobs**; the tag is fine                               |
+| `build`, at any other step                            | [The build failed on an eligible tag](#the-build-failed-on-an-eligible-tag) |
+| `github-release`                                      | [`github-release` failed](#github-release-failed)                           |
+| `publish-marketplace` or `publish-openvsx`            | [A registry job failed](#a-registry-job-failed)                             |
 
 Never package again for a tag whose `build` job succeeded: a local build is different bytes from the attested ones.
 
 ##### The tag is wrong
 
-The `build` job fails the tag or `main` check when the tag differs from `package.json`'s version, or the tagged commit has not reached `main` (for example the tag was cut before the release pull request merged). Nothing was published. The tag is protected, so never move or delete it. Fix forward: cut a new patch version through Phase 1 and tag that.
+The `build` job rejects a tag when it differs from `package.json`'s version (the log says `does not match`), or when its commit is not on `main` (`is not on origin/main`), for example because the tag was cut before the release pull request merged. A fetch or network error in that step is not a rejection: re-run the job instead. Before concluding the tag is wrong, re-check locally:
+
+```bash
+git fetch --tags origin
+git merge-base --is-ancestor v<version> origin/main && echo "on main"
+git show v<version>:package.json | rg '"version"'
+```
+
+Only when the mismatch is confirmed, nothing has been published and the fix is forward: the tag is protected, so never move or delete it. Pick the next free patch version before preparing the replacement release commit. The ordinary `npm version patch` can land on the mistaken tag itself, so check that the new tag is unused, on the remote and on both registries, and bump again if it is taken:
+
+```bash
+git ls-remote --tags origin v<new>                     # no output means free
+npx vsce show OwenPKent.markcopy                       # the live Marketplace version
+curl -s https://open-vsx.org/api/OwenPKent/markcopy    # the live Open VSX version (.version)
+```
+
+Then cut it through Phase 1 and tag that.
 
 ##### The build failed on an eligible tag
 
@@ -211,13 +228,26 @@ The run holds the attested `.vsix` and checksum as the `markcopy-vsix` Actions a
 
 1. Click **Re-run failed jobs**. The job is safe to repeat: if a release for the tag exists, it first checks that the release is not a draft, holds only the two files this run built, and that each one present is byte-identical to this run's. Only then does it upload what is missing. Any conflict fails it with nothing changed. A draft left by an interrupted run fails with instructions to delete it (`gh release delete v<version>` keeps the tag) before the next re-run. Do not create the release by hand. Once it passes, carry on from step 2 of the primary path.
 2. Only if the run can no longer be re-run, download the artifact by the run's ID into a new directory and verify it (artifacts are kept 90 days by default, so do this promptly):
+
    ```bash
    gh run list -R owenpkent/markcopy -w release.yml -b v<version> --json databaseId,conclusion
    gh run download <run-id> -R owenpkent/markcopy -n markcopy-vsix -D release-recovery
    (cd release-recovery && sha256sum --check markcopy-<version>.vsix.sha256)
    gh attestation verify release-recovery/markcopy-<version>.vsix -R owenpkent/markcopy
    ```
-   Smoke-test that file. Then go to [A registry job failed](#a-registry-job-failed), do its step 2 (load the credentials) and step 4 (publish `release-recovery/markcopy-<version>.vsix`), and skip its step 3: the file is already downloaded and verified. The GitHub Release stays missing; say so in the changelog or an issue rather than creating it by hand.
+
+   Next, establish the state of the GitHub Release for the tag before publishing anything:
+
+   ```bash
+   gh release view v<version> -R owenpkent/markcopy --json isDraft,assets --jq '{isDraft, assets: [.assets[] | {name, digest}]}'
+   sha256sum release-recovery/markcopy-<version>.vsix
+   ```
+
+   - **No release exists** (the command says `release not found`): carry on.
+   - **A release exists** and its `.vsix` digest equals the `sha256sum` above, with no other `.vsix` on it: carry on. If it is a draft, stop and delete the draft first (`gh release delete v<version>` keeps the tag).
+   - **Its `.vsix` digest differs, an extra `.vsix` is there, or the command fails for any other reason**: stop and investigate. Do not publish: the release would serve different bytes for the same version.
+
+   Smoke-test the verified file. Then go to [A registry job failed](#a-registry-job-failed), do its step 2 (load the credentials) and step 4 (publish `release-recovery/markcopy-<version>.vsix`), and skip its step 3: the file is already downloaded and verified. The GitHub Release stays missing if there was none; say so in an issue rather than creating it by hand.
 
 ##### A registry job failed
 
@@ -238,7 +268,19 @@ The first tagged release is also the first test of the Marketplace policy (see t
 
 #### Manual fallback
 
-These are the steps used up to 1.8.0. Use them only when `build` failed on an eligible tag and could not be re-run to success, as routed from [When a job fails](#when-a-job-fails). Confirm first that the tag matches `package.json` and its commit is on `main` (`git merge-base --is-ancestor <tag> origin/main`); the manual steps do not check. A release made this way has no checksum file or attestation.
+Rule: if a build exists for the tag at all (the run's `markcopy-vsix` artifact or an asset on the GitHub Release), publish exactly that file, verified (`gh attestation verify` plus the recorded SHA-256, or for an older release the asset digest from `gh release view v<version> --json assets --jq '.assets[] | {name, digest}'`), and never package again: see [When a job fails](#when-a-job-fails). Package by hand only when no build exists for the tag, and only from a clean checkout of the tag itself, never from `main` or your working tree: a later `main` can carry the same version number with different code. It has no checksum file or attestation.
+
+```bash
+git fetch --tags origin
+git worktree add ../markcopy-release v<version>
+cd ../markcopy-release
+git merge-base --is-ancestor HEAD origin/main && echo "on main"
+node -p "require('./package.json').version"     # must equal <version>
+git rev-parse HEAD v<version>^{commit}          # the two lines must match
+npm ci
+```
+
+Run the steps below from that directory, and remove it afterwards (`git worktree remove ../markcopy-release`).
 
 7. Package and smoke-test:
 
