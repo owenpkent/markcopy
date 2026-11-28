@@ -186,30 +186,38 @@ Needs the [one-time setup](#one-time-setup-automated-release-github-actions) don
 
 #### When a job fails
 
-Start from the job that failed on the run page. Exactly one of these applies, and the rule for all of them is the same: never package again for a tag whose build job succeeded, because a local build is different bytes from the attested ones.
+Start from the job that failed on the run page; this table is the only entry point.
 
-| Failed job                                 | Go to                                                              |
-| ------------------------------------------ | ------------------------------------------------------------------ |
-| `build`                                    | [Manual fallback](#manual-fallback): there is no attested artifact |
-| `github-release`                           | [`github-release` failed](#github-release-failed)                  |
-| `publish-marketplace` or `publish-openvsx` | [A registry job failed](#a-registry-job-failed)                    |
+| Failed job                                 | Go to                                                                       |
+| ------------------------------------------ | --------------------------------------------------------------------------- |
+| `build`, at the tag or `main` check        | [The tag is wrong](#the-tag-is-wrong): fix the version or tag in Phase 1    |
+| `build`, at any other step                 | [The build failed on an eligible tag](#the-build-failed-on-an-eligible-tag) |
+| `github-release`                           | [`github-release` failed](#github-release-failed)                           |
+| `publish-marketplace` or `publish-openvsx` | [A registry job failed](#a-registry-job-failed)                             |
 
-Whichever it is, **Re-run failed jobs** comes first. `github-release` is safe to re-run: if a release for the tag exists, it checks that every asset is byte-identical to this run's artifact, uploads any that are missing, and succeeds; if an asset differs, it fails and touches nothing. So a release you created by hand from the attested artifact does not block a re-run.
+Never package again for a tag whose `build` job succeeded: a local build is different bytes from the attested ones.
+
+##### The tag is wrong
+
+The `build` job fails the tag or `main` check when the tag differs from `package.json`'s version, or the tagged commit has not reached `main` (for example the tag was cut before the release pull request merged). Nothing was published. The tag is protected, so never move or delete it. Fix forward: cut a new patch version through Phase 1 and tag that.
+
+##### The build failed on an eligible tag
+
+Only when the tag matched and its commit is on `main`, but `build` failed for another reason (for example `npm ci` or packaging), click **Re-run failed jobs** first. If it keeps failing, use the [manual fallback](#manual-fallback) for that tag.
 
 ##### `github-release` failed
 
 The run holds the attested `.vsix` and checksum as the `markcopy-vsix` Actions artifact, and both registry jobs were skipped.
 
-1. Click **Re-run failed jobs**. Then carry on from step 2 of the primary path.
-2. If the re-run keeps failing, find out why from its log. If it says an asset differs, someone replaced a release asset: stop and investigate, do not publish. Otherwise, download the artifact by the run's ID and verify it (artifacts are kept 90 days by default, so do this promptly):
+1. Click **Re-run failed jobs**. The job is safe to repeat: if a release for the tag exists, it first checks that the release is not a draft, holds only the two files this run built, and that each one present is byte-identical to this run's. Only then does it upload what is missing. Any conflict fails it with nothing changed. A draft left by an interrupted run fails with instructions to delete it (`gh release delete v<version>` keeps the tag) before the next re-run. Do not create the release by hand. Once it passes, carry on from step 2 of the primary path.
+2. Only if the run can no longer be re-run, download the artifact by the run's ID into a new directory and verify it (artifacts are kept 90 days by default, so do this promptly):
    ```bash
    gh run list -R owenpkent/markcopy -w release.yml -b v<version> --json databaseId,conclusion
    gh run download <run-id> -R owenpkent/markcopy -n markcopy-vsix -D release-recovery
    (cd release-recovery && sha256sum --check markcopy-<version>.vsix.sha256)
    gh attestation verify release-recovery/markcopy-<version>.vsix -R owenpkent/markcopy
    ```
-3. Create the release from those verified files, with the version's CHANGELOG section as notes, as in [step 11](#manual-fallback): `gh release create v<version> release-recovery/markcopy-<version>.vsix release-recovery/markcopy-<version>.vsix.sha256 --notes-file notes.md`. Smoke-test that file.
-4. Click **Re-run failed jobs** again. `github-release` now finds the release, confirms the assets match and succeeds, and both registry jobs reach the approval gate. Only if the run can no longer be re-run, publish the verified file by hand as in step 3 and 4 of the next section.
+   Smoke-test that file. Then go to [A registry job failed](#a-registry-job-failed), do its step 2 (load the credentials) and step 4 (publish `release-recovery/markcopy-<version>.vsix`), and skip its step 3: the file is already downloaded and verified. The GitHub Release stays missing; say so in the changelog or an issue rather than creating it by hand.
 
 ##### A registry job failed
 
@@ -217,7 +225,7 @@ The run holds the attested `.vsix` and checksum as the `markcopy-vsix` Actions a
 
 1. Click **Re-run failed jobs**. It reuses the same artifact and re-runs only the failed registry job (it waits for approval again).
 2. If that cannot work (for example the trusted publisher was refused again), work from the repository root, where `.env` lives, and stay there. First load the tokens as in [Publishing secrets](#publishing-secrets-env), so no command carries a credential on its command line or in shell history. Both CLIs read them from the environment (`VSCE_PAT`, `OVSX_PAT`).
-3. Download the file from the existing GitHub Release once, into a clean directory, without changing into it, and verify it:
+3. Unless `release-recovery` already holds the verified file (from [`github-release` failed](#github-release-failed)), download it from the existing GitHub Release once, into a new directory, without changing into it, and verify it:
    ```bash
    gh release download v<version> -R owenpkent/markcopy -D release-recovery
    (cd release-recovery && sha256sum --check markcopy-<version>.vsix.sha256)
@@ -230,7 +238,7 @@ The first tagged release is also the first test of the Marketplace policy (see t
 
 #### Manual fallback
 
-These are the steps used up to 1.8.0. Use them only for a release that has no built artifact, for example if the workflow's build job itself failed. If the run holds the `markcopy-vsix` artifact, use [`github-release` failed](#github-release-failed); if the GitHub Release exists, use [A registry job failed](#a-registry-job-failed). A release made this way has no checksum file or attestation.
+These are the steps used up to 1.8.0. Use them only when `build` failed on an eligible tag and could not be re-run to success, as routed from [When a job fails](#when-a-job-fails). Confirm first that the tag matches `package.json` and its commit is on `main` (`git merge-base --is-ancestor <tag> origin/main`); the manual steps do not check. A release made this way has no checksum file or attestation.
 
 7. Package and smoke-test:
 

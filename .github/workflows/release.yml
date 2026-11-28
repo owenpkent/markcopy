@@ -129,28 +129,45 @@ jobs:
           fi
           # The downloaded files must be the ones the build recorded.
           (cd dist-release && sha256sum --check ./*.vsix.sha256)
-          # A re-run after a failure, or a release made by hand from the
-          # attested artifact, leaves a release for this tag. Accept it only if
-          # every asset matches this run's bytes; add any that are missing.
+          # A re-run after a failure leaves a release for this tag. Verify
+          # everything already on it before changing anything: it must be
+          # published (not a draft), hold no asset this run did not build, and
+          # every asset it holds must be byte-identical to this run's file.
+          # Only then upload what is missing.
           if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "Release $TAG exists; checking its assets against this run's artifact."
+            echo "Release $TAG exists; checking it against this run's artifact."
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "true" ]; then
+              echo "Release $TAG is a draft, left by an interrupted run. Delete the draft (gh release delete $TAG, which keeps the tag) and re-run this job." >&2
+              exit 1
+            fi
             existing="$(mktemp -d)"
+            missing=()
+            while IFS= read -r name; do
+              [ -e "dist-release/$name" ] || {
+                echo "Release $TAG has $name, which this run did not build. Not touching the release." >&2
+                exit 1
+              }
+            done < <(gh release view "$TAG" --json assets --jq '.assets[].name')
             for f in dist-release/*; do
               name="$(basename "$f")"
-              if gh release download "$TAG" --pattern "$name" --dir "$existing" 2> /dev/null; then
+              if gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qxF "$name"; then
+                gh release download "$TAG" --pattern "$name" --dir "$existing"
                 if ! cmp -s "$f" "$existing/$name"; then
-                  echo "Release $TAG already has $name with different bytes than this run built. Not touching it." >&2
+                  echo "Release $TAG has $name with different bytes than this run built. Not touching the release." >&2
                   exit 1
                 fi
                 echo "$name matches."
               else
-                echo "$name is missing from the release; uploading it."
-                gh release upload "$TAG" "$f"
+                missing+=("$f")
               fi
+            done
+            for f in "${missing[@]}"; do
+              echo "$(basename "$f") is missing from the release; uploading it."
+              gh release upload "$TAG" "$f"
             done
           else
             gh release create "$TAG" dist-release/*.vsix dist-release/*.vsix.sha256 \
-              --verify-tag --title "$TAG" --notes-file notes.md
+              --verify-tag --draft=false --title "$TAG" --notes-file notes.md
           fi
 
   publish-marketplace:
