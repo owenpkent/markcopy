@@ -66,7 +66,14 @@ build emits one KaTeX chunk instead of two. Remove this override when Mermaid's 
 
 ## Verifying a release
 
-Releases built by the `release.yml` workflow from the tagged commit carry a build provenance attestation on the `.vsix` (signed by GitHub's Sigstore, naming the workflow and commit that built it) and a `markcopy-<version>.vsix.sha256` file beside it. Earlier releases (up to 1.8.0) and any release cut by hand under the manual fallback were packaged on the maintainer's machine and uploaded as the `.vsix` alone: they have no checksum file and no attestation, so neither command below can verify them. The only check for those is the Marketplace and Open VSX listing for the same version. To check a workflow-built download:
+Releases built by the `release.yml` workflow from the tagged commit carry a build provenance attestation on the `.vsix` (signed by GitHub's Sigstore, naming the workflow and commit that built it) and a `markcopy-<version>.vsix.sha256` file beside it. Earlier releases (up to 1.8.0) and any release cut by hand under the manual fallback were packaged on the maintainer's machine and uploaded as the `.vsix` alone: they have no checksum file and no attestation, so neither command below can verify them. GitHub does record a SHA-256 digest for each release asset, so a download of any of them can still be compared with that:
+
+```bash
+gh release view v<version> -R owenpkent/markcopy --json assets --jq '.assets[] | {name, digest}'
+sha256sum markcopy-<version>.vsix
+```
+
+The two hashes should be equal. This shows your file is the one GitHub stored for that release. It is not build provenance: it does not say what commit or machine built it, and anyone who could replace the asset on GitHub could replace its digest. (Checked read-only against v1.8.0, which returns `sha256:caebfc67...`.) A release with no `digest` (v0.1.0 has no VSIX at all) cannot be checked this way. To check a workflow-built download:
 
 ```bash
 gh attestation verify markcopy-<version>.vsix -R owenpkent/markcopy

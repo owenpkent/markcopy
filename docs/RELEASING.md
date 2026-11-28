@@ -175,7 +175,7 @@ Needs the [one-time setup](#one-time-setup-automated-release-github-actions) don
    ```
    Use `"$check/markcopy-<version>.vsix"` for the smoke test below, and `rm -r "$check"` when done.
 3. Run the packaged-extension smoke check from [step 7](#manual-fallback) on that file: install it into a throwaway profile, open a Markdown file, a CSV, and a PDF with the same flags, and confirm the preview, a couple of copy actions, one CSV cell edit, and light/dark. If anything is wrong, do not approve: reject the deployment and fix forward with a new version.
-4. Open the run and, when `publish-marketplace` and `publish-openvsx` show **Waiting**, click **Review deployments**, tick `release`, and **Approve and deploy**. One approval releases both. The two jobs are independent, so one registry failing does not stop the other; if one fails, see [A registry publish failed](#a-registry-publish-failed).
+4. Open the run and, when `publish-marketplace` and `publish-openvsx` show **Waiting**, click **Review deployments**, tick `release`, and **Approve and deploy**. One approval releases both. The two jobs are independent, so one registry failing does not stop the other; if one fails, see [A registry job failed](#a-registry-job-failed).
 5. Verify both registries:
    ```bash
    npx vsce show OwenPKent.markcopy
@@ -184,25 +184,38 @@ Needs the [one-time setup](#one-time-setup-automated-release-github-actions) don
    Registry lag and a flapping version are normal for a few minutes; see [Troubleshooting Phase 2](#troubleshooting-phase-2).
 6. Step 13 below (the security advisory) still applies after both registries show the version.
 
-#### The GitHub Release failed but the build succeeded
+#### When a job fails
 
-If `build` is green and `github-release` failed (creating the release or uploading its assets), the run already holds the attested `.vsix` and its checksum as the `markcopy-vsix` Actions artifact, and both registry jobs were skipped. Never package again for this tag: a local build is different bytes from the attested ones.
+Start from the job that failed on the run page. Exactly one of these applies, and the rule for all of them is the same: never package again for a tag whose build job succeeded, because a local build is different bytes from the attested ones.
 
-1. On the workflow run page, click **Re-run failed jobs**. It re-runs only `github-release`, reusing the same artifact, and the registry jobs then wait for approval as usual. Carry on from step 2 above.
-2. If the re-run keeps failing, create the release by hand from that same artifact. Find the run, download the artifact, and verify it (artifacts are kept 90 days by default, so do this promptly):
+| Failed job                                 | Go to                                                              |
+| ------------------------------------------ | ------------------------------------------------------------------ |
+| `build`                                    | [Manual fallback](#manual-fallback): there is no attested artifact |
+| `github-release`                           | [`github-release` failed](#github-release-failed)                  |
+| `publish-marketplace` or `publish-openvsx` | [A registry job failed](#a-registry-job-failed)                    |
+
+Whichever it is, **Re-run failed jobs** comes first. `github-release` is safe to re-run: if a release for the tag exists, it checks that every asset is byte-identical to this run's artifact, uploads any that are missing, and succeeds; if an asset differs, it fails and touches nothing. So a release you created by hand from the attested artifact does not block a re-run.
+
+##### `github-release` failed
+
+The run holds the attested `.vsix` and checksum as the `markcopy-vsix` Actions artifact, and both registry jobs were skipped.
+
+1. Click **Re-run failed jobs**. Then carry on from step 2 of the primary path.
+2. If the re-run keeps failing, find out why from its log. If it says an asset differs, someone replaced a release asset: stop and investigate, do not publish. Otherwise, download the artifact by the run's ID and verify it (artifacts are kept 90 days by default, so do this promptly):
    ```bash
    gh run list -R owenpkent/markcopy -w release.yml -b v<version> --json databaseId,conclusion
    gh run download <run-id> -R owenpkent/markcopy -n markcopy-vsix -D release-recovery
    (cd release-recovery && sha256sum --check markcopy-<version>.vsix.sha256)
    gh attestation verify release-recovery/markcopy-<version>.vsix -R owenpkent/markcopy
    ```
-3. Create the release with those verified files and the version's CHANGELOG section as notes, as in [step 11](#manual-fallback): `gh release create v<version> release-recovery/markcopy-<version>.vsix release-recovery/markcopy-<version>.vsix.sha256 --notes-file notes.md`. Smoke-test that file, then re-run the workflow's failed jobs again or approve the registry jobs if they are waiting. If the run can no longer be re-run, publish the verified file by hand as in the next section.
+3. Create the release from those verified files, with the version's CHANGELOG section as notes, as in [step 11](#manual-fallback): `gh release create v<version> release-recovery/markcopy-<version>.vsix release-recovery/markcopy-<version>.vsix.sha256 --notes-file notes.md`. Smoke-test that file.
+4. Click **Re-run failed jobs** again. `github-release` now finds the release, confirms the assets match and succeeds, and both registry jobs reach the approval gate. Only if the run can no longer be re-run, publish the verified file by hand as in step 3 and 4 of the next section.
 
-#### A registry publish failed
+##### A registry job failed
 
-This covers one registry failing or both. What decides the path is whether the GitHub Release already holds the attested `.vsix`. If it does, publish that file and nothing else. Never package again for a version whose release already exists: a local build is different bytes from the attested ones, even at the same commit.
+`github-release` succeeded, so the GitHub Release already holds the attested `.vsix`. One registry may already have the version; publish only to the one that failed. Never recreate the release.
 
-1. On the workflow run page, click **Re-run failed jobs**. It reuses the same artifact, so the same bytes go out, and it re-runs only the registries that failed.
+1. Click **Re-run failed jobs**. It reuses the same artifact and re-runs only the failed registry job (it waits for approval again).
 2. If that cannot work (for example the trusted publisher was refused again), work from the repository root, where `.env` lives, and stay there. First load the tokens as in [Publishing secrets](#publishing-secrets-env), so no command carries a credential on its command line or in shell history. Both CLIs read them from the environment (`VSCE_PAT`, `OVSX_PAT`).
 3. Download the file from the existing GitHub Release once, into a clean directory, without changing into it, and verify it:
    ```bash
@@ -211,13 +224,13 @@ This covers one registry failing or both. What decides the path is whether the G
    gh attestation verify release-recovery/markcopy-<version>.vsix -R owenpkent/markcopy
    ```
 4. Publish that verified file to each registry still missing the version, and only those. For the Marketplace: `npx vsce publish --packagePath release-recovery/markcopy-<version>.vsix`. For Open VSX: `npx ovsx publish release-recovery/markcopy-<version>.vsix`. Mind the [2027-01-27 Marketplace token retirement](#manual-fallback-tokens) above: after that date the Marketplace has no token route. Delete `release-recovery` afterwards.
-5. Verify both registries as in step 5 above.
+5. Verify both registries as in step 5 of the primary path.
 
-The first tagged release is also the first test of the Marketplace policy (see the warning in [section c](#c-marketplace-trusted-publishing-policy)). If it fails, the GitHub Release already exists, so follow [A registry publish failed](#a-registry-publish-failed) to publish that same `.vsix` by hand.
+The first tagged release is also the first test of the Marketplace policy (see the warning in [section c](#c-marketplace-trusted-publishing-policy)). If it fails, follow [A registry job failed](#a-registry-job-failed) to publish that same `.vsix` by hand.
 
 #### Manual fallback
 
-These are the steps used up to 1.8.0. Use them only for a release that has no built artifact, for example if the workflow's build job itself failed. If the run holds the `markcopy-vsix` artifact, use [The GitHub Release failed but the build succeeded](#the-github-release-failed-but-the-build-succeeded); if the GitHub Release exists, use [A registry publish failed](#a-registry-publish-failed). A release made this way has no checksum file or attestation.
+These are the steps used up to 1.8.0. Use them only for a release that has no built artifact, for example if the workflow's build job itself failed. If the run holds the `markcopy-vsix` artifact, use [`github-release` failed](#github-release-failed); if the GitHub Release exists, use [A registry job failed](#a-registry-job-failed). A release made this way has no checksum file or attestation.
 
 7. Package and smoke-test:
 
