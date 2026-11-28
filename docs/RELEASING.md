@@ -6,6 +6,8 @@ How to cut a release and publish to both the VS Code Marketplace and Open VSX. T
 
 [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs when a `vX.Y.Z` tag is pushed. It builds the `.vsix` once, records a build provenance attestation, attaches the file and its SHA-256 to a GitHub Release, and, after a reviewer approves the `release` environment, publishes that same file to the Marketplace and Open VSX with tokenless (OIDC) trusted publishing. It uses no secrets. Set up these four things once, before the first tagged release:
 
+**First run, v1.9.0 on 2026-11-28.** Sections a and b were set up through the GitHub API (the `release` environment with `owenpkent` as required reviewer and a `v*.*.*` tag rule; the `release tags` ruleset blocking deletion and force pushes). The `build` job took 25 s and `github-release` 8 s, both green; the release was published (not a draft) with the `.vsix` and its `.sha256`. `bash scripts/verify-release.sh 1.9.0 <new dir>` printed `VERIFIED` against the live release (checksum, `gh attestation verify` and GitHub's asset digest). The registry jobs then waited for approval as designed. Not yet known at the time of writing: whether the Marketplace accepts trusted publishing for this personal-account publisher (section c).
+
 ### a. The `release` environment
 
 1. On GitHub: **Settings** → **Environments** → **New environment**, name it `release`.

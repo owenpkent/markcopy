@@ -222,6 +222,13 @@ Spot-check one row per clipboard flavor; the full table is the [Copy Matrix](COP
 - [ ] **Dismiss** hides the notice; adding or removing a hidden character brings it back. A file with only emoji, a leading BOM, Persian or Hindi joiners and a heart emoji followed by a right-to-left mark shows no notice.
 - [ ] Set `markcopy.hiddenText.warn` to false: no notice. Repeat with a CSV file: the notice appears above the grid and the grid still fills the rest of the window.
 
+Not yet run in a real window (as of 1.9.0, 2026-11-28). The items below are covered only by jsdom tests with a mocked layout (`tests/e2e/hiddenNotice.e2e.test.ts`) or, for the first one, by no automated test at all:
+
+- [ ] With a saved file open only as a MarkCopy preview (no source tab), click a run on line 1: the source editor opens with the cursor on the run and stays in front; the tab does not swap back to the preview.
+- [ ] Tab to a run's line and column link, then edit the file in a split editor so the notice redraws: keyboard focus stays on the same link and it stays in view. Delete an earlier run so the list shrinks: the focused link is scrolled back into view. Repeat in a pane about 300 px wide where a run's row is taller than the list.
+- [ ] With the side panel showing file A's notice, switch the panel to file B (which also has runs): B's list starts at the top with nothing focused. A click that was on its way from A's notice does nothing (copying puts nothing of B on the clipboard).
+- [ ] Clean-copy a file holding `E = mc²` with U+2062, `2` U+2062 `3` U+2062 `sin` U+2061 `(x)`, a keycap `2️⃣` U+2062 `3`, Korean jamo with fillers and a Thai word break inside `**bold**`, paste it into a new Markdown file: that file shows no notice, and every operator, filler and break is still there.
+
 ### Settings, themes, and sync
 
 - [ ] Right-click -> **Preferences** -> **Theme**: Auto, Light, Dark, and Green on black all apply immediately and persist to `markcopy.theme`.
