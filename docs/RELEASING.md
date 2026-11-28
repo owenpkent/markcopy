@@ -188,11 +188,11 @@ Needs the [one-time setup](#one-time-setup-automated-release-github-actions) don
 
 Start from the job that failed on the run page; this table is the only entry point.
 
-| Failed job                                                              | Go to                                                                                                                                                                         |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `build`, rejected the tag (`does not match` or `is not on origin/main`) | [The tag is wrong](#the-tag-is-wrong)                                                                                                                                         |
-| Any job, for any other reason                                           | Click **Re-run failed jobs**. If the run can no longer be re-run, or it fails again for a reason a re-run cannot fix, [cut a new patch version](#the-tag-is-wrong) and tag it |
-| `publish-marketplace` or `publish-openvsx`, trusted publishing refused  | [Token fallback](#token-fallback-when-trusted-publishing-is-refused), by registry; the Marketplace has no token route after 2027-01-27                                        |
+| Failed job                                                              | Go to                                                                                                                                                                                                                                                                                          |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `build`, rejected the tag (`does not match` or `is not on origin/main`) | [The tag is wrong](#the-tag-is-wrong)                                                                                                                                                                                                                                                          |
+| Any job, for any other reason                                           | Click **Re-run failed jobs**. If the run can no longer be re-run, or it fails again for a reason a re-run cannot fix, [check where this exact version is live](#the-tag-is-wrong): one registry has it, publish the same verified file to the other (no bump); neither has it, cut a new patch |
+| `publish-marketplace` or `publish-openvsx`, trusted publishing refused  | [Token fallback](#token-fallback-when-trusted-publishing-is-refused), by registry; the Marketplace has no token route after 2027-01-27                                                                                                                                                         |
 
 Never publish an existing tag by hand from a fresh build, a fresh checkout or a fresh worktree: a local build is different bytes from the attested ones, and a later `main` can carry the same version number with different code. The only manual publication is the token fallback below, and it publishes the attested artifact.
 
@@ -236,7 +236,7 @@ The first tagged release is the first test of the Marketplace policy (see the wa
 
 Publish only to a registry that does not serve the version (check as above). The Marketplace needs a token for this route, and tokens stop working on [2027-01-27](#manual-fallback-tokens), when Microsoft retires global PATs. After that date the Marketplace has only trusted publishing: there is no token fallback for it. Open VSX tokens are unaffected, so its fallback stays available.
 
-Work from the main checkout, where `.env` lives, in Git Bash. Do not run `set -e` in your own shell: a failed command would close it. The checks live in a script that stops on any failure instead.
+Work from the repository root (the main checkout, where `.env` lives), in Git Bash, and stay there for every step: pass the download directory as a path, never `cd` into it. Do not run `set -e` in your own shell: a failed command would close it. The checks live in a script that stops on any failure instead.
 
 1. Make a fixed, new, empty directory and keep its path (a retry reuses it; `mkdir` fails if it already exists, so remove an old one first): `dir=$HOME/markcopy-<version>-fallback; mkdir "$dir"; echo "$dir"`
 2. Run the checks as their own command, not inside `&&`, `||` or `if`: `bash scripts/verify-release.sh <version> "$dir"`. It downloads the release's `.vsix` and `.sha256`, then requires the checksum, `gh attestation verify` and GitHub's recorded asset digest to agree. Publish only if the last line it printed is `VERIFIED <path>` and it exited 0. On any other result stop and investigate; do not publish.
@@ -245,7 +245,7 @@ Work from the main checkout, where `.env` lives, in Git Bash. Do not run `set -e
    npx vsce publish --packagePath "$dir/markcopy-<version>.vsix"    # Marketplace, only before 2027-01-27
    npx ovsx publish "$dir/markcopy-<version>.vsix"                  # Open VSX
    ```
-4. If a shell closes and you need to retry, run `dir=$HOME/markcopy-<version>-fallback` again, check the file is still intact (`cd "$dir" && sha256sum --check markcopy-<version>.vsix.sha256`), load the tokens again, and repeat step 3.
+4. If a shell closes and you need to retry, start in the repository root again (`cd` there; every command here runs from it, and you never change into `$dir`), set `dir=$HOME/markcopy-<version>-fallback`, and check the file is still intact without leaving the root: `(cd "$dir" && sha256sum --check markcopy-<version>.vsix.sha256)`. Only if that succeeds, load the tokens again and repeat step 3. If it fails, remove the directory and start from step 1.
 5. Verify both registries for this exact version, as in step 5 of the primary path and the commands above, then delete `$dir`.
 
 #### Smoke-testing the file
