@@ -116,16 +116,24 @@ export class Der {
     return parts.join('.');
   }
 
-  /** A small non-negative INTEGER, or undefined when it is larger than 2^48 or negative. */
+  /** A small non-negative INTEGER, or undefined when it is larger than 2^48 or negative. Leading zero bytes (the sign byte of DER) do not count toward the size. */
   int(node: DerNode | undefined): number | undefined {
-    if (!node || node.tag !== 0x02 || node.end - node.start < 1 || node.end - node.start > 7) {
+    if (!node || node.tag !== 0x02 || node.end - node.start < 1) {
       return undefined;
     }
     if (this.bytes[node.start] & 0x80) {
       return undefined;
     }
+    let from = node.start;
+    while (from < node.end - 1 && this.bytes[from] === 0) {
+      from++;
+    }
+    // Six bytes keep the value under 2^48, well inside what a double holds exactly.
+    if (node.end - from > 6) {
+      return undefined;
+    }
     let value = 0;
-    for (let i = node.start; i < node.end; i++) {
+    for (let i = from; i < node.end; i++) {
       value = value * 256 + this.bytes[i];
     }
     return value;

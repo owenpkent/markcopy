@@ -4,6 +4,10 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- **A crafted key file no longer yields an inexact number in the DER reader.** `Der.int` accepted up to seven content bytes, so a value above 2^53 came back rounded, against its own 2^48 limit. It now allows six bytes after any leading zero bytes and returns undefined (shown as not determined) for anything larger. Found by the nightly `key-encodings` fuzz target. Fixes #289.
+
 ### Planned
 
 - PlantUML support.
