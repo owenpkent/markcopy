@@ -129,30 +129,32 @@ jobs:
           fi
           # The downloaded files must be the ones the build recorded.
           (cd dist-release && sha256sum --check ./*.vsix.sha256)
-          # A re-run after a failure leaves a release for this tag. Fail closed:
-          # only a confirmed "release not found" may lead to creating one. Any
-          # other lookup failure, or an empty answer, stops the job. Everything
-          # on an existing release is verified before anything is uploaded: it
-          # must be published (not a draft), hold no asset this run did not
-          # build, and each asset it holds must be byte-identical to this
-          # run's file.
-          status=0
-          meta="$(gh release view "$TAG" --json isDraft,assets 2>&1)" || status=$?
-          if [ "$status" -ne 0 ]; then
-            if printf '%s' "$meta" | grep -qi 'release not found'; then
-              gh release create "$TAG" dist-release/*.vsix dist-release/*.vsix.sha256 \
-                --verify-tag --draft=false --title "$TAG" --notes-file notes.md
-              exit 0
-            fi
-            echo "Could not read release $TAG (not a missing release): $meta" >&2
-            exit 1
+          # A re-run after a failure leaves a release for this tag. Fail closed.
+          # `gh release view` can print "release not found" for an existing
+          # release when one of its lookups gets an HTTP error, and the by-tag
+          # REST route does not return drafts. So list the releases instead:
+          # `gh api` exits non-zero on any non-2xx answer, which stops the job
+          # (set -e), and only a successful list with no entry for this tag
+          # may lead to creating one. Everything on an existing release is
+          # verified before anything is uploaded: it must be published (not a
+          # draft), hold no asset this run did not build, and each asset it
+          # holds must be byte-identical to this run's file.
+          # BEGIN lookup
+          list="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100")"
+          [ -n "$list" ] || { echo "GitHub returned an empty release list." >&2; exit 1; }
+          matches="$(printf '%s' "$list" | jq -c --arg t "$TAG" -s 'add | map(select(.tag_name == $t))')"
+          count="$(printf '%s' "$matches" | jq 'length')"
+          if [ "$count" -eq 0 ]; then
+            gh release create "$TAG" dist-release/*.vsix dist-release/*.vsix.sha256 \
+              --verify-tag --draft=false --title "$TAG" --notes-file notes.md
+            exit 0
           fi
-          [ -n "$meta" ] || { echo "GitHub returned no metadata for release $TAG." >&2; exit 1; }
-          # Not `jq -e '.isDraft'`: -e exits 1 when the value is false, which
-          # set -e would treat as a failure for every published release.
-          is_draft="$(printf '%s' "$meta" | jq -er '.isDraft | if type == "boolean" then tostring else error("isDraft missing") end')"
-          printf '%s' "$meta" | jq -e '.assets | type == "array"' > /dev/null
-          names="$(printf '%s' "$meta" | jq -r '.assets[].name')"
+          [ "$count" -eq 1 ] || { echo "GitHub lists $count releases for $TAG." >&2; exit 1; }
+          # Not `jq -e` on a boolean: -e exits 1 for false, and set -e would
+          # fail every published release.
+          is_draft="$(printf '%s' "$matches" | jq -r '.[0].draft | if type == "boolean" then tostring else error("draft missing") end')"
+          names="$(printf '%s' "$matches" | jq -r '.[0].assets | if type == "array" then .[].name else error("assets missing") end')"
+          # END lookup
           echo "Release $TAG exists; checking it against this run's artifact."
           if [ "$is_draft" != "false" ]; then
             echo "Release $TAG is a draft, left by an interrupted run. Delete the draft (gh release delete $TAG, which keeps the tag) and re-run this job." >&2

@@ -66,7 +66,7 @@ build emits one KaTeX chunk instead of two. Remove this override when Mermaid's 
 
 ## Verifying a release
 
-Releases built by the `release.yml` workflow from the tagged commit carry a build provenance attestation on the `.vsix` (signed by GitHub's Sigstore, naming the workflow and commit that built it) and a `markcopy-<version>.vsix.sha256` file beside it. Earlier releases (up to 1.8.0) and any release cut by hand under the manual fallback were packaged on the maintainer's machine and uploaded as the `.vsix` alone: they have no checksum file and no attestation, so neither command below can verify them. GitHub does record a SHA-256 digest for each release asset, so a download of any of them can still be compared with that:
+Releases built by the `release.yml` workflow from the tagged commit carry a build provenance attestation on the `.vsix` (signed by GitHub's Sigstore, naming the workflow and commit that built it) and a `markcopy-<version>.vsix.sha256` file beside it. Earlier releases (up to 1.8.0) were packaged on the maintainer's machine and uploaded as the `.vsix` alone: they have no checksum file and no attestation, so neither command below can verify them. GitHub does record a SHA-256 digest for each release asset, so a download of any of them can still be compared with that:
 
 ```bash
 gh release view v<version> -R owenpkent/markcopy --json assets --jq '.assets[] | {name, digest}'

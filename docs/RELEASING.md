@@ -174,29 +174,29 @@ Needs the [one-time setup](#one-time-setup-automated-release-github-actions) don
    gh attestation verify "$check/markcopy-<version>.vsix" -R owenpkent/markcopy
    ```
    Use `"$check/markcopy-<version>.vsix"` for the smoke test below, and `rm -r "$check"` when done.
-3. Run the packaged-extension smoke check from [step 7](#manual-fallback) on that file: install it into a throwaway profile, open a Markdown file, a CSV, and a PDF with the same flags, and confirm the preview, a couple of copy actions, one CSV cell edit, and light/dark. If anything is wrong, do not approve: reject the deployment and fix forward with a new version.
-4. Open the run and, when `publish-marketplace` and `publish-openvsx` show **Waiting**, click **Review deployments**, tick `release`, and **Approve and deploy**. One approval releases both. The two jobs are independent, so one registry failing does not stop the other; if one fails, see [A registry job failed](#a-registry-job-failed).
+3. Run the packaged-extension smoke check from [Smoke-testing the file](#smoke-testing-the-file) on that file: install it into a throwaway profile, open a Markdown file, a CSV, and a PDF with the same flags, and confirm the preview, a couple of copy actions, one CSV cell edit, and light/dark. If anything is wrong, do not approve: reject the deployment and fix forward with a new version.
+4. Open the run and, when `publish-marketplace` and `publish-openvsx` show **Waiting**, click **Review deployments**, tick `release`, and **Approve and deploy**. One approval releases both. The two jobs are independent, so one registry failing does not stop the other; if one fails, see [When a job fails](#when-a-job-fails).
 5. Verify both registries:
    ```bash
    npx vsce show OwenPKent.markcopy
    curl -s https://open-vsx.org/api/OwenPKent/markcopy
    ```
    Registry lag and a flapping version are normal for a few minutes; see [Troubleshooting Phase 2](#troubleshooting-phase-2).
-6. Step 13 below (the security advisory) still applies after both registries show the version.
+6. The [security advisory](#after-both-registries-show-the-version) still applies after both registries show the version.
 
 #### When a job fails
 
 Start from the job that failed on the run page; this table is the only entry point.
 
-| Failed job                                            | Go to                                                                       |
-| ----------------------------------------------------- | --------------------------------------------------------------------------- |
-| `build`, tag or `main` check rejected the tag         | [The tag is wrong](#the-tag-is-wrong): fix the version or tag in Phase 1    |
-| `build`, the check itself could not run (fetch error) | Click **Re-run failed jobs**; the tag is fine                               |
-| `build`, at any other step                            | [The build failed on an eligible tag](#the-build-failed-on-an-eligible-tag) |
-| `github-release`                                      | [`github-release` failed](#github-release-failed)                           |
-| `publish-marketplace` or `publish-openvsx`            | [A registry job failed](#a-registry-job-failed)                             |
+| Failed job                                                              | Go to                                                                                                                                                                         |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `build`, rejected the tag (`does not match` or `is not on origin/main`) | [The tag is wrong](#the-tag-is-wrong)                                                                                                                                         |
+| Any job, for any other reason                                           | Click **Re-run failed jobs**. If the run can no longer be re-run, or it fails again for a reason a re-run cannot fix, [cut a new patch version](#the-tag-is-wrong) and tag it |
+| `publish-marketplace` or `publish-openvsx`, trusted publishing refused  | [Token fallback](#token-fallback-when-trusted-publishing-is-refused)                                                                                                          |
 
-Never package again for a tag whose `build` job succeeded: a local build is different bytes from the attested ones.
+Never publish an existing tag by hand from a fresh build, a fresh checkout or a fresh worktree: a local build is different bytes from the attested ones, and a later `main` can carry the same version number with different code. The only manual publication is the token fallback below, and it publishes the attested artifact.
+
+`github-release` is safe to re-run. If a release for the tag exists, it first checks that the release is not a draft, holds only the two files this run built, and that each one present is byte-identical to this run's, and only then uploads what is missing. Any conflict, or any failure to read the release list, stops it with nothing changed. A draft left by an interrupted run fails with instructions to delete it (`gh release delete v<version>` keeps the tag) before the next re-run. Never create the release by hand.
 
 ##### The tag is wrong
 
@@ -208,7 +208,7 @@ git merge-base --is-ancestor v<version> origin/main && echo "on main"
 git show v<version>:package.json | rg '"version"'
 ```
 
-Only when the mismatch is confirmed, nothing has been published and the fix is forward: the tag is protected, so never move or delete it. Pick the next free patch version before preparing the replacement release commit. The ordinary `npm version patch` can land on the mistaken tag itself, so check that the new tag is unused, on the remote and on both registries, and bump again if it is taken:
+Only when the mismatch is confirmed, or a re-run cannot fix the failure, nothing has been published and the fix is forward: the tag is protected, so never move or delete it. Pick the next free patch version before preparing the replacement release commit. The ordinary `npm version patch` can land on the mistaken tag itself, so check that the new tag is unused, on the remote and on both registries, and bump again if it is taken:
 
 ```bash
 git ls-remote --tags origin v<new>                     # no output means free
@@ -218,106 +218,40 @@ curl -s https://open-vsx.org/api/OwenPKent/markcopy    # the live Open VSX versi
 
 Then cut it through Phase 1 and tag that.
 
-##### The build failed on an eligible tag
+##### Token fallback when trusted publishing is refused
 
-Only when the tag matched and its commit is on `main`, but `build` failed for another reason (for example `npm ci` or packaging), click **Re-run failed jobs** first. If it keeps failing, use the [manual fallback](#manual-fallback) for that tag.
+The first tagged release is the first test of the Marketplace policy (see the warning in [section c](#c-marketplace-trusted-publishing-policy)). If a publish job is refused and a re-run cannot fix it, publish the run's own attested file with tokens. Needs `github-release` green (re-run it first if not), so the GitHub Release holds the same bytes, and the [2027-01-27 Marketplace token retirement](#manual-fallback-tokens) not yet passed. Work from the main checkout, where `.env` lives, in Git Bash. **Stop at the first command that fails; do not continue or work around it.**
 
-##### `github-release` failed
+1. Start strict and load the tokens (see [Publishing secrets](#publishing-secrets-env)), so no command carries a credential on its command line: `set -euo pipefail; set -a; source .env; set +a`
+2. Make a new empty directory and find the run: `dir=$(mktemp -d)` and `gh run list -R owenpkent/markcopy -w release.yml -b v<version> --json databaseId,conclusion`.
+3. Download the artifact once: `gh run download <run-id> -R owenpkent/markcopy -n markcopy-vsix -D "$dir"`.
+4. Verify the checksum against the artifact's own file: `(cd "$dir" && sha256sum --check markcopy-<version>.vsix.sha256)`.
+5. Verify the attestation: `gh attestation verify "$dir/markcopy-<version>.vsix" -R owenpkent/markcopy`.
+6. Publish that file to each registry still missing the version, and only those: `npx vsce publish --packagePath "$dir/markcopy-<version>.vsix"` and `npx ovsx publish "$dir/markcopy-<version>.vsix"`.
+7. Verify both registries as in step 5 of the primary path, then delete `$dir`.
 
-The run holds the attested `.vsix` and checksum as the `markcopy-vsix` Actions artifact, and both registry jobs were skipped.
+#### Smoke-testing the file
 
-1. Click **Re-run failed jobs**. The job is safe to repeat: if a release for the tag exists, it first checks that the release is not a draft, holds only the two files this run built, and that each one present is byte-identical to this run's. Only then does it upload what is missing. Any conflict fails it with nothing changed. A draft left by an interrupted run fails with instructions to delete it (`gh release delete v<version>` keeps the tag) before the next re-run. Do not create the release by hand. Once it passes, carry on from step 2 of the primary path.
-2. Only if the run can no longer be re-run, download the artifact by the run's ID into a new directory and verify it (artifacts are kept 90 days by default, so do this promptly):
+Used by step 3 of the primary path, on the verified release file.
 
-   ```bash
-   gh run list -R owenpkent/markcopy -w release.yml -b v<version> --json databaseId,conclusion
-   gh run download <run-id> -R owenpkent/markcopy -n markcopy-vsix -D release-recovery
-   (cd release-recovery && sha256sum --check markcopy-<version>.vsix.sha256)
-   gh attestation verify release-recovery/markcopy-<version>.vsix -R owenpkent/markcopy
-   ```
+Open a Markdown file, a CSV, and a PDF; confirm the preview, a couple of copy actions, one CSV cell edit, and light/dark. This is a quick re-check of the exact file the registries will receive, not the full manual pass: that already happened in the [pre-release checklist](#pre-release-checklist) (the ★ rows in [docs/TESTING.md](TESTING.md) are the minimum here).
 
-   Next, establish the state of the GitHub Release for the tag before publishing anything:
-
-   ```bash
-   gh release view v<version> -R owenpkent/markcopy --json isDraft,assets --jq '{isDraft, assets: [.assets[] | {name, digest}]}'
-   sha256sum release-recovery/markcopy-<version>.vsix
-   ```
-
-   - **No release exists** (the command says `release not found`): carry on.
-   - **A release exists** and its `.vsix` digest equals the `sha256sum` above, with no other `.vsix` on it: carry on. If it is a draft, stop and delete the draft first (`gh release delete v<version>` keeps the tag).
-   - **Its `.vsix` digest differs, an extra `.vsix` is there, or the command fails for any other reason**: stop and investigate. Do not publish: the release would serve different bytes for the same version.
-
-   Smoke-test the verified file. Then go to [A registry job failed](#a-registry-job-failed), do its step 2 (load the credentials) and step 4 (publish `release-recovery/markcopy-<version>.vsix`), and skip its step 3: the file is already downloaded and verified. The GitHub Release stays missing if there was none; say so in an issue rather than creating it by hand.
-
-##### A registry job failed
-
-`github-release` succeeded, so the GitHub Release already holds the attested `.vsix`. One registry may already have the version; publish only to the one that failed. Never recreate the release.
-
-1. Click **Re-run failed jobs**. It reuses the same artifact and re-runs only the failed registry job (it waits for approval again).
-2. If that cannot work (for example the trusted publisher was refused again), work from the repository root, where `.env` lives, and stay there. First load the tokens as in [Publishing secrets](#publishing-secrets-env), so no command carries a credential on its command line or in shell history. Both CLIs read them from the environment (`VSCE_PAT`, `OVSX_PAT`).
-3. Unless `release-recovery` already holds the verified file (from [`github-release` failed](#github-release-failed)), download it from the existing GitHub Release once, into a new directory, without changing into it, and verify it:
-   ```bash
-   gh release download v<version> -R owenpkent/markcopy -D release-recovery
-   (cd release-recovery && sha256sum --check markcopy-<version>.vsix.sha256)
-   gh attestation verify release-recovery/markcopy-<version>.vsix -R owenpkent/markcopy
-   ```
-4. Publish that verified file to each registry still missing the version, and only those. For the Marketplace: `npx vsce publish --packagePath release-recovery/markcopy-<version>.vsix`. For Open VSX: `npx ovsx publish release-recovery/markcopy-<version>.vsix`. Mind the [2027-01-27 Marketplace token retirement](#manual-fallback-tokens) above: after that date the Marketplace has no token route. Delete `release-recovery` afterwards.
-5. Verify both registries as in step 5 of the primary path.
-
-The first tagged release is also the first test of the Marketplace policy (see the warning in [section c](#c-marketplace-trusted-publishing-policy)). If it fails, follow [A registry job failed](#a-registry-job-failed) to publish that same `.vsix` by hand.
-
-#### Manual fallback
-
-Rule: if a build exists for the tag at all (the run's `markcopy-vsix` artifact or an asset on the GitHub Release), publish exactly that file, verified (`gh attestation verify` plus the recorded SHA-256, or for an older release the asset digest from `gh release view v<version> --json assets --jq '.assets[] | {name, digest}'`), and never package again: see [When a job fails](#when-a-job-fails). Package by hand only when no build exists for the tag, and only from a clean checkout of the tag itself, never from `main` or your working tree: a later `main` can carry the same version number with different code. It has no checksum file or attestation.
+To check the artifact without replacing the copy in your own profile, install it into a throwaway one instead, and open files with the same two flags (0.14.0 was checked this way; 1.5.0 was published without this check, at the maintainer's choice; 1.6.0, 1.6.1, 1.7.0 and 1.8.0 were installed into a throwaway profile, which listed `owenpkent.markcopy@1.6.0`, `owenpkent.markcopy@1.6.1`, `owenpkent.markcopy@1.7.0` and `owenpkent.markcopy@1.8.0`, but no file was opened in it):
 
 ```bash
-git fetch --tags origin
-git worktree add ../markcopy-release v<version>
-cd ../markcopy-release
-git merge-base --is-ancestor HEAD origin/main && echo "on main"
-node -p "require('./package.json').version"     # must equal <version>
-git rev-parse HEAD v<version>^{commit}          # the two lines must match
-npm ci
+code --extensions-dir <tmp>/ext --user-data-dir <tmp>/ud --install-extension markcopy-<version>.vsix
+code --extensions-dir <tmp>/ext --user-data-dir <tmp>/ud sample.md
 ```
 
-Run the steps below from that directory, and remove it afterwards (`git worktree remove ../markcopy-release`).
+Glance at the file count and size of the package too (`unzip -l markcopy-<version>.vsix | tail -1`); the build log prints them. Past releases: 0.14.0 was 185 files and 3.54 MB, 0.21.0 and 0.22.0 were 187 files and 3.65 MB, 1.0.0 was 187 files and 3.63 MB, and 1.0.1, 1.0.2 and 1.1.0 were the same, 187 files and 3.63 MB, 1.2.0 was 187 files and 3.65 MB, 1.3.0 was 188 files and 3.67 MB, 1.5.0 was 189 files and 3.7 MB, 1.6.0 and 1.6.1 were 189 files and 3.71 MB, 1.7.0 was 189 files and 3.73 MB, and 1.8.0 was 192 files and 6.77 MB: the three new files are the STEP engine (`media/occt-import-js.wasm.gz`, 3.1 MB) and its two license texts, which account for the jump. A jump of hundreds of files that no dependency change explains means old build output is being packaged (see [A VSIX much larger than the last one](#a-vsix-much-larger-than-the-last-one)).
 
-7. Package and smoke-test:
+#### After both registries show the version
 
-   ```bash
-   npm run vsix
-   code --install-extension markcopy-<version>.vsix
-   ```
+Publish the security advisory, only if the release fixes a security issue (see [Advisories](../.github/SECURITY.md#advisories)). Do this after both registries show the version, so the fix is live on both registries before the details are public. The advisory starts as a draft, normally created from a private report under the repository's Security tab, or opened there with **New draft security advisory** for an issue found internally. Fill in the affected versions (`< x.y.z`), the patched version (`x.y.z`), the severity, and credit for the reporter unless they declined. Then:
 
-   Open a Markdown file, a CSV, and a PDF; confirm the preview, a couple of copy actions, one CSV cell edit, and light/dark. This is a quick re-check of the packaged artifact, not the full manual pass: that already happened in the [pre-release checklist](#pre-release-checklist) (the ★ rows in [docs/TESTING.md](TESTING.md) are the minimum here).
-
-   To check the artifact without replacing the copy in your own profile, install it into a throwaway one instead, and open files with the same two flags (0.14.0 was checked this way; 1.5.0 was published without this check, at the maintainer's choice; 1.6.0, 1.6.1, 1.7.0 and 1.8.0 were installed into a throwaway profile, which listed `owenpkent.markcopy@1.6.0`, `owenpkent.markcopy@1.6.1`, `owenpkent.markcopy@1.7.0` and `owenpkent.markcopy@1.8.0`, but no file was opened in it):
-
-   ```bash
-   code --extensions-dir <tmp>/ext --user-data-dir <tmp>/ud --install-extension markcopy-<version>.vsix
-   code --extensions-dir <tmp>/ext --user-data-dir <tmp>/ud sample.md
-   ```
-
-   Glance at the file count and size `vsce` prints while packaging, too: 0.14.0 was 185 files and 3.54 MB, 0.21.0 and 0.22.0 were 187 files and 3.65 MB, 1.0.0 was 187 files and 3.63 MB, and 1.0.1, 1.0.2 and 1.1.0 were the same, 187 files and 3.63 MB, 1.2.0 was 187 files and 3.65 MB, 1.3.0 was 188 files and 3.67 MB, 1.5.0 was 189 files and 3.7 MB, 1.6.0 and 1.6.1 were 189 files and 3.71 MB, 1.7.0 was 189 files and 3.73 MB, and 1.8.0 was 192 files and 6.77 MB: the three new files are the STEP engine (`media/occt-import-js.wasm.gz`, 3.1 MB) and its two license texts, which account for the jump. A jump of hundreds of files that no dependency change explains means old build output is being packaged (see [A VSIX much larger than the last one](#a-vsix-much-larger-than-the-last-one)).
-
-8. Load your tokens (see [Publishing secrets](#publishing-secrets-env)): `set -a; source .env; set +a` (PowerShell users: use the loader in that section). Then check both before publishing; each answers in seconds and neither publishes anything: `npx vsce verify-pat OwenPKent` and `npx ovsx verify-pat OwenPKent`.
-9. Publish the tested artifact to the Marketplace: `npm run publish:vsce -- --packagePath markcopy-<version>.vsix` (reads `VSCE_PAT`). The public listing page can 404 for a few minutes to an hour after a publish while it indexes; that is normal. If this step times out, hangs, or seems not to have taken, see [Troubleshooting Phase 2](#troubleshooting-phase-2) before retrying. Confirm the new version through the registry in step 12.
-10. Publish the same artifact to Open VSX: `npm run publish:ovsx -- markcopy-<version>.vsix` (reads `OVSX_PAT`).
-11. Cut the GitHub release from the pushed tag, attaching the packaged `.vsix`, with the version's [CHANGELOG.md](../CHANGELOG.md) section as its notes. Not `--notes-from-tag`: the tag message from step 6 is just `v<version>`, so that is all the release would say, which is what 0.18.0 first went out with.
-    ```bash
-    awk '/^## \[<version>\]/{f=1;next} /^## \[/{f=0} f' CHANGELOG.md > notes.md
-    gh release create v<version> markcopy-<version>.vsix --notes-file notes.md
-    rm notes.md
-    ```
-12. Verify both registries show the new version (Phase 2 is done only when both report it):
-    ```bash
-    npx vsce show OwenPKent.markcopy
-    curl -s https://open-vsx.org/api/OwenPKent/markcopy
-    ```
-13. Publish the security advisory, only if the release fixes a security issue (see [Advisories](../.github/SECURITY.md#advisories)). Do this after step 12, so the fix is live on both registries before the details are public. The advisory starts as a draft, normally created from a private report under the repository's Security tab, or opened there with **New draft security advisory** for an issue found internally. Fill in the affected versions (`< x.y.z`), the patched version (`x.y.z`), the severity, and credit for the reporter unless they declined. Then:
-    - In the UI: Security tab -> Advisories -> the draft -> **Request CVE ID** (leave the CVE field to GitHub) -> **Publish advisory**. GitHub assigns the CVE after publication, normally within a few days.
-    - With `gh`, which also works for publishing: `gh api -X PATCH repos/owenpkent/markcopy/security-advisories/<GHSA-id> -f state=published`. To ask for a CVE through the API, `gh api -X POST repos/owenpkent/markcopy/security-advisories/<GHSA-id>/cve`. List drafts with `gh api repos/owenpkent/markcopy/security-advisories?state=draft`.
-    - Add the advisory link to that version's CHANGELOG Security entry, and the CVE once assigned, in a follow-up pull request.
+- In the UI: Security tab -> Advisories -> the draft -> **Request CVE ID** (leave the CVE field to GitHub) -> **Publish advisory**. GitHub assigns the CVE after publication, normally within a few days.
+- With `gh`, which also works for publishing: `gh api -X PATCH repos/owenpkent/markcopy/security-advisories/<GHSA-id> -f state=published`. To ask for a CVE through the API, `gh api -X POST repos/owenpkent/markcopy/security-advisories/<GHSA-id>/cve`. List drafts with `gh api repos/owenpkent/markcopy/security-advisories?state=draft`.
+- Add the advisory link to that version's CHANGELOG Security entry, and the CVE once assigned, in a follow-up pull request.
 
 ## Troubleshooting Phase 2
 
@@ -383,10 +317,10 @@ npx vsce verify-pat OwenPKent
 
 A successful `verify-pat` is also the best moment to retry: in 0.12.0 a publish that had failed repeatedly over ~15 minutes went through on the first attempt made straight after one, which reads as the authenticated path being briefly healthy rather than as a coincidence. So publish immediately on a green `verify-pat` rather than probing further. 0.13.0 went the same way: a loop that checked the live version, ran `verify-pat`, and published the moment it succeeded got through on its third pass, about two minutes in. In 0.14.0 the authenticated path was healthy throughout: `verify-pat` answered at once and the publish went through on the first attempt. 0.16.0 went the same way: both `vsce verify-pat` and `ovsx verify-pat` answered at once and the Marketplace publish succeeded first time. So did 0.18.0, 0.19.1, 0.19.2, 0.20.0, 0.21.0, 0.22.0 and 1.0.0, where both publishes answered in two to three seconds.
 
-Step 9 already publishes this way, so retrying is just running that same command again rather than rebuilding:
+The token fallback publishes this way, so retrying is just running that same publish command again on the same downloaded file:
 
 ```bash
-npx vsce publish --packagePath markcopy-<version>.vsix
+npx vsce publish --packagePath "$dir/markcopy-<version>.vsix"
 ```
 
 ### After a successful publish, the version flaps
