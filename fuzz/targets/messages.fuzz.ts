@@ -163,6 +163,20 @@ function fail(surface: string, why: string, msg: unknown): never {
   throw new Error(`${surface}: ${why}: ${JSON.stringify(msg)}`);
 }
 
+// An address the host could open: it parses as a URL, and an http or https one
+// names a host (https:// matches a scheme pattern but is not a link).
+function isOpenableUrl(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return (
+    parsed.protocol === 'mailto:' || (/^https?:$/.test(parsed.protocol) && parsed.hostname !== '')
+  );
+}
+
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v);
 
 // The setting allow-list for each surface, as its menu sends them.
@@ -255,7 +269,8 @@ function checkMessage(surface: keyof typeof TYPES, raw: unknown, msg: Msg): void
           msg.url.length > 2048 ||
           // eslint-disable-next-line no-control-regex
           /[\u0000- \u007f-\u009f]/.test(msg.url) ||
-          !/^(https?|mailto):/i.test(msg.url)
+          !/^(https?|mailto):/i.test(msg.url) ||
+          !isOpenableUrl(msg.url)
         ) {
           fail(surface, 'openLink.url is not an openable address', msg);
         }
@@ -274,6 +289,8 @@ function checkMessage(surface: keyof typeof TYPES, raw: unknown, msg: Msg): void
       if (
         !isInt(msg.page) ||
         (msg.page as number) < 1 ||
+        // The page sanity cap (MAX_PAGE in src/pdfPosition.ts), restated.
+        (msg.page as number) > 1_000_000 ||
         typeof msg.y !== 'number' ||
         !(msg.y >= 0 && msg.y <= 1) ||
         typeof msg.zoom !== 'number' ||
