@@ -135,7 +135,8 @@ export class Der {
       return undefined;
     }
     // Seven octets fit only as the sign octet plus six value octets: anything
-    // else is 2^48 or more, past what a double holds exactly with room to spare.
+    // else is 2^48 or more, past the reader's six-value-octet limit (chosen well
+    // under 2^53, where a double stops holding every integer exactly).
     if (len === 7 && first !== 0) {
       return undefined;
     }

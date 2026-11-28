@@ -6,7 +6,7 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ### Fixed
 
-- **A crafted key file no longer yields an inexact number in the DER reader.** `Der.int` accepted up to seven content bytes, so a value above 2^53 came back rounded, against its own 2^48 limit. It now allows six bytes after any leading zero bytes and returns undefined (shown as not determined) for anything larger. Found by the nightly `key-encodings` fuzz target. Fixes #289.
+- **A crafted key file no longer yields an inexact number in the DER reader.** `Der.int` accepted up to seven content bytes, so a value above 2^53 came back rounded, against its own 2^48 limit. It now takes at most six value bytes, plus the 0x00 sign byte DER requires before a value whose top bit is set, so the largest value is 2^48 - 1. Anything larger, and an integer padded with a redundant leading zero (which X.690 forbids), returns undefined (shown as not determined). Found by the nightly `key-encodings` fuzz target. Fixes #289.
 
 ### Planned
 
