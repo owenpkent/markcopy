@@ -116,12 +116,28 @@ export class Der {
     return parts.join('.');
   }
 
-  /** A small non-negative INTEGER, or undefined when it is larger than 2^48 or negative. */
+  /**
+   * A non-negative INTEGER below 2^48 (so at most 2^48 - 1), or undefined when it
+   * is negative, 2^48 or more, or not in the minimal encoding X.690 requires.
+   */
   int(node: DerNode | undefined): number | undefined {
-    if (!node || node.tag !== 0x02 || node.end - node.start < 1 || node.end - node.start > 7) {
+    const len = node ? node.end - node.start : 0;
+    if (!node || node.tag !== 0x02 || len < 1 || len > 7) {
       return undefined;
     }
-    if (this.bytes[node.start] & 0x80) {
+    const first = this.bytes[node.start];
+    if (first & 0x80) {
+      return undefined;
+    }
+    // X.690 8.3.2: a leading 0x00 is only there to keep the next octet's top bit
+    // from reading as a sign. Any other leading zero is padding, and malformed.
+    if (len > 1 && first === 0 && !(this.bytes[node.start + 1] & 0x80)) {
+      return undefined;
+    }
+    // Seven octets fit only as the sign octet plus six value octets: anything
+    // else is 2^48 or more, past the reader's six-value-octet limit (chosen well
+    // under 2^53, where a double stops holding every integer exactly).
+    if (len === 7 && first !== 0) {
       return undefined;
     }
     let value = 0;

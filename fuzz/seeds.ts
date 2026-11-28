@@ -1117,6 +1117,20 @@ only(
   ),
 );
 only('key-encodings', 'pem-header-only', 2, text('-----BEGIN X-----\nA: b\n\n-----END X-----\n'));
+// The nightly crash input of issue #289 (a seven-octet INTEGER above 2^53 that
+// Der.int once returned as a rounded double), kept as a regression seed. Its first
+// byte, 0x00, is the stage, so only the rest goes here.
+only(
+  'key-encodings',
+  'issue-289-int-past-2-53',
+  0,
+  Uint8Array.from(
+    Buffer.from(
+      'ADCAAgAwgAJrAAAAAAAAAFwDJIAEAqurAAAAAgICAgICAgICAgICAgICAgICAAAAAAAAAFT///////////////////////////8qMIBwcm90b3R5cGUCXAMkgAQCc2NyeaurAAAAAkRFSy1JbmZvOiACAgICAgItAgdwcm90b3R5cGUAAAAAAAADJIAEAgEDJAIAAqsAMIACADCAAgEDR0UCAgICAAAAAAAAAFQEAgEDJIAEAqerAAAjAgGrqwABAAAATgCCAgEDJIAEAqerAACAAkerqwABAAAATgCCAgICAgIAMIACAQMkgAQCgACABAIAAqsAMIACADCAAgEDJIAEAqurJIAEAqsAAAAAAAAAAFtbAgI=',
+      'base64',
+    ).subarray(1),
+  ),
+);
 only('key-encodings', 'armor-pgp', 3, text(fx.armor('PGP MESSAGE', pgpMessage, ['Version: test'])));
 only(
   'key-encodings',

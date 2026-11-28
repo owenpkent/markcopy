@@ -393,8 +393,17 @@ export function tlv(tag: number, content: number[]): number[] {
 }
 export const seq = (...parts: number[][]): number[] => tlv(0x30, parts.flat());
 export const set = (...parts: number[][]): number[] => tlv(0x31, parts.flat());
-export const derInt = (n: number): number[] =>
-  tlv(0x02, n < 128 ? [n] : n < 32768 ? [n >> 8, n & 255] : [0, n >> 16, (n >> 8) & 255, n & 255]);
+/** A non-negative INTEGER in the minimal encoding X.690 8.3.2 requires: no padding zeros, and a 0x00 sign octet only when the top bit is set. */
+export function derInt(n: number): number[] {
+  const bytes: number[] = [];
+  for (let v = n; v > 0; v = Math.floor(v / 256)) {
+    bytes.unshift(v % 256);
+  }
+  if (bytes.length === 0 || bytes[0] & 0x80) {
+    bytes.unshift(0);
+  }
+  return tlv(0x02, bytes);
+}
 export const octets = (b: number[]): number[] => tlv(0x04, b);
 export function oid(dotted: string): number[] {
   const parts = dotted.split('.').map(Number);
