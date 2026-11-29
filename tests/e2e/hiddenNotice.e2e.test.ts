@@ -135,8 +135,94 @@ two ${tags('hi')}`);
     expect(document.activeElement).toBe(bar().querySelector('.mc-hidden-actions button'));
   });
 
+  describe('when a line above the focused run is deleted', () => {
+    const file = (lines: string[]): string => lines.join(String.fromCharCode(10));
+    const a = `a ${tags('aa')}`;
+    const b = `b ${tags('bb')}`;
+    const c = `c ${tags('cc')}`;
+    const links = (): HTMLButtonElement[] => [
+      ...bar().querySelectorAll<HTMLButtonElement>('.mc-hidden-link'),
+    ];
+
+    // A closed <details> hides its links, so a real browser cannot focus them.
+    const open = (): void => {
+      (bar().querySelector('details') as HTMLDetailsElement).open = true;
+    };
+    const isOpen = (): boolean => (bar().querySelector('details') as HTMLDetailsElement).open;
+
+    it('keeps focus on the same run, now on an earlier line', async () => {
+      await renderWith(h, scanHiddenText(file([a, b, c])));
+      open();
+      links()[1].focus();
+      expect(document.activeElement).toBe(links()[1]);
+      expect(links()[1].textContent).toMatch(/^Line 2,/);
+      // Line 1 goes: b moves to line 1 and c takes the old coordinates of b.
+      await renderWith(h, scanHiddenText(file([b, c])));
+      const focused = document.activeElement as HTMLElement;
+      expect(isOpen()).toBe(true);
+      expect(focused).toBe(links()[0]);
+      expect(focused.textContent).toMatch(/^Line 1,/);
+      expect(focused.closest('li')?.textContent).toContain('bb');
+    });
+
+    it('puts focus on the list when the focused run is gone', async () => {
+      await renderWith(h, scanHiddenText(file([a, b, c])));
+      open();
+      links()[1].focus();
+      expect(document.activeElement).toBe(links()[1]);
+      await renderWith(h, scanHiddenText(file([a, c])));
+      expect(isOpen()).toBe(true);
+      expect(document.activeElement).toBe(bar().querySelector('.mc-hidden-list'));
+    });
+
+    it('keeps focus on the list through the next edit too', async () => {
+      await renderWith(h, scanHiddenText(file([a, b, c])));
+      open();
+      links()[1].focus();
+      await renderWith(h, scanHiddenText(file([a, c])));
+      const list = bar().querySelector('.mc-hidden-list');
+      expect(document.activeElement).toBe(list);
+      // Ordinary text is appended: the scan is the same, the notice is redrawn.
+      await renderWith(h, scanHiddenText(file([a, c, 'plain'])));
+      expect(isOpen()).toBe(true);
+      expect(document.activeElement).not.toBe(list);
+      expect(document.activeElement).toBe(bar().querySelector('.mc-hidden-list'));
+      await renderWith(h, scanHiddenText(file([a, c, 'plain', 'more'])));
+      expect(document.activeElement).toBe(bar().querySelector('.mc-hidden-list'));
+    });
+
+    it('tells runs with the same characters apart by their order', async () => {
+      await renderWith(h, scanHiddenText(file([a, a, a])));
+      open();
+      links()[2].focus();
+      expect(document.activeElement).toBe(links()[2]);
+      await renderWith(h, scanHiddenText(file([a, a, a])));
+      expect(isOpen()).toBe(true);
+      expect(document.activeElement).toBe(links()[2]);
+    });
+
+    it('tells runs with the same characters in a different order apart', async () => {
+      const X = String.fromCodePoint(0x200b);
+      const Y = String.fromCodePoint(0x2060);
+      const line = (s: string): string => `t${s}t`;
+      const before = file([line(X + X + Y), line(X + Y + X), line(Y + X + X)]);
+      await renderWith(h, scanHiddenText(before));
+      open();
+      // Focus the middle run (XYX), then delete the first line.
+      links()[1].focus();
+      expect(links()[1].textContent).toMatch(/^Line 2,/);
+      await renderWith(h, scanHiddenText(file([line(X + Y + X), line(Y + X + X)])));
+      const focused = document.activeElement as HTMLElement;
+      expect(focused).toBe(links()[0]);
+      expect(focused.textContent).toMatch(/^Line 1,/);
+      // Activating it must reveal line 1, where XYX now stands.
+      focused.click();
+      expect(h.posted.at(-1)).toMatchObject({ type: 'revealHidden', line: 1 });
+    });
+  });
+
   it('keeps the list scrolled where it was, so the focused link stays in view', async () => {
-    const text = Array.from({ length: 55 }, (_, n) => `l${n} ${tags('x')}`).join(
+    const text = Array.from({ length: 55 }, (_, n) => `l${n} ${tags(`x${n}`)}`).join(
       String.fromCharCode(10),
     );
     const scan = scanHiddenText(text);
@@ -187,9 +273,9 @@ two ${tags('hi')}`);
     };
   }
   const longFile = (clean: number): string =>
-    Array.from({ length: 55 }, (_, n) => (n < clean ? `l${n}` : `l${n} ${tags('x')}`)).join(
-      String.fromCharCode(10),
-    );
+    Array.from({ length: 55 }, (_, n) =>
+      n < clean ? `l${n}` : `l${n} ${tags('x'.repeat(n + 1))}`,
+    ).join(String.fromCharCode(10));
   const linkTop = (label: RegExp): number => {
     const link = [...bar().querySelectorAll<HTMLElement>('.mc-hidden-link')].find((b) =>
       label.test(b.textContent ?? ''),
