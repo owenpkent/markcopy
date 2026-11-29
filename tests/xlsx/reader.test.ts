@@ -198,6 +198,18 @@ describe('number formats', () => {
     // numfmt throws on these, and workbooks do contain them.
     expect(cells(styled('[[[bogus', '12.5'))[0]).toEqual(['12.5']);
   });
+
+  it('falls back to the raw number in a 1904 workbook too, when only the whole code is malformed', () => {
+    // Each section here is a fine date format by itself. Four numeric sections
+    // is what makes the code invalid, and that must not be lost by formatting
+    // one section alone.
+    const html = render(sheetData([row(1, '<c r="A1" s="0"><v>1</v></c>')]), {
+      numFmts: [{ id: 164, code: 'yyyy;yyyy;yyyy;yyyy' }],
+      cellXfs: [164],
+      date1904: true,
+    });
+    expect(cells(html)[0]).toEqual(['1']);
+  });
 });
 
 describe('structure', () => {
