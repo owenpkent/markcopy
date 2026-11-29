@@ -888,12 +888,42 @@ describe('compile', () => {
 
   describe('the forced kill after a cancel', () => {
     // The tree kill is `taskkill` on Windows and a signal to the process group
-    // elsewhere. Both are stubbed, so no test ever signals a real pid, and
-    // counted together, so the assertions hold on either platform.
+    // elsewhere. Both are stubbed, so no test ever signals a real pid, and each
+    // test names the platform it is about, so it reads the same wherever it runs.
     let groupKill: ReturnType<typeof vi.spyOn>;
-    const treeKills = (): number =>
-      vi.mocked(spawn).mock.calls.filter(([command]) => command === 'taskkill').length +
-      groupKill.mock.calls.length;
+    /** Whether the stubbed process group still has a member to signal. */
+    let groupAlive: boolean;
+    const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+    const onPlatform = (platform: NodeJS.Platform): void => {
+      Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+    };
+    const taskkills = (): number =>
+      vi.mocked(spawn).mock.calls.filter(([command]) => command === 'taskkill').length;
+    /** Signals sent to the group, leaving out the signal-0 "is anyone there" probe. */
+    const groupSignals = (): unknown[] =>
+      groupKill.mock.calls.filter(([, sent]) => sent !== 0).map(([, sent]) => sent);
+    const treeKills = (): number => taskkills() + groupSignals().length;
+    const cancelled = (): {
+      controller: AbortController;
+      promise: ReturnType<typeof compile>;
+    } => {
+      const controller = new AbortController();
+      const promise = compile({
+        tools: { path: 'pdflatex', engine: 'tectonic' },
+        rootFile: join(dir, 'main.tex'),
+        outDir: dir,
+        signal: controller.signal,
+      });
+      controller.abort();
+      return { controller, promise };
+    };
+    /** An engine that exits as soon as it is signalled, closing its pipes. */
+    const exitsWhenSignalled = (child: ReturnType<typeof spawn>): void => {
+      setImmediate(() => {
+        Object.assign(child, { signalCode: 'SIGTERM' });
+        child.emit('close', null);
+      });
+    };
 
     /** An engine with a pid. `onKill` decides what a signal does to it. */
     const engineWith = (
@@ -920,47 +950,70 @@ describe('compile', () => {
       // Only the timers `run` arms. The fake engine closes on a real
       // setImmediate, as the test above does.
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      groupKill = vi.spyOn(process, 'kill').mockImplementation(() => true);
+      groupAlive = true;
+      groupKill = vi.spyOn(process, 'kill').mockImplementation(() => {
+        if (!groupAlive) {
+          throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+        }
+        return true;
+      });
     });
     afterEach(() => {
       groupKill.mockRestore();
       vi.useRealTimers();
+      if (realPlatform) {
+        Object.defineProperty(process, 'platform', realPlatform);
+      }
     });
 
-    it('is not sent once the engine has closed: its pid may belong to something else by then', async () => {
-      const engine = engineWith((child) => {
-        setImmediate(() => {
-          Object.assign(child, { signalCode: 'SIGTERM' });
-          child.emit('close', null);
-        });
-      });
-      const controller = new AbortController();
-      const promise = compile({
-        tools: { path: 'pdflatex', engine: 'tectonic' },
-        rootFile: join(dir, 'main.tex'),
-        outDir: dir,
-        signal: controller.signal,
-      });
-      controller.abort();
-      await expect(promise).rejects.toBeInstanceOf(CompileCancelled);
-      expect(treeKills()).toBe(1);
+    it('is not sent on Windows once the engine has closed: its pid may belong to something else by then', async () => {
+      onPlatform('win32');
+      const engine = engineWith(exitsWhenSignalled);
+      await expect(cancelled().promise).rejects.toBeInstanceOf(CompileCancelled);
+      expect(taskkills()).toBe(1);
 
       // Well past the grace period: nothing more goes to the engine or its tree.
       await vi.advanceTimersByTimeAsync(10_000);
       expect(engine.current?.kill).toHaveBeenCalledTimes(1);
-      expect(treeKills()).toBe(1);
+      expect(taskkills()).toBe(1);
+      expect(groupKill).not.toHaveBeenCalled();
+    });
+
+    it('is not sent elsewhere either when the engine took its whole group with it', async () => {
+      onPlatform('linux');
+      const engine = engineWith((child) => {
+        groupAlive = false; // nothing of the group is left once it exits
+        exitsWhenSignalled(child);
+      });
+      await expect(cancelled().promise).rejects.toBeInstanceOf(CompileCancelled);
+      expect(groupSignals()).toEqual(['SIGTERM']);
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(engine.current?.kill).toHaveBeenCalledTimes(1);
+      expect(groupSignals()).toEqual(['SIGTERM']);
+      expect(taskkills()).toBe(0);
+    });
+
+    // A wrapper that exits on the polite signal while a helper it started
+    // ignores it. The helper logs to a file of its own, so the wrapper's pipes
+    // close and Node reports the engine closed with the helper still running.
+    it('still reaches a helper left in the group after its wrapper has closed', async () => {
+      onPlatform('linux');
+      engineWith(exitsWhenSignalled); // the group stays alive: the helper is in it
+      await expect(cancelled().promise).rejects.toBeInstanceOf(CompileCancelled);
+      expect(groupSignals()).toEqual(['SIGTERM']);
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(groupSignals()).toEqual(['SIGTERM', 'SIGKILL']);
+      expect(groupKill).toHaveBeenLastCalledWith(-4242, 'SIGKILL');
+      // Once, not on every tick after.
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(groupSignals()).toEqual(['SIGTERM', 'SIGKILL']);
     });
 
     it('is still sent to an engine that ignores the polite signal', async () => {
       const engine = engineWith(() => undefined);
-      const controller = new AbortController();
-      const outcome = compile({
-        tools: { path: 'pdflatex', engine: 'tectonic' },
-        rootFile: join(dir, 'main.tex'),
-        outDir: dir,
-        signal: controller.signal,
-      }).catch((err: unknown) => err);
-      controller.abort();
+      const outcome = cancelled().promise.catch((err: unknown) => err);
       expect(treeKills()).toBe(1);
 
       await vi.advanceTimersByTimeAsync(2_000);

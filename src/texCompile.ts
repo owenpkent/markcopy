@@ -824,7 +824,8 @@ interface RunOptions {
  * nothing left for it to reach by then anyway, since `/T` cannot walk the
  * children of a process that no longer exists. POSIX keeps a group's id out
  * of circulation for as long as the group has a member, so a late signal to
- * the group still lands on the engine's own descendants or on nothing.
+ * a group that `groupOutlives` found occupied still lands on the engine's own
+ * descendants.
  */
 function killTree(child: ReturnType<typeof spawn>, signal: NodeJS.Signals | undefined): void {
   if (typeof child.pid !== 'number') {
@@ -845,6 +846,35 @@ function killTree(child: ReturnType<typeof spawn>, signal: NodeJS.Signals | unde
   } catch {
     // The group leader is already gone, or this platform's negated-pid
     // convention does not apply; the direct child.kill() above still stands.
+  }
+}
+
+/**
+ * Whether the engine's process group still has a member once the engine
+ * itself has closed.
+ *
+ * A wrapper (latexmk, or whatever `enginePath` points at) can exit on the
+ * polite signal while a helper it started ignores it. If that helper writes to
+ * a log of its own rather than the wrapper's pipes, the pipes close with the
+ * wrapper and Node reports `close` with the helper still running, still
+ * writing into the directory the next compile is about to reuse. The group is
+ * what is left to ask: signal 0 delivers nothing and fails when there is
+ * nobody to deliver to.
+ *
+ * Asked at the moment of `close`, when the id cannot yet have gone to anyone
+ * else, since a group's id stays taken while it has a member. Always false on
+ * Windows, which has no group to ask and where `killTree` gives up on an
+ * exited engine for its own reasons.
+ */
+function groupOutlives(child: ReturnType<typeof spawn>): boolean {
+  if (process.platform === 'win32' || typeof child.pid !== 'number') {
+    return false;
+  }
+  try {
+    process.kill(-child.pid, 0);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -904,10 +934,14 @@ function run(
       }
       settled = true;
       clearTimeout(stallTimer);
-      // The engine closed (or never started), so there is nothing left to
-      // insist on. Leaving this armed would fire a second, forced tree kill
-      // two seconds after an engine that had already exited politely.
-      clearTimeout(forceTimer);
+      // The engine closed (or never started). Unless it left a helper behind
+      // in its process group, there is nothing left to insist on, and leaving
+      // this armed would fire a second, forced tree kill two seconds after an
+      // engine that had already exited politely. With a helper still there the
+      // timer stays: the forced signal to the group is what stops it.
+      if (forceTimer !== undefined && !groupOutlives(child)) {
+        clearTimeout(forceTimer);
+      }
       clearTimeout(exitTimer);
       signal?.removeEventListener('abort', onAbort);
       fn();

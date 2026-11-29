@@ -6,7 +6,7 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ### Fixed
 
-- **Cancelling a LaTeX compile no longer sends a second, forced kill after the engine has gone.** Stopping a compile armed a timer that force-killed the engine's process tree two seconds later, and the timer was never cancelled when the engine exited promptly. On Windows that ran `taskkill /T /F` against a process id the system may already have given to another program. The timer is now cleared when the engine closes, and the tree kill does nothing on Windows once the engine has exited. An engine that ignores the first signal is still force-killed. (#312)
+- **Cancelling a LaTeX compile no longer sends a second, forced kill after the engine has gone.** Stopping a compile armed a timer that force-killed the engine's process tree two seconds later, and the timer was never cancelled when the engine exited promptly. On Windows that ran `taskkill /T /F` against a process id the system may already have given to another program. The tree kill now does nothing on Windows once the engine has exited, and the timer is cleared when the engine closes with nothing left in its process group. An engine that ignores the first signal is still force-killed, and so is a helper that outlives a wrapper which exited on its own. (#312)
 - **A LaTeX build folder is no longer swept while its document is still open.** A new window removes build folders untouched for a day, judged by the folder's own modified time. A recompile rewrites the files already in the folder, which does not move that time, so a document open and recompiling for more than a day could lose its PDF when a second window opened. The sweep now goes by the newest file in the folder. (#313)
 
 ### Planned
