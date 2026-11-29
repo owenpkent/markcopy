@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { bytesSource, readPe, renderPeHtml } from '../../src/pe';
 import { RangeReader } from '../../src/binary/reader';
-import { checkImageHash } from '../../src/pe/imageHash';
+import { checkImageHash, readImageDigest } from '../../src/pe/imageHash';
 import { buildPe, tlv, type PeSpec } from './fixture';
 
 const oidOf = (...bytes: number[]): Uint8Array => tlv(0x06, Uint8Array.from(bytes));
@@ -220,6 +220,13 @@ describe('Authenticode image hash', () => {
     // SizeOfHeaders is 60 bytes into the optional header.
     view.setUint32(o.checksum - 64 + 60, o.table + 8, true);
     expect(await check(file)).toBe(NOT_CHECKED_TABLE);
+  });
+
+  it('gives no digest for a digest algorithm OID cut off mid-arc', () => {
+    // A lone 0x86 says "more follows" and then nothing does; it once read as NaN.NaN.
+    expect(readImageDigest(signedWith([0x86], new Uint8Array(32)))).toBeUndefined();
+    expect(readImageDigest(signedWith([0x2a, 0x86], new Uint8Array(32)))).toBeUndefined();
+    expect(readImageDigest(signedWith([0x2a, 0x03], new Uint8Array(32)))?.oid).toBe('1.2.3');
   });
 
   it('says so when the stored digest cannot be read', async () => {

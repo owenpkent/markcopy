@@ -109,10 +109,19 @@ function dotted(der: Uint8Array, value: Node | undefined): string | undefined {
   let arc = 0;
   for (let i = value.start; i < value.end; i++) {
     arc = arc * 128 + (der[i] & 0x7f);
-    if (!(der[i] & 0x80)) {
-      arcs.push(arc);
-      arc = 0;
+    // Past 2^40 an arc is no OID anyone assigns; stop before doubles lose digits.
+    if (arc > 2 ** 40) {
+      return undefined;
     }
+    if (der[i] & 0x80) {
+      if (i === value.end - 1) {
+        // The last byte still says "more follows": the OID is cut off.
+        return undefined;
+      }
+      continue;
+    }
+    arcs.push(arc);
+    arc = 0;
   }
   const first = Math.min(Math.floor(arcs[0] / 40), 2);
   return [first, arcs[0] - first * 40, ...arcs.slice(1)].join('.');
