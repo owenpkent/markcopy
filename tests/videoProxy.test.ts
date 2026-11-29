@@ -20,6 +20,7 @@ import {
   proxyFileName,
   REMUXABLE_VIDEO,
   silentAudio,
+  spawnFailureMessage,
   sweepProxyDir,
   transcodeArgs,
   type SourceProbe,
@@ -134,6 +135,90 @@ describe('findFfmpeg', () => {
     // and turn "not installed" into a spawn failure at the worst moment.
     // win32 for the reason in the test above.
     expect(await findFfmpeg('', 'win32', { PATH: '/does/not/exist' })).toBeUndefined();
+  });
+});
+
+describe('findFfmpeg with a stubbed filesystem', () => {
+  const only =
+    (...present: string[]) =>
+    async (p: string) =>
+      present.includes(p);
+
+  it('finds ffmpeg on PATH before the fixed install locations', async () => {
+    const found = await findFfmpeg(
+      '',
+      'linux',
+      { PATH: '/a:/b' },
+      only('/b/ffmpeg', '/usr/bin/ffmpeg'),
+    );
+    expect(found).toEqual({ ffmpeg: '/b/ffmpeg', ffprobe: '/b/ffprobe' });
+  });
+
+  it('falls back to a known install location when PATH has none', async () => {
+    const found = await findFfmpeg('', 'darwin', { PATH: '/a' }, only('/opt/homebrew/bin/ffmpeg'));
+    expect(found?.ffmpeg).toBe('/opt/homebrew/bin/ffmpeg');
+  });
+
+  it('finds a Linuxbrew install', async () => {
+    const brew = '/home/linuxbrew/.linuxbrew/bin/ffmpeg';
+    const found = await findFfmpeg('', 'linux', { PATH: '' }, only(brew));
+    expect(found).toEqual({ ffmpeg: brew, ffprobe: '/home/linuxbrew/.linuxbrew/bin/ffprobe' });
+  });
+
+  it('finds winget on Windows when PATH lacks it', async () => {
+    const local = 'C:\\Users\\me\\AppData\\Local';
+    const link = local + '\\Microsoft\\WinGet\\Links\\ffmpeg.exe';
+    const found = await findFfmpeg('', 'win32', { PATH: '', LOCALAPPDATA: local }, only(link));
+    expect(found?.ffmpeg).toBe(link);
+  });
+
+  it('never probes the filesystem for a configured path', async () => {
+    let probed = false;
+    const found = await findFfmpeg('/x/ffmpeg', 'linux', {}, async () => {
+      probed = true;
+      return false;
+    });
+    expect(found?.ffmpeg).toBe('/x/ffmpeg');
+    expect(probed).toBe(false);
+  });
+
+  it('reports nothing when no candidate is present', async () => {
+    expect(await findFfmpeg('', 'linux', { PATH: '/a' }, only())).toBeUndefined();
+  });
+});
+
+describe('spawnFailureMessage', () => {
+  it('names the setting when the file is missing', () => {
+    const msg = spawnFailureMessage('/old/ffmpeg', { code: 'ENOENT', message: 'spawn ENOENT' });
+    expect(msg).toContain('/old/ffmpeg');
+    expect(msg).toContain('markcopy.video.ffmpegPath');
+    expect(msg).not.toContain('spawn ENOENT');
+  });
+
+  it('names the setting when the file is not runnable', () => {
+    const err = Object.assign(new Error('spawn EACCES'), { code: 'EACCES' });
+    expect(spawnFailureMessage('/etc/hosts', err)).toContain('markcopy.video.ffmpegPath');
+  });
+
+  // One rule: an error before the process started is a launch failure, whatever
+  // its code. UNKNOWN is what Node 20 on Windows gives for an unusable .exe.
+  it.each(['EFTYPE', 'ENOEXEC', 'UNKNOWN', 'EWHATEVER'])(
+    'names the path and the setting for %s before the process started',
+    (code) => {
+      const err = Object.assign(new Error(`spawn ${code}`), { code });
+      const msg = spawnFailureMessage('C:/bin/ffmpeg.exe', err);
+      expect(msg).toContain('C:/bin/ffmpeg.exe');
+      expect(msg).toContain('markcopy.video.ffmpegPath');
+      expect(msg).toContain(`[${code}]`);
+    },
+  );
+
+  it('keeps the original words for an error after the process started', () => {
+    const err = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+    const msg = spawnFailureMessage('ffmpeg', err, true);
+    expect(msg).toBe('could not run ffmpeg (write EPIPE).');
+    expect(msg).not.toContain('markcopy.video.ffmpegPath');
+    expect(spawnFailureMessage('ffmpeg', 'odd', true)).toBe('could not run ffmpeg (odd).');
   });
 });
 

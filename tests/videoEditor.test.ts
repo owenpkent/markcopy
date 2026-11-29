@@ -354,6 +354,43 @@ describe('VideoEditorProvider container offers', () => {
     expect(posted.filter((m) => m.type === 'load').at(-1)).toMatchObject({ source: 'proxy' });
   });
 
+  it('looks for ffmpeg again when the setting changes while the panel is open', async () => {
+    tools.probeSource.mockResolvedValue(probeOf({ codec: 'vp8' }));
+    tools.findFfmpeg.mockImplementation(async (configured: string) =>
+      configured
+        ? { ffmpeg: configured, ffprobe: 'ffprobe' }
+        : { ffmpeg: 'old', ffprobe: 'ffprobe' },
+    );
+    const vs = await import('vscode');
+    let configured = '';
+    const original = vi.mocked(vs.workspace.getConfiguration).getMockImplementation();
+    vi.mocked(vs.workspace.getConfiguration).mockImplementation(
+      () =>
+        ({
+          get: (key: string, fallback: unknown) =>
+            key === 'video.transcode' ? 'ask' : key === 'video.ffmpegPath' ? configured : fallback,
+          inspect: () => undefined,
+          update: configUpdate,
+        }) as never,
+    );
+    try {
+      const { send } = await open('clip.webm');
+      await send({ type: 'proxyRequest' });
+      expect(tools.findFfmpeg).toHaveBeenLastCalledWith('');
+      // Nothing is built yet and the setting is unchanged, so a second offer
+      // must reuse the cached lookup (this fails if the cache is removed).
+      const lookups = tools.findFfmpeg.mock.calls.length;
+      await send({ type: 'proxyRequest' });
+      expect(tools.findFfmpeg.mock.calls.length).toBe(lookups);
+      configured = 'C:/new/ffmpeg.exe';
+      await send({ type: 'proxyStart', kind: 'picture' });
+      expect(tools.findFfmpeg).toHaveBeenLastCalledWith('C:/new/ffmpeg.exe');
+      expect(tools.transcode.mock.calls[0][0].ffmpeg).toBe('C:/new/ffmpeg.exe');
+    } finally {
+      vi.mocked(vs.workspace.getConfiguration).mockImplementation(original as never);
+    }
+  });
+
   it('does not flag a codec that has to be re-encoded', async () => {
     tools.probeSource.mockResolvedValue(probeOf({ codec: 'vp8' }));
     const { posted, send } = await open('clip.webm');

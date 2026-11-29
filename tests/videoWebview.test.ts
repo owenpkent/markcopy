@@ -571,3 +571,15 @@ describe('video webview control bar', () => {
     expect(document.body.classList.contains('mc-fullscreen')).toBe(false);
   });
 });
+
+describe('video webview failed build', () => {
+  it('offers Try Again, which asks the host to build again', async () => {
+    await import('../src/webview/video');
+    fromHost({ type: 'proxy', state: 'failed', detail: 'could not run ffmpeg' });
+    const buttons = [...document.querySelectorAll('#mc-error button')] as HTMLButtonElement[];
+    const retry = buttons.find((b) => b.textContent === 'Try Again');
+    expect(retry).toBeDefined();
+    retry?.click();
+    expect(posted).toHaveBeenCalledWith({ type: 'proxyStart' });
+  });
+});
