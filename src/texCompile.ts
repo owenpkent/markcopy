@@ -542,6 +542,36 @@ export async function removeQuietly(p: string): Promise<void> {
 }
 
 /**
+ * When an output directory was last written to: its own modified time, or the
+ * newest of the entries directly inside it.
+ *
+ * The directory's own time is not enough. It moves when an entry is added,
+ * removed or renamed, and a recompile does none of those: it rewrites the
+ * `.pdf`, `.aux` and `.log` that are already there. A document that had been
+ * open and recompiling for more than a day therefore looked abandoned, and
+ * opening a second window swept its PDF out from under it.
+ */
+async function lastWrite(dir: string, own: number): Promise<number> {
+  let newest = own;
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return newest;
+  }
+  // One at a time: this runs at activation, and nothing is waiting on it.
+  for (const name of names) {
+    try {
+      // lstat, so a link is dated by itself and not by whatever it points at.
+      newest = Math.max(newest, (await lstat(join(dir, name))).mtimeMs);
+    } catch {
+      /* removed while this was looking; the rest still count */
+    }
+  }
+  return newest;
+}
+
+/**
  * Delete output directories left behind by a window that never got the
  * chance to clean up.
  *
@@ -563,7 +593,7 @@ export async function sweepTexRoot(now: number = Date.now()): Promise<void> {
       const full = join(root, name);
       try {
         const info = await stat(full);
-        if (info.isDirectory() && now - info.mtimeMs > STALE_TEX_MS) {
+        if (info.isDirectory() && now - (await lastWrite(full, info.mtimeMs)) > STALE_TEX_MS) {
           await removeQuietly(full);
         }
       } catch {
@@ -780,12 +810,24 @@ interface RunOptions {
  * POSIX, `child` is spawned detached (see `spawn` above) so it leads its own
  * process group, and signalling the negated pid reaches every process in that
  * group rather than only the leader.
+ *
+ * On Windows this does nothing once the engine itself has exited. `taskkill`
+ * finds the tree through the engine's own pid, and Windows is free to hand
+ * that number to an unrelated process as soon as the engine is gone: a late
+ * `/T /F` would then take that process and everything under it. There is
+ * nothing left for it to reach by then anyway, since `/T` cannot walk the
+ * children of a process that no longer exists. POSIX keeps a group's id out
+ * of circulation for as long as the group has a member, so a late signal to
+ * the group still lands on the engine's own descendants or on nothing.
  */
 function killTree(child: ReturnType<typeof spawn>, signal: NodeJS.Signals | undefined): void {
   if (typeof child.pid !== 'number') {
     return;
   }
   if (process.platform === 'win32') {
+    if (child.exitCode != null || child.signalCode != null) {
+      return;
+    }
     spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }).on(
       'error',
       () => undefined, // best-effort; the caller's own grace period and hard timeout still apply
@@ -845,6 +887,7 @@ function run(
     let lineBuffer = '';
     let settled = false;
     let stallTimer: NodeJS.Timeout | undefined;
+    let forceTimer: NodeJS.Timeout | undefined;
     let exitTimer: NodeJS.Timeout | undefined;
     let stalled = false;
     let cancelled = false;
@@ -855,6 +898,10 @@ function run(
       }
       settled = true;
       clearTimeout(stallTimer);
+      // The engine closed (or never started), so there is nothing left to
+      // insist on. Leaving this armed would fire a second, forced tree kill
+      // two seconds after an engine that had already exited politely.
+      clearTimeout(forceTimer);
       clearTimeout(exitTimer);
       signal?.removeEventListener('abort', onAbort);
       fn();
@@ -887,13 +934,18 @@ function run(
       killTree(child, undefined);
       // A process that ignores the polite signal still holds the .log and
       // .pdf files open, which on Windows fails the reread and the next
-      // compile's overwrite. Insist after a moment.
-      setTimeout(() => {
+      // compile's overwrite. Insist after a moment, unless it has closed by
+      // then (`finish` clears this). A second `kill()`, a stall after a
+      // cancel say, replaces the timers rather than stacking them.
+      clearTimeout(forceTimer);
+      forceTimer = setTimeout(() => {
         child.kill('SIGKILL');
         killTree(child, 'SIGKILL');
-      }, KILL_GRACE_MS).unref?.();
+      }, KILL_GRACE_MS);
+      forceTimer.unref?.();
       // And stop waiting eventually regardless: a caller left hanging on a
       // process that will not die is worse than settling early.
+      clearTimeout(exitTimer);
       exitTimer = setTimeout(rejectKilled, KILL_GRACE_MS * 2);
       exitTimer.unref?.();
     };
