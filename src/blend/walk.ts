@@ -30,7 +30,14 @@ export const KEEP_ID = 2048;
 export const MAX_KEPT_PER_CODE = 500;
 /** Data-blocks whose start is kept, of every type together. */
 export const MAX_KEPT = 8000;
+/**
+ * Bytes kept from a scene, the first MAX_SCENES of them: its frame range sits
+ * past the first kilobyte, inside the render settings.
+ */
+export const KEEP_SCENE = 8192;
 export const MAX_SCENES = 64;
+/** Distinct library pointers whose data-blocks are counted. Another file's worth are ignored. */
+export const MAX_LIBRARY_REFS = 4096;
 /** The longest side of a thumbnail that is shown. Blender writes 128 or 256. */
 export const MAX_THUMB_SIDE = 512;
 /** The struct table is about 130 KiB in Blender 5. */
@@ -38,7 +45,11 @@ export const MAX_DNA = 1024 * 1024;
 
 const LEGACY_HEAD = 12;
 const LARGE_HEAD = 17;
+/** The shortest end marker an old file may have: "ENDB" and a zero length. */
+const LEGACY_END = 8;
 const MAX_HEAD = 32;
+/** An ID starts with four pointers: next, prev, newid, and the library the block came from. */
+const REF_END = 4;
 const GLOB_KEEP = 4096;
 const REND_KEEP = 1024;
 const THUMB_KEEP = 8 + MAX_THUMB_SIDE * MAX_THUMB_SIDE * 4;
@@ -61,6 +72,8 @@ export interface Kept {
   data: Uint8Array;
   /** For a library: how many placeholder blocks for linked data followed it. */
   linked?: number;
+  /** For a library: the address its block was written from, which the data-blocks it holds point back to. */
+  address?: bigint;
 }
 
 const isDigit = (byte: number): boolean => byte >= 0x30 && byte <= 0x39;
@@ -96,6 +109,12 @@ export class BlockWalker implements BlendSink {
   global?: Kept;
   dna?: Kept;
   dnaTooBig = false;
+  /**
+   * Data-blocks that name a library in their ID, by the library's address. A
+   * block saved from a library (a packed one, say) is a whole data-block of its
+   * own type, not a placeholder, and this is the only thing that ties it to one.
+   */
+  readonly libraryRefs = new Map<bigint, number>();
 
   private readonly head = new Uint8Array(MAX_HEAD);
   private readonly headView = new DataView(this.head.buffer);
@@ -160,6 +179,29 @@ export class BlockWalker implements BlendSink {
     this.drop -= Math.min(count, this.drop);
     if (this.drop === 0 && this.want === 0 && !this.keeping) {
       this.nextBlock();
+    }
+  }
+
+  /**
+   * Told that the bytes have ended. Old files end with a bare "ENDB" and its
+   * four-byte length, eight bytes and not a whole block header, so the walker
+   * is still waiting for the rest of a header that is not coming.
+   */
+  finish(): void {
+    if (this.done || this.ended || !this.header || this.header.large || this.want === 0) {
+      return;
+    }
+    const head = this.head;
+    if (
+      this.have >= LEGACY_END &&
+      head[0] === 0x45 &&
+      head[1] === 0x4e &&
+      head[2] === 0x44 &&
+      head[3] === 0x42
+    ) {
+      this.blocks++;
+      this.ended = true;
+      this.done = true;
     }
   }
 
@@ -307,18 +349,53 @@ export class BlockWalker implements BlendSink {
       }
       return;
     }
+    const pointerSize = (this.header as BlendHeader).pointerSize;
     if (code === 'LI') {
       this.library = undefined;
     }
     const kept = this.keptOf.get(code) ?? 0;
     if (kept >= MAX_KEPT_PER_CODE || this.ids.length >= MAX_KEPT) {
+      // Past the cap the start is not kept, but the library it names is still counted.
+      if (code !== 'LI') {
+        this.keep(code, sdna, length, REF_END * pointerSize, (whole) => this.tally(whole));
+      }
       return;
     }
     this.keptOf.set(code, kept + 1);
-    const block = this.keep(code, sdna, length, KEEP_ID, (whole) => this.ids.push(whole));
+    const most = code === 'SC' && kept < MAX_SCENES ? KEEP_SCENE : KEEP_ID;
+    const block = this.keep(code, sdna, length, most, (whole) => {
+      this.ids.push(whole);
+      if (code !== 'LI') {
+        this.tally(whole);
+      }
+    });
     if (code === 'LI') {
       block.linked = 0;
+      block.address = this.address(this.headView, 8, pointerSize);
       this.library = block;
+    }
+  }
+
+  private address(view: DataView, at: number, size: number): bigint {
+    return size === 8 ? view.getBigUint64(at, true) : BigInt(view.getUint32(at, true));
+  }
+
+  /** Count the library a data-block's ID points at. `lib` follows `next`, `prev` and `newid`. */
+  private tally(kept: Kept): void {
+    const size = (this.header as BlendHeader).pointerSize;
+    if (kept.data.length < REF_END * size) {
+      return;
+    }
+    const view = new DataView(kept.data.buffer, kept.data.byteOffset, kept.data.length);
+    const lib = this.address(view, (REF_END - 1) * size, size);
+    if (lib === 0n) {
+      return;
+    }
+    const seen = this.libraryRefs.get(lib);
+    if (seen !== undefined) {
+      this.libraryRefs.set(lib, seen + 1);
+    } else if (this.libraryRefs.size < MAX_LIBRARY_REFS) {
+      this.libraryRefs.set(lib, 1);
     }
   }
 

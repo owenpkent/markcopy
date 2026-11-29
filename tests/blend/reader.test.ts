@@ -18,7 +18,7 @@ import {
   THUMBNAIL_DAMAGED,
   THUMBNAIL_TOO_BIG,
 } from '../../src/blend/read';
-import { BIG_ENDIAN, NOT_BLEND } from '../../src/blend/walk';
+import { BIG_ENDIAN, MAX_KEPT_PER_CODE, MAX_SCENES, NOT_BLEND } from '../../src/blend/walk';
 import {
   buildBlend,
   filler,
@@ -187,6 +187,94 @@ describe('readBlend: the global block', () => {
   });
 });
 
+describe('readBlend: scenes read from their own blocks', () => {
+  const scene = (name: string, start: number, end: number) => ({
+    code: 'SC',
+    name,
+    frames: [start, end] as [number, number],
+  });
+
+  it('lists a second scene that has no render-info block, with its own frame range', async () => {
+    // Blender writes the render info for the current scene only, so Alternate has none.
+    const info = await read(
+      buildBlend({
+        scenes: [{ name: 'Primary', start: 1, end: 250 }],
+        blocks: [scene('Primary', 1, 250), scene('Alternate', 7, 17)],
+      }),
+    );
+    expect(info.scenes).toEqual([
+      { name: 'Primary', startFrame: 1, endFrame: 250 },
+      { name: 'Alternate', startFrame: 7, endFrame: 17 },
+    ]);
+    expect(info.kinds.find((k) => k.code === 'SC')?.count).toBe(2);
+  });
+
+  it.each(['legacy64', 'legacy32', 'large'] as BlendLayout[])(
+    'reads scenes from a %s file',
+    async (layout) => {
+      const info = await read(buildBlend({ layout, blocks: [scene('Only', -5, 40)] }));
+      expect(info.scenes).toEqual([{ name: 'Only', startFrame: -5, endFrame: 40 }]);
+    },
+  );
+
+  it('prefers the scene block to the render info of the same name', async () => {
+    const info = await read(
+      buildBlend({
+        scenes: [{ name: 'Scene', start: 99, end: 100 }],
+        blocks: [scene('Scene', 1, 24)],
+      }),
+    );
+    expect(info.scenes).toEqual([{ name: 'Scene', startFrame: 1, endFrame: 24 }]);
+  });
+
+  it('falls back to the render info for a scene it could not read, and without a struct table', async () => {
+    const info = await read(
+      buildBlend({
+        scenes: [
+          { name: 'Gone', start: 3, end: 9 },
+          { name: 'Kept', start: 1, end: 2 },
+        ],
+        blocks: [scene('Kept', 1, 2)],
+      }),
+    );
+    expect(info.scenes).toEqual([
+      { name: 'Kept', startFrame: 1, endFrame: 2 },
+      { name: 'Gone', startFrame: 3, endFrame: 9 },
+    ]);
+    const noTable = await read(
+      buildBlend({
+        scenes: [{ name: 'Current', start: 5, end: 6 }],
+        blocks: [scene('Current', 5, 6), scene('Other', 7, 8)],
+        dna: false,
+      }),
+    );
+    expect(noTable.scenes).toEqual([{ name: 'Current', startFrame: 5, endFrame: 6 }]);
+  });
+
+  it('does not list a scene that lives in a library as one of this file', async () => {
+    const info = await read(
+      buildBlend({
+        blocks: [scene('Local', 1, 10), { ...scene('Linked', 50, 60), lib: 0x5000n }],
+      }),
+    );
+    expect(info.scenes).toEqual([{ name: 'Local', startFrame: 1, endFrame: 10 }]);
+  });
+
+  it('cleans a scene name taken from its block', async () => {
+    const info = await read(buildBlend({ blocks: [scene('Sc\u202ee\u0007ne', 1, 2)] }));
+    expect(info.scenes).toHaveLength(1);
+    expect(info.scenes[0].name).not.toContain('\u202e');
+    expect(info.scenes[0].name).not.toContain('\u0007');
+  });
+
+  it('lists at most MAX_SCENES, whatever the file holds', async () => {
+    const many = Array.from({ length: MAX_SCENES + 30 }, (_, i) => scene(`S${i}`, i, i + 1));
+    const info = await read(buildBlend({ blocks: many }));
+    expect(info.scenes).toHaveLength(MAX_SCENES);
+    expect(info.kinds.find((k) => k.code === 'SC')?.count).toBe(MAX_SCENES + 30);
+  });
+});
+
 describe('readBlend: what the file holds', () => {
   it('lists each type with its names in file order, and the types in the table order', async () => {
     const info = await read(
@@ -303,6 +391,72 @@ describe('readBlend: libraries', () => {
       { path: '//none.blend', linked: 0 },
     ]);
     expect(info.kinds.find((k) => k.code === 'ID')?.count).toBe(4);
+  });
+
+  it('counts the data-blocks saved from a library, which are whole blocks and not placeholders', async () => {
+    // A packed library's mesh and object are ordinary blocks that name the library in their ID.
+    const lib = 0x7f00n;
+    const info = await read(
+      buildBlend({
+        blocks: [
+          { code: 'OB', name: 'Local' },
+          { code: 'ME', name: 'Mesh', vertices: 3, lib },
+          { code: 'OB', name: 'Packed', lib },
+          { code: 'MA', name: 'Elsewhere', lib: 0x9999n },
+          { code: 'LI', path: '//packed.blend', address: lib, linked: 1 },
+        ],
+      }),
+    );
+    expect(info.libraries).toEqual([{ path: '//packed.blend', linked: 3 }]);
+  });
+
+  it.each(['legacy64', 'legacy32', 'large'] as BlendLayout[])(
+    'attributes saved-from-library blocks to the right library in a %s file',
+    async (layout) => {
+      const info = await read(
+        buildBlend({
+          layout,
+          blocks: [
+            { code: 'LI', path: '//a.blend', address: 0x1100n },
+            { code: 'LI', path: '//b.blend', address: 0x2200n },
+            { code: 'OB', name: 'A1', lib: 0x1100n },
+            { code: 'OB', name: 'B1', lib: 0x2200n },
+            { code: 'OB', name: 'B2', lib: 0x2200n },
+          ],
+        }),
+      );
+      expect(info.libraries).toEqual([
+        { path: '//a.blend', linked: 1 },
+        { path: '//b.blend', linked: 2 },
+      ]);
+    },
+  );
+
+  it('counts saved-from-library blocks past the per-type cap on kept blocks', async () => {
+    const extra = 40;
+    const blocks = [
+      { code: 'LI', path: '//big.blend', address: 0x4400n },
+      ...Array.from({ length: MAX_KEPT_PER_CODE + extra }, () => ({
+        code: 'MA',
+        name: 'M',
+        lib: 0x4400n,
+      })),
+    ];
+    const info = await read(buildBlend({ blocks }));
+    expect(info.libraries).toEqual([{ path: '//big.blend', linked: MAX_KEPT_PER_CODE + extra }]);
+  });
+
+  it('counts no block that names no library, or one this file does not hold', async () => {
+    const info = await read(
+      buildBlend({
+        blocks: [
+          { code: 'LI', path: '//lib.blend', address: 0x5500n },
+          { code: 'OB', name: 'Local' },
+          { code: 'OB', name: 'Stray', lib: 0x5501n },
+        ],
+      }),
+    );
+    expect(info.libraries).toEqual([{ path: '//lib.blend', linked: 0 }]);
   });
 
   it('reads the path from the older field name', async () => {
@@ -483,6 +637,46 @@ describe('readBlend: files that end early or lack a table', () => {
     ]);
   });
 
+  describe('the eight-byte end marker of old files', () => {
+    it.each(['legacy64', 'legacy32'] as BlendLayout[])(
+      'ends a %s file that closes with ENDB and a four-byte length',
+      async (layout) => {
+        const info = await read(buildBlend({ layout, blocks, shortEnd: true }));
+        expect(info.complete).toBe(true);
+        expect(info.warnings).toEqual([]);
+        expect(info.kinds.map((k) => k.code)).toEqual(['OB', 'ME']);
+      },
+    );
+
+    it('reads a compressed file that closes the same way', async () => {
+      const info = await read(gzipBlend(buildBlend({ blocks, shortEnd: true })));
+      expect(info.complete).toBe(true);
+      expect(info.warnings).toEqual([]);
+    });
+
+    it('still reports a file cut inside the marker, or inside any other header', async () => {
+      const whole = buildBlend({ blocks, shortEnd: true });
+      const cutMarker = await read(whole.subarray(0, whole.length - 4));
+      expect(cutMarker.complete).toBe(false);
+      expect(cutMarker.warnings[0]).toBe(`Only part of this file was read: ${CUT_SHORT}`);
+      const cutHeader = await read(buildBlend({ blocks, end: false, truncateAt: 12 + 24 + 5 }));
+      expect(cutHeader.complete).toBe(false);
+      expect(cutHeader.warnings[0]).toBe(`Only part of this file was read: ${CUT_SHORT}`);
+    });
+
+    it('does not take eight bytes of something else for the marker', async () => {
+      const whole = buildBlend({ blocks, shortEnd: true });
+      const other = Uint8Array.from(whole);
+      other.set([0x45, 0x4e, 0x44, 0x58], other.length - 8);
+      expect((await read(other)).complete).toBe(false);
+    });
+
+    it('leaves a large-layout file without its full end block incomplete', async () => {
+      const info = await read(buildBlend({ layout: 'large', blocks, shortEnd: true }));
+      expect(info.complete).toBe(false);
+    });
+  });
+
   it('reports a file cut off inside its header, as not a Blender file', async () => {
     await expect(read(buildBlend({ truncateAt: 5 }))).rejects.toThrow(NOT_BLEND);
   });
@@ -608,11 +802,14 @@ describe('readBlend: compressed files', () => {
     expect(info.unpackedSize).toBeLessThan(plainBytes.length);
   });
 
-  it('refuses a Zstandard file whose second frame is damaged before anything is read', async () => {
-    // The frames are all checked first. The first is 4 + 2 + 3 + 8192 bytes: magic, header, one block.
+  it('gives what the frames before a damaged one hold, with a note', async () => {
+    // Each frame is checked as it is reached. The first is 4 + 2 + 3 + 8192 bytes: magic, header, one block.
     const damaged = Uint8Array.from(zstdBlend(plainBytes, { frameSize: 8192 }));
     damaged.set([0, 0, 0, 0], 8201);
-    await expect(read(damaged)).rejects.toBeInstanceOf(BlendError);
+    const info = await read(damaged);
+    expect(info.complete).toBe(false);
+    expect(info.warnings[0]).toMatch(/^Only part of this file was read: /);
+    expect(info.unpackedSize).toBe(8192);
   });
 });
 

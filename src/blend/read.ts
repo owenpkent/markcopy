@@ -25,7 +25,7 @@ import {
 } from './model';
 import { parseDna, type Dna, type DnaField, type DnaStruct } from './sdna';
 import { unpackBlend } from './unpack';
-import { BlockWalker, MAX_THUMB_SIDE, NOT_BLEND, type Kept } from './walk';
+import { BlockWalker, MAX_SCENES, MAX_THUMB_SIDE, NOT_BLEND, type Kept } from './walk';
 
 const MAX_TEXT = 1024;
 /** Names listed for one type of data-block. */
@@ -119,6 +119,14 @@ function int(data: Uint8Array, field: DnaField | undefined): number | undefined 
   return new DataView(data.buffer, data.byteOffset, data.length).getInt32(field.offset, true);
 }
 
+/** True when the pointer field is all zero bytes: the data-block is this file's own, not linked. */
+function pointerIsNull(data: Uint8Array, field: DnaField): boolean {
+  if (field.offset + field.size > data.length) {
+    return false;
+  }
+  return data.subarray(field.offset, field.offset + field.size).every((byte) => byte === 0);
+}
+
 /** 293 is "2.93", 405 is "4.5": the minor version lost its leading zero with 3.0. */
 export function versionText(fileVersion: number): string {
   const major = Math.floor(fileVersion / 100);
@@ -153,7 +161,8 @@ function readGlobal(info: BlendInfo, kept: Kept, dna: Dna): void {
   info.savedAs = chars(data, struct.field('filepath', 'filename')) || undefined;
 }
 
-function readScene(kept: Kept): BlendScene | undefined {
+/** The scene a REND block describes: the frame range and name Blender writes ahead of the data-blocks. */
+function readSceneSummary(kept: Kept): BlendScene | undefined {
   const data = kept.data;
   if (data.length < 8) {
     return undefined;
@@ -164,6 +173,46 @@ function readScene(kept: Kept): BlendScene | undefined {
     startFrame: view.getInt32(0, true),
     endFrame: view.getInt32(4, true),
   };
+}
+
+/**
+ * Every local scene's frame range, read from its own block. Blender writes a
+ * REND summary only for the scene that was current and those flagged for
+ * background rendering, so a second scene is otherwise missing.
+ */
+function readScenes(walker: BlockWalker, dna: Dna | undefined): BlendScene[] {
+  const scenes: BlendScene[] = [];
+  const idStruct = dna?.struct('ID');
+  const nameField = idStruct?.field('name');
+  const libField = idStruct?.field('lib');
+  const sceneStruct = dna?.struct('Scene');
+  const render = sceneStruct?.field('r');
+  const renderStruct = render && !render.pointer ? dna?.struct(render.type) : undefined;
+  const first = renderStruct?.field('sfra');
+  const last = renderStruct?.field('efra');
+  if (dna && nameField && libField && libField.pointer && render && first && last) {
+    for (const kept of walker.ids) {
+      if (kept.code !== 'SC' || scenes.length >= MAX_SCENES) {
+        continue;
+      }
+      const struct = structOf(dna, kept);
+      if (struct !== sceneStruct || !sceneStruct || !pointerIsNull(kept.data, libField)) {
+        continue;
+      }
+      const start = int(kept.data, { ...first, offset: render.offset + first.offset });
+      const end = int(kept.data, { ...last, offset: render.offset + last.offset });
+      if (start !== undefined && end !== undefined) {
+        scenes.push({ name: chars(kept.data, nameField, 2), startFrame: start, endFrame: end });
+      }
+    }
+  }
+  for (const kept of walker.scenes) {
+    const scene = readSceneSummary(kept);
+    if (scene && scenes.length < MAX_SCENES && !scenes.some((one) => one.name === scene.name)) {
+      scenes.push(scene);
+    }
+  }
+  return scenes;
 }
 
 // The block is two 32-bit sizes and then 8-bit RGBA rows, bottom row first.
@@ -230,7 +279,17 @@ function readDataBlocks(info: BlendInfo, walker: BlockWalker, dna: Dna | undefin
         // Before 2.9 "name" was the path as saved and "filepath" the absolute one.
         const path = chars(kept.data, struct.field('name', 'filepath'));
         if (libraries.length < MAX_LIBRARIES) {
-          libraries.push({ path, linked: kept.linked ?? 0 });
+          // The walker counts these as it goes, before the struct table at the
+          // end of the file has been read, so it goes by where `lib` has sat in
+          // every ID for as long as there have been libraries: the fourth
+          // pointer. Now that the table is here it gets to confirm that. A file
+          // whose own table puts `lib` anywhere else was counted from the wrong
+          // bytes, and its count is left out rather than shown.
+          const lib = dna.struct('ID')?.field('lib');
+          const counted = lib !== undefined && lib.pointer && lib.offset === 3 * lib.size;
+          const refs =
+            counted && kept.address !== undefined ? (walker.libraryRefs.get(kept.address) ?? 0) : 0;
+          libraries.push({ path, linked: (kept.linked ?? 0) + refs });
         }
       } else {
         const field =
@@ -300,12 +359,7 @@ export async function readBlend(source: ByteSource): Promise<BlendInfo> {
   if (walker.global && dna) {
     readGlobal(info, walker.global, dna);
   }
-  for (const kept of walker.scenes) {
-    const scene = readScene(kept);
-    if (scene) {
-      info.scenes.push(scene);
-    }
-  }
+  info.scenes.push(...readScenes(walker, dna));
   if (walker.thumbnailTooBig) {
     info.warnings.push(THUMBNAIL_TOO_BIG);
   } else if (walker.thumbnail) {

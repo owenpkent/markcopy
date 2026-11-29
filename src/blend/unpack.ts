@@ -21,6 +21,8 @@ export interface BlendSink {
   skippable(): number;
   /** Told that `count` bytes were passed over without being pushed. */
   skip(count: number): void;
+  /** Told that the bytes ran out, as opposed to the sink saying it had enough. */
+  finish?(): void;
 }
 
 export interface Unpacked {
@@ -88,7 +90,11 @@ async function plain(source: ByteSource, sink: BlendSink): Promise<number> {
 }
 
 /** Hand the file's unpacked bytes to `sink`, from the start, until it has enough or they run out. */
-export async function unpackBlend(source: ByteSource, sink: BlendSink): Promise<Unpacked> {
+export async function unpackBlend(
+  source: ByteSource,
+  sink: BlendSink,
+  budget: number = MAX_UNPACKED,
+): Promise<Unpacked> {
   const magic = await source.read(0, Math.min(4, source.size));
   const gzip = magic.length >= 2 && magic[0] === 0x1f && magic[1] === 0x8b;
   const zstd =
@@ -98,7 +104,9 @@ export async function unpackBlend(source: ByteSource, sink: BlendSink): Promise<
     magic[2] === 0x2f &&
     magic[3] === 0xfd;
   if (!gzip && !zstd) {
-    return { compression: 'none', unpacked: await plain(source, sink) };
+    const unpacked = await plain(source, sink);
+    sink.finish?.();
+    return { compression: 'none', unpacked };
   }
   const cut = source.size > MAX_PACKED;
   const data = await readAll(source, Math.min(source.size, MAX_PACKED));
@@ -112,9 +120,9 @@ export async function unpackBlend(source: ByteSource, sink: BlendSink): Promise<
   };
   try {
     if (gzip) {
-      gunzipUntil(data, MAX_UNPACKED, onChunk);
+      gunzipUntil(data, budget, onChunk);
     } else {
-      unzstdUntil(data, MAX_UNPACKED, onChunk, zstdLimits(data.length));
+      unzstdUntil(data, budget, onChunk, zstdLimits(data.length));
     }
   } catch (error) {
     if (!(error instanceof ReadError)) {
@@ -124,6 +132,9 @@ export async function unpackBlend(source: ByteSource, sink: BlendSink): Promise<
   }
   if (cut && !enough) {
     problem = PACKED_TOO_BIG;
+  }
+  if (!enough && !problem) {
+    sink.finish?.();
   }
   return { compression: gzip ? 'gzip' : 'zstd', unpacked, problem };
 }

@@ -229,14 +229,15 @@ interface ZstdFrame {
 }
 
 /**
- * Walk every frame of the input, reading only headers, and return the data
- * frames. A check on the first frame is not a check: fzstd sizes its window from
- * each frame's own header, so each one is validated here before any reaches it.
+ * Walk the frames of the input, reading only headers, and yield the data
+ * frames one at a time. A check on the first frame is not a check: fzstd sizes
+ * its window from each frame's own header, so each one is validated here before
+ * it reaches the decoder. The walk is lazy so that the frames before a bad one
+ * (or one that would pass the output budget) are still delivered.
  * Skippable frames are dropped. Throws when a frame asks for more than allowed.
  */
-function zstdFrames(data: Uint8Array, max: number, limits: ZstdLimits): ZstdFrame[] {
+function* zstdFrames(data: Uint8Array, max: number, limits: ZstdLimits): Generator<ZstdFrame> {
   const view = new DataView(data.buffer, data.byteOffset, data.length);
-  const frames: ZstdFrame[] = [];
   let pos = 0;
   let declared = 0;
   let shifted = 0;
@@ -321,9 +322,8 @@ function zstdFrames(data: Uint8Array, max: number, limits: ZstdLimits): ZstdFram
       at += 4;
     }
     pos = Math.min(at, data.length);
-    frames.push({ start, end: pos });
+    yield { start, end: pos };
   }
-  return frames;
 }
 
 /**
@@ -349,14 +349,12 @@ export function unzstdUntil(
   if (data.length === 0) {
     throw new PackageError(DAMAGED);
   }
-  const frames = zstdFrames(data, max, limits);
-  if (frames.length === 0) {
-    throw new PackageError(DAMAGED);
-  }
   let total = 0;
+  let any = false;
   try {
     // One decoder per validated frame, so its window is the one that was checked.
-    for (const frame of frames) {
+    for (const frame of zstdFrames(data, max, limits)) {
+      any = true;
       const decoder = new ZstdDecompress((chunk) => {
         total += chunk.length;
         if (total > max) {
@@ -370,6 +368,9 @@ export function unzstdUntil(
         const end = Math.min(i + ZSTD_SLICE, frame.end);
         decoder.push(data.subarray(i, end), end === frame.end);
       }
+    }
+    if (!any) {
+      throw new PackageError(DAMAGED);
     }
   } catch (error) {
     if (error instanceof Stop) {
