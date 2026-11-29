@@ -156,7 +156,7 @@
         "command": "markcopy.fileInfo.read",
         "title": "MarkCopy: Read This File",
         "category": "MarkCopy",
-        "enablement": "activeCustomEditorId == markcopy.exePreview || activeCustomEditorId == markcopy.packagePreview || activeCustomEditorId == markcopy.keyFilePreview"
+        "enablement": "activeCustomEditorId == markcopy.exePreview || activeCustomEditorId == markcopy.packagePreview || activeCustomEditorId == markcopy.keyFilePreview || activeCustomEditorId == markcopy.blendPreview"
       },
       {
         "command": "markcopy.fileInfo.openAsPackage",
@@ -533,6 +533,19 @@
           }
         ],
         "priority": "option"
+      },
+      {
+        "viewType": "markcopy.blendPreview",
+        "displayName": "MarkCopy Blender File Info",
+        "selector": [
+          {
+            "filenamePattern": "*.blend"
+          },
+          {
+            "filenamePattern": "*.BLEND"
+          }
+        ],
+        "priority": "default"
       },
       {
         "viewType": "markcopy.stlPreview",
@@ -1002,7 +1015,7 @@
         "markcopy.fileInfo.confirm": {
           "type": "boolean",
           "default": true,
-          "description": "Ask before reading an executable or a package. When on, opening one shows its name and size and a Read this file button, and nothing in the file is read until you press it. When off, the file is read as soon as it is opened. Either way it is read in an isolated worker and never run."
+          "description": "Ask before reading an executable, a package or a Blender file. When on, opening one shows its name and size and a Read this file button, and nothing in the file is read until you press it. When off, the file is read as soon as it is opened. Either way it is read in an isolated worker and never run."
         },
         "markcopy.xlsx.maxRows": {
           "type": "number",

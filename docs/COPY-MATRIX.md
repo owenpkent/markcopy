@@ -256,6 +256,19 @@ Differences worth stating:
 - **Scripts are not on the page, so they are not in a copy.** The page says only that they exist.
 - There is no editing and no writeback: MarkCopy never writes to the file, and never installs or runs it.
 
+## Blender file info (.blend)
+
+The page is ordinary semantic HTML in the shared shell, like the executable page: headings and tables, so a selection offers **Copy Selection** and **Copy as** > **Markdown**, a table (File, Scenes, Contents, Meshes, Linked libraries, File paths) offers the full [table](#table) menu (**Copy Table** as rich text, **Copy as** > Markdown, CSV, TSV, PNG), and **Search Google** appears on a selection, as everywhere. It covers `.blend` files.
+
+Differences worth stating:
+
+- **The page has to be read first.** Until **Read this file** is pressed (or **MarkCopy: Read This File** is run, or `markcopy.fileInfo.confirm` is off), the page is only the file's name and size and the button, and there is nothing to copy but those.
+- **Copy Whole Document as Rich Text, Save as PDF, Save as Word, and Save as PowerPoint take the whole page.** What you copy is what rendered: a list the reader capped (the first 200 names of a type, say) is copied as shown, with its "and N more" line.
+- **The SHA-256 and every other value are text.** Select a cell and **Copy Selection**, or copy the File table as CSV or TSV.
+- **The thumbnail is a picture like any other.** It is the one image on the page, sent the way the executable's icon is, so it is part of a whole-document copy and of the exports.
+- **Open in Default App is offered, unlike the executable and package pages.** It opens the file in Blender. **Reveal in file manager** is there too.
+- There is no editing and no writeback: MarkCopy never writes to the file, and never starts Blender to read it.
+
 ## 3D models (.stl, .3mf, .glb, .step, .stp, .obj, .gcode, .gco)
 
 The 3D viewer (which opens `.stl`, `.3mf`, `.glb`, `.step`, `.stp`, `.obj`, `.gcode` and `.gco`) has one thing worth putting on a clipboard: the model as you are looking at it. The rest is the file's name, path and measurements, plus camera presets.

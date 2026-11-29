@@ -1,10 +1,10 @@
 # File information
 
-Look inside an executable or a package without running it. Both pages answer "what is this file?" from the file's own headers and tables, read as bytes, and neither can start the file.
+Look inside an executable, a package or a Blender file without running it. These pages answer "what is this file?" from the file's own headers and tables, read as bytes, and none of them can start the file.
 
 ## Reading a file is a step you take
 
-Opening one of these files, which a single click in the Explorer does, shows only the file's name, its size and a **Read this file** button. Nothing inside the file is read until you press the button or run **MarkCopy: Read This File** from the Command Palette (it is enabled while one of these pages is in front). The question is asked again for each file you open: confirming one does not confirm the next. Once a page has been read, a change to the file on disk redraws it without asking again.
+Opening one of these files (an executable, a package or a `.blend` file), which a single click in the Explorer does, shows only the file's name, its size and a **Read this file** button. Nothing inside the file is read until you press the button or run **MarkCopy: Read This File** from the Command Palette (it is enabled while one of these pages is in front). The question is asked again for each file you open: confirming one does not confirm the next. Once a page has been read, a change to the file on disk redraws it without asking again.
 
 The reading does not happen in the extension host, which other extensions share. It runs in a worker thread with a 256 MB heap limit and a 15 second time limit; a file that goes past either ends the worker and the page shows a notice, and VS Code carries on. This limits runaway memory and time. It is not a separate process or an operating-system sandbox, and it does not count memory allocated outside the JavaScript heap, which the readers' own caps on buffers and dictionaries bound instead.
 
@@ -77,5 +77,25 @@ It is built on the same shared shell as the Word and executable previews, so rig
 `.pem`, `.key` and `.asc` are text that people edit, so they are registered with priority "option": they still open as text, and **Reopen Editor With** offers **MarkCopy Key File Info**.
 
 Not shown: the symbols and entitlements of a Mach-O binary, the app inside a disk image, an Android app's label and icon, the contents of any script, and signature verification. A Debian package whose control archive is compressed with bzip2 or lzma shows a warning instead of its fields.
+
+## Blender file preview
+
+MarkCopy registers as the editor for `.blend` files (either case), so opening one shows a page about the file instead of VS Code's "file is binary" notice (after you press **Read this file**, as above). It is for answering "what is in this scene file?" without starting Blender. It is an information page, not a 3D view: no geometry is drawn.
+
+- **Head.** The file name, "Blender X.Y file" and the thumbnail Blender saved in the file, shown upright at its stored size (128 to 256 pixels). A file saved without one, such as from a background or headless Blender, shows none.
+- **File.** Type, the Blender version that saved it with the file version and subversion, the build's commit hash and commit date, the path it was saved as when the file records one (older versions do; files from Blender 5 do not), size, compression (none, gzip, or Zstandard with the unpacked size), layout (32- or 64-bit; the block headers of Blender 4 and older, or Blender 5's), block count and SHA-256.
+- **Scenes.** Each scene's name and frame range, from the file's render-info blocks.
+- **Contents.** One row per type of data-block (scenes, collections, objects, meshes, materials, images, node groups and so on) with a count and the first 200 names, then "and N more".
+- **Meshes.** Name, vertices, edges and faces, for the first 200.
+- **Linked libraries.** The path of each linked `.blend` and how many data-blocks are linked from it.
+- **File paths.** The type, data-block name and path for images, sounds, fonts, movie clips, cache files and volumes. A path is where Blender last read the data, and the data may also be packed in the file.
+
+Uncompressed files, gzip files (Blender before 3.0) and Zstandard files (3.0 and later) are read, in the older header with 32-bit or 64-bit pointers and in the larger header and 64-bit block headers Blender 5.0 introduced. A big-endian file, or a file whose layout version is newer than MarkCopy knows, is refused with a message. A file that is cut short or damaged part way still shows what was read before that point, with a note "Only part of this file was read: ..."; a file whose struct table cannot be read shows counts without names.
+
+The file is **only read as bytes**. Blender is not needed and is not started, and nothing in the file is run. Limits: a compressed file is held in memory up to 512 MiB of compressed data (beyond that only the start is read, with a note), up to 8 GiB of unpacked data is walked, the first 500 data-blocks of each type and 8,000 in all have their names read (the rest are counted), a thumbnail larger than 512 pixels on a side is not shown, and the struct table is read up to 1 MiB.
+
+Unlike the executable and package pages, this page's menu does offer **Open in Default App**, which opens the file in Blender: for a scene file the default app is an editor, not the file itself. Blender runs the scripts a file carries only when its own **Auto Run Python Scripts** preference is on, and it is off by default.
+
+It is built on the same shared shell as the executable and package previews, so right-click **Copy as Rich Text** and **Copy as Markdown**, a table's **Copy Table** (with Markdown, CSV, TSV and PNG under **Copy as**), **Save as PDF / Word / PowerPoint**, Reveal in file manager, the themes and Search Google all work. Its one setting is `markcopy.fileInfo.confirm`, shared with the executable and package info pages.
 
 [Back to the user guide](README.md)

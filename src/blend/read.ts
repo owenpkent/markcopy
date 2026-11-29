@@ -1,0 +1,319 @@
+// Reading a Blender file: which version saved it, the thumbnail it carries,
+// and what is in it.
+//
+// The file is walked once (see walk.ts), keeping the start of each data-block.
+// Its own struct table (see sdna.ts) then says where in those bytes a name, a
+// file path or a mesh's vertex count is. No geometry is read: this page says
+// what a file holds and does not draw it.
+//
+// A file that is cut short or damaged part way still gives what came before
+// the damage, with a note. Only one that is not a .blend at all is refused.
+//
+// No `vscode` import: this runs in the file-info worker.
+import type { ByteSource } from '../binary/reader';
+import { clip, printable } from '../binary/text';
+import { encodePng } from '../pe/icon';
+import {
+  BlendError,
+  type BlendInfo,
+  type BlendKind,
+  type BlendLibrary,
+  type BlendMesh,
+  type BlendPath,
+  type BlendScene,
+  type BlendThumbnail,
+} from './model';
+import { parseDna, type Dna, type DnaField, type DnaStruct } from './sdna';
+import { unpackBlend } from './unpack';
+import { BlockWalker, MAX_THUMB_SIDE, NOT_BLEND, type Kept } from './walk';
+
+const MAX_TEXT = 1024;
+/** Names listed for one type of data-block. */
+export const MAX_NAMES = 200;
+export const MAX_MESHES = 200;
+export const MAX_PATHS = 500;
+export const MAX_LIBRARIES = 200;
+
+export const CUT_SHORT = 'it ends before its end marker, as a file cut short in copying does.';
+export const NO_STRUCTS =
+  'The table that describes the data in this file could not be read, so names and details are not shown.';
+export const THUMBNAIL_TOO_BIG = 'The thumbnail saved in this file is larger than MarkCopy shows.';
+export const THUMBNAIL_DAMAGED = 'The thumbnail saved in this file is damaged and is not shown.';
+
+// Each code's plural, for the contents table, and its singular, for a row about one.
+const LABELS = new Map<string, [plural: string, singular: string]>([
+  ['SC', ['Scenes', 'Scene']],
+  ['GR', ['Collections', 'Collection']],
+  ['OB', ['Objects', 'Object']],
+  ['ME', ['Meshes', 'Mesh']],
+  ['CU', ['Curves', 'Curve']],
+  ['CV', ['Hair curves', 'Hair curves']],
+  ['MB', ['Metaballs', 'Metaball']],
+  ['VO', ['Volumes', 'Volume']],
+  ['PT', ['Point clouds', 'Point cloud']],
+  ['GD', ['Grease pencils (legacy)', 'Grease pencil (legacy)']],
+  ['GP', ['Grease pencils', 'Grease pencil']],
+  ['AR', ['Armatures', 'Armature']],
+  ['LT', ['Lattices', 'Lattice']],
+  ['CA', ['Cameras', 'Camera']],
+  ['LA', ['Lights', 'Light']],
+  ['LP', ['Light probes', 'Light probe']],
+  ['SK', ['Speakers', 'Speaker']],
+  ['MA', ['Materials', 'Material']],
+  ['TE', ['Textures', 'Texture']],
+  ['IM', ['Images', 'Image']],
+  ['NT', ['Node groups', 'Node group']],
+  ['WO', ['Worlds', 'World']],
+  ['AC', ['Actions', 'Action']],
+  ['KE', ['Shape keys', 'Shape key']],
+  ['PA', ['Particle settings', 'Particle settings']],
+  ['VF', ['Fonts', 'Font']],
+  ['TX', ['Texts', 'Text']],
+  ['SO', ['Sounds', 'Sound']],
+  ['MC', ['Movie clips', 'Movie clip']],
+  ['MS', ['Masks', 'Mask']],
+  ['CF', ['Cache files', 'Cache file']],
+  ['LS', ['Line styles', 'Line style']],
+  ['PL', ['Palettes', 'Palette']],
+  ['PC', ['Paint curves', 'Paint curve']],
+  ['BR', ['Brushes', 'Brush']],
+  ['IP', ['Animation curves (legacy)', 'Animation curve (legacy)']],
+  ['LI', ['Libraries', 'Library']],
+  ['ID', ['Linked data-blocks', 'Linked data-block']],
+  ['WS', ['Workspaces', 'Workspace']],
+  ['SR', ['Screens', 'Screen']],
+  ['SN', ['Screens', 'Screen']],
+  ['WM', ['Window managers', 'Window manager']],
+]);
+const ORDER = [...LABELS.keys()];
+
+// Types that kept their path in a field called "name" before Blender 2.9.
+const LEGACY_PATH_CODES = new Set(['IM', 'SO', 'MC', 'VF']);
+
+const utf8 = new TextDecoder('utf-8');
+
+/** The NUL-terminated string in `size` bytes at `offset`, cleaned for showing. */
+function text(data: Uint8Array, offset: number, size: number): string {
+  if (offset < 0 || size <= 0 || offset >= data.length) {
+    return '';
+  }
+  const end = Math.min(data.length, offset + size);
+  let stop = data.indexOf(0, offset);
+  if (stop < 0 || stop > end) {
+    stop = end;
+  }
+  return clip(printable(utf8.decode(data.subarray(offset, stop))), MAX_TEXT);
+}
+
+function chars(data: Uint8Array, field: DnaField | undefined, skip = 0): string {
+  if (!field || field.pointer || field.type !== 'char') {
+    return '';
+  }
+  return text(data, field.offset + skip, field.size - skip);
+}
+
+function int(data: Uint8Array, field: DnaField | undefined): number | undefined {
+  if (!field || field.pointer || field.size < 4 || field.offset + 4 > data.length) {
+    return undefined;
+  }
+  return new DataView(data.buffer, data.byteOffset, data.length).getInt32(field.offset, true);
+}
+
+/** 293 is "2.93", 405 is "4.5": the minor version lost its leading zero with 3.0. */
+export function versionText(fileVersion: number): string {
+  const major = Math.floor(fileVersion / 100);
+  const minor = fileVersion % 100;
+  return major >= 3 ? `${major}.${minor}` : `${major}.${String(minor).padStart(2, '0')}`;
+}
+
+function structOf(dna: Dna, kept: Kept): DnaStruct | undefined {
+  return kept.sdna >= 0 && kept.sdna < dna.structs.length ? dna.structs[kept.sdna] : undefined;
+}
+
+function readGlobal(info: BlendInfo, kept: Kept, dna: Dna): void {
+  const struct = structOf(dna, kept);
+  if (struct?.type !== 'FileGlobal') {
+    return;
+  }
+  const data = kept.data;
+  const view = new DataView(data.buffer, data.byteOffset, data.length);
+  const subversion = struct.field('subversion');
+  if (subversion && !subversion.pointer && subversion.offset + 2 <= data.length) {
+    info.subversion = view.getInt16(subversion.offset, true);
+  }
+  info.buildHash = chars(data, struct.field('build_hash')) || undefined;
+  const stamp = struct.field('build_commit_timestamp');
+  if (stamp && !stamp.pointer && stamp.size === 8 && stamp.offset + 8 <= data.length) {
+    const seconds = view.getBigUint64(stamp.offset, true);
+    // Zero when the build had no commit to name. The upper bound is the year 3000.
+    if (seconds > 0n && seconds < 32503680000n) {
+      info.buildDate = new Date(Number(seconds) * 1000).toISOString().slice(0, 10);
+    }
+  }
+  info.savedAs = chars(data, struct.field('filepath', 'filename')) || undefined;
+}
+
+function readScene(kept: Kept): BlendScene | undefined {
+  const data = kept.data;
+  if (data.length < 8) {
+    return undefined;
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.length);
+  return {
+    name: text(data, 8, data.length - 8),
+    startFrame: view.getInt32(0, true),
+    endFrame: view.getInt32(4, true),
+  };
+}
+
+// The block is two 32-bit sizes and then 8-bit RGBA rows, bottom row first.
+function readThumbnail(kept: Kept): BlendThumbnail | undefined {
+  const data = kept.data;
+  if (data.length < 8) {
+    return undefined;
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.length);
+  const width = view.getInt32(0, true);
+  const height = view.getInt32(4, true);
+  if (
+    width < 1 ||
+    height < 1 ||
+    width > MAX_THUMB_SIDE ||
+    height > MAX_THUMB_SIDE ||
+    data.length < 8 + width * height * 4
+  ) {
+    return undefined;
+  }
+  const row = width * 4;
+  const upright = new Uint8Array(row * height);
+  for (let y = 0; y < height; y++) {
+    const from = 8 + (height - 1 - y) * row;
+    upright.set(data.subarray(from, from + row), y * row);
+  }
+  return { width, height, png: encodePng(width, height, upright) };
+}
+
+function readDataBlocks(info: BlendInfo, walker: BlockWalker, dna: Dna | undefined): void {
+  const names = new Map<string, string[]>();
+  const nameField = dna?.struct('ID')?.field('name');
+  const meshes: BlendMesh[] = [];
+  const paths: BlendPath[] = [];
+  const libraries: BlendLibrary[] = [];
+  if (dna && nameField) {
+    for (const kept of walker.ids) {
+      const struct = structOf(dna, kept);
+      const first = struct?.fields()[0];
+      // Every data-block starts with an ID, which holds its name after the two-letter code.
+      if (!struct || !first || first.type !== 'ID' || first.pointer) {
+        continue;
+      }
+      const name = chars(kept.data, nameField, 2);
+      let list = names.get(kept.code);
+      if (!list) {
+        list = [];
+        names.set(kept.code, list);
+      }
+      if (name !== '' && list.length < MAX_NAMES) {
+        list.push(name);
+      }
+      if (kept.code === 'ME' && meshes.length < MAX_MESHES) {
+        const vertices = int(kept.data, struct.field('verts_num', 'totvert'));
+        if (vertices !== undefined) {
+          meshes.push({
+            name,
+            vertices,
+            edges: int(kept.data, struct.field('edges_num', 'totedge')) ?? 0,
+            faces: int(kept.data, struct.field('faces_num', 'totpoly', 'totface')) ?? 0,
+          });
+        }
+      } else if (kept.code === 'LI') {
+        // Before 2.9 "name" was the path as saved and "filepath" the absolute one.
+        const path = chars(kept.data, struct.field('name', 'filepath'));
+        if (libraries.length < MAX_LIBRARIES) {
+          libraries.push({ path, linked: kept.linked ?? 0 });
+        }
+      } else {
+        const field =
+          struct.field('filepath') ??
+          (LEGACY_PATH_CODES.has(kept.code) ? struct.field('name') : undefined);
+        const path = field && field.count > 1 ? chars(kept.data, field) : '';
+        if (path !== '' && paths.length < MAX_PATHS) {
+          paths.push({ kind: LABELS.get(kept.code)?.[1] ?? kept.code, name, path });
+        }
+      }
+    }
+  }
+  const order = (code: string): number => {
+    const at = ORDER.indexOf(code);
+    return at < 0 ? ORDER.length : at;
+  };
+  const kinds: BlendKind[] = [...walker.counts.entries()]
+    .sort(([a], [b]) => order(a) - order(b) || (a < b ? -1 : 1))
+    .map(([code, count]) => ({
+      code,
+      label: LABELS.get(code)?.[0] ?? code,
+      count,
+      names: names.get(code) ?? [],
+    }));
+  info.kinds = kinds;
+  info.meshes = meshes;
+  info.meshCount = walker.counts.get('ME') ?? 0;
+  info.paths = paths;
+  info.libraries = libraries;
+}
+
+export async function readBlend(source: ByteSource): Promise<BlendInfo> {
+  const walker = new BlockWalker();
+  const unpacked = await unpackBlend(source, walker);
+  if (walker.fatal) {
+    throw new BlendError(walker.fatal);
+  }
+  const header = walker.header;
+  if (!header) {
+    throw new BlendError(unpacked.problem ?? NOT_BLEND);
+  }
+  const info: BlendInfo = {
+    version: versionText(header.fileVersion),
+    fileVersion: header.fileVersion,
+    pointerSize: header.pointerSize,
+    layout: header.large ? 'large' : 'legacy',
+    compression: unpacked.compression,
+    unpackedSize: unpacked.compression === 'none' ? undefined : unpacked.unpacked,
+    scenes: [],
+    kinds: [],
+    meshes: [],
+    meshCount: 0,
+    paths: [],
+    libraries: [],
+    blocks: walker.blocks,
+    complete: walker.ended,
+    warnings: [],
+  };
+  if (!walker.ended) {
+    const why = walker.problem ?? unpacked.problem ?? CUT_SHORT;
+    info.warnings.push(`Only part of this file was read: ${why}`);
+  }
+  const dna = walker.dna ? parseDna(walker.dna.data, header.pointerSize) : undefined;
+  if (!dna) {
+    info.warnings.push(NO_STRUCTS);
+  }
+  if (walker.global && dna) {
+    readGlobal(info, walker.global, dna);
+  }
+  for (const kept of walker.scenes) {
+    const scene = readScene(kept);
+    if (scene) {
+      info.scenes.push(scene);
+    }
+  }
+  if (walker.thumbnailTooBig) {
+    info.warnings.push(THUMBNAIL_TOO_BIG);
+  } else if (walker.thumbnail) {
+    info.thumbnail = readThumbnail(walker.thumbnail);
+    if (!info.thumbnail) {
+      info.warnings.push(THUMBNAIL_DAMAGED);
+    }
+  }
+  readDataBlocks(info, walker, dna);
+  return info;
+}

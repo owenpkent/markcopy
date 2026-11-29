@@ -14,9 +14,9 @@ import {
   type RenderResult,
 } from './ooxmlEditor';
 
-// The scaffold both file-information previews are built on: the executable
-// info page (src/exeEditor.ts) and the package info page
-// (src/packageEditor.ts). They differ in which reader runs and how its result
+// The scaffold the file-information previews are built on: the executable
+// info page (src/exeEditor.ts), the package info page (src/packageEditor.ts)
+// and the Blender file page (src/blendEditor.ts). They differ in which reader runs and how its result
 // is drawn. Everything about how carefully the file is approached is the same,
 // and lives here so that it cannot differ:
 //
@@ -27,8 +27,11 @@ import {
 // 2. The reading is done in a worker thread with a heap limit and a time limit
 //    (src/isolate.ts), not in the extension host. A file that defeats a
 //    reader's own caps ends the worker and the page says so.
-// 3. The file is never run, loaded, installed or handed to the OS:
-//    `opensInDefaultApp` is off.
+// 3. The file is never run, loaded or installed. `opensInDefaultApp` is off,
+//    so it is not handed to the OS either, except by a kind whose default app
+//    is an editor for it and not the file itself (a Blender file opens in
+//    Blender, which runs a file's scripts only when its own Auto Run
+//    preference, off by default, allows it).
 
 /** What the last draw of a page amounted to, for the command and for tests. */
 export interface FileInfoOutcome {
@@ -75,7 +78,7 @@ export function readFileInfo(uri: vscode.Uri): Promise<FileInfoOutcome> | undefi
 
 export abstract class FileInfoEditorProvider extends OoxmlEditorProvider {
   protected readonly redrawSettings = REDRAW_SETTINGS;
-  protected override readonly opensInDefaultApp = false;
+  protected override readonly opensInDefaultApp: boolean = false;
 
   /** Which reader the worker runs. */
   protected abstract readonly infoKind: FileInfoRequest['kind'];

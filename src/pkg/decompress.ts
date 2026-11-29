@@ -234,7 +234,7 @@ interface ZstdFrame {
  * each frame's own header, so each one is validated here before any reaches it.
  * Skippable frames are dropped. Throws when a frame asks for more than allowed.
  */
-function zstdFrames(data: Uint8Array, max: number): ZstdFrame[] {
+function zstdFrames(data: Uint8Array, max: number, limits: ZstdLimits): ZstdFrame[] {
   const view = new DataView(data.buffer, data.byteOffset, data.length);
   const frames: ZstdFrame[] = [];
   let pos = 0;
@@ -242,8 +242,8 @@ function zstdFrames(data: Uint8Array, max: number): ZstdFrame[] {
   let shifted = 0;
   let seen = 0;
   while (pos < data.length) {
-    if (++seen > ZSTD_MAX_FRAMES || pos + 4 > data.length) {
-      throw new PackageError(seen > ZSTD_MAX_FRAMES ? TOO_MANY : DAMAGED);
+    if (++seen > limits.maxFrames || pos + 4 > data.length) {
+      throw new PackageError(seen > limits.maxFrames ? TOO_MANY : DAMAGED);
     }
     const magic = view.getUint32(pos, true);
     if ((magic & 0xfffffff0) === 0x184d2a50) {
@@ -312,7 +312,7 @@ function zstdFrames(data: Uint8Array, max: number): ZstdFrame[] {
         throw new PackageError(DAMAGED);
       }
       shifted += Math.max(window, 1);
-      if (shifted > ZSTD_MAX_SHIFT) {
+      if (shifted > limits.maxShift) {
         throw new PackageError(TOO_BIG);
       }
       at += 3 + (type === 1 ? 1 : size);
@@ -326,12 +326,30 @@ function zstdFrames(data: Uint8Array, max: number): ZstdFrame[] {
   return frames;
 }
 
+/**
+ * How many frames a Zstandard stream may hold, and how many bytes the decoder
+ * may move in all (see ZSTD_MAX_SHIFT). The defaults suit a control archive. A
+ * format that is one long run of small frames, as a compressed .blend is,
+ * passes its own. The window limit is not adjustable.
+ */
+export interface ZstdLimits {
+  maxFrames: number;
+  maxShift: number;
+}
+
+const ZSTD_DEFAULT_LIMITS: ZstdLimits = { maxFrames: ZSTD_MAX_FRAMES, maxShift: ZSTD_MAX_SHIFT };
+
 /** Zstandard, frame by frame, handing each piece to `onChunk`, which may return true to stop. */
-export function unzstdUntil(data: Uint8Array, max: number, onChunk: ChunkHandler): void {
+export function unzstdUntil(
+  data: Uint8Array,
+  max: number,
+  onChunk: ChunkHandler,
+  limits: ZstdLimits = ZSTD_DEFAULT_LIMITS,
+): void {
   if (data.length === 0) {
     throw new PackageError(DAMAGED);
   }
-  const frames = zstdFrames(data, max);
+  const frames = zstdFrames(data, max, limits);
   if (frames.length === 0) {
     throw new PackageError(DAMAGED);
   }

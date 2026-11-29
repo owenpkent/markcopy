@@ -43,6 +43,7 @@ import { htmlToPptx, reportSummary as pptxReportSummary, type PptxReport } from 
 import { XlsxEditorProvider } from './xlsxEditor';
 import { PptxEditorProvider } from './pptxEditor';
 import { DocxEditorProvider } from './docxEditor';
+import { BlendEditorProvider } from './blendEditor';
 import { ExeEditorProvider } from './exeEditor';
 import { readFileInfo } from './fileInfoEditor';
 import { KeyFileEditorProvider } from './keyFileEditor';
@@ -216,6 +217,23 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerCustomEditorProvider(
       PackageEditorProvider.viewType,
       new PackageEditorProvider(
+        context,
+        (docUri, bodyHtml) => void exportPdf(context, docUri, bodyHtml),
+        (docUri, bodyXhtml) => void exportDocx(docUri, bodyXhtml),
+        (docUri, bodyXhtml) => void exportPptx(docUri, bodyXhtml),
+      ),
+      {
+        supportsMultipleEditorsPerDocument: false,
+        webviewOptions: { retainContextWhenHidden: true },
+      },
+    ),
+
+    // Blender files open as a page of what they hold (a read-only custom
+    // editor). Read as bytes, never run: a .blend can carry scripts, and none
+    // of them is loaded.
+    vscode.window.registerCustomEditorProvider(
+      BlendEditorProvider.viewType,
+      new BlendEditorProvider(
         context,
         (docUri, bodyHtml) => void exportPdf(context, docUri, bodyHtml),
         (docUri, bodyXhtml) => void exportDocx(docUri, bodyXhtml),

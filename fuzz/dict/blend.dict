@@ -1,0 +1,80 @@
+# Tokens for the blend target (fuzz/targets/blend.fuzz.ts): what the block
+# walker, the struct-table parser and the reader's by-name lookups branch on.
+# The prototype names are here because a file naming one once reached a lookup
+# table in another reader (docs/FUZZING-STRATEGY.md).
+
+# file headers: legacy 64-bit, legacy 32-bit, big-endian, Blender 5, a newer layout
+kw1="BLENDER-v405"
+kw2="BLENDER_v249"
+kw3="BLENDER-V280"
+kw4="BLENDER17-01v0501"
+kw5="BLENDER17-02v0600"
+kw6="BLENDER32-01v0501"
+
+# compression magics, and the seek table Blender appends to a Zstandard file
+kw7="\x1f\x8b\x08"
+kw8="\x28\xb5\x2f\xfd"
+kw9="\x5e\x2a\x4d\x18"
+kw10="\xb1\xea\x92\x8f"
+
+# block codes
+kw11="REND"
+kw12="TEST"
+kw13="GLOB"
+kw14="DATA"
+kw15="DNA1"
+kw16="ENDB"
+kw17="USER"
+kw18="OB\x00\x00"
+kw19="ME\x00\x00"
+kw20="LI\x00\x00"
+kw21="ID\x00\x00"
+kw22="IM\x00\x00"
+kw23="SC\x00\x00"
+kw24="MA\x00\x00"
+kw25="SO\x00\x00"
+
+# struct table sections
+kw26="SDNA"
+kw27="NAME"
+kw28="TYPE"
+kw29="TLEN"
+kw30="STRC"
+
+# struct and type names the reader asks for
+kw31="ID\x00"
+kw32="FileGlobal\x00"
+kw33="Mesh\x00"
+kw34="Library\x00"
+kw35="Image\x00"
+kw36="char\x00"
+kw37="int\x00"
+
+# field names, with the pointer and array forms the name parser splits
+kw38="name[66]\x00"
+kw39="name[258]\x00"
+kw40="name[1024]\x00"
+kw41="filepath[1024]\x00"
+kw42="*filepath\x00"
+kw43="filename[1024]\x00"
+kw44="subversion\x00"
+kw45="build_hash[16]\x00"
+kw46="build_commit_timestamp\x00"
+kw47="totvert\x00"
+kw48="totedge\x00"
+kw49="totpoly\x00"
+kw50="totface\x00"
+kw51="verts_num\x00"
+kw52="edges_num\x00"
+kw53="faces_num\x00"
+kw54="*next\x00"
+kw55="**mat\x00"
+kw56="(*func)()\x00"
+kw57="mat[4][4]\x00"
+kw58="id\x00"
+
+# prototype names, as a struct, a field or a data-block name
+kw59="__proto__\x00"
+kw60="constructor\x00"
+kw61="toString\x00"
+kw62="hasOwnProperty\x00"

@@ -2846,7 +2846,8 @@ ol.mc-pptx-body {
    every table fills the column it is in. A grid that needs the whole width
    (many columns, or a long list) spans both. */
 body[data-mc-kind='exe'] .markdown-body,
-body[data-mc-kind='package'] .markdown-body {
+body[data-mc-kind='package'] .markdown-body,
+body[data-mc-kind='blend'] .markdown-body {
   max-width: 1280px;
 }
 
@@ -2941,7 +2942,8 @@ body[data-mc-kind='package'] .markdown-body {
   margin-top: 0;
 }
 
-.mc-info-head .mc-exe-icon {
+.mc-info-head .mc-exe-icon,
+.mc-info-head .mc-blend-thumb {
   flex: none;
   margin: 0;
 }
@@ -3016,6 +3018,19 @@ body[data-mc-kind='package'] .markdown-body {
 .mc-exe-icon img {
   display: block;
   background: none;
+}
+
+/* The preview saved in a Blender file, at the 128 to 256 pixels it was saved at. */
+.mc-blend-thumb img {
+  display: block;
+  border: 1px solid var(--mc-border);
+  border-radius: 6px;
+}
+
+/* A type and its count stay on one line each; the names take the rest of the row. */
+.mc-blend-contents th:nth-child(-n + 2),
+.mc-blend-contents td:nth-child(-n + 2) {
+  white-space: nowrap;
 }
 
 /* A file with the structure of more than one format: seen before anything else. */

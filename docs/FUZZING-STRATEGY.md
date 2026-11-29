@@ -211,6 +211,7 @@ Ordered by risk; each step lands with its tests and its measurement.
 - `scripts/make-fuzz-seeds.ts` writes seeds for `pe` and every `pkg` format from the
   fixture builders; seeds committed under the TESTING caps.
 - Dictionaries `fuzz/dict/pe.dict` and `fuzz/dict/pkg.dict`.
+- The `blend` target for Blender files, with seeds and `fuzz/dict/blend.dict` (see "Blender files" below).
 - `file-source` differential target: `bytesSource` against a short-read file source
   and against a second read, over the `pkg` and `pe` shapes.
 - Unit tests for the guard branches listed in the coverage table (zstd frame limits,
@@ -419,6 +420,65 @@ magic and module text keys, the DEX magics, cpio magics and `TRAILER!!!`, WinZip
 the APK signing block ids, and the ELF property note markers; each focused target has a
 dictionary of its own.
 
+## Blender files (`blend`), 2026-11-29
+
+`src/blend/` reads a `.blend` file's header, block list and struct table (the walker, the
+struct-table parser, the gzip and Zstandard unpacking, and the thumbnail) for the read-only
+preview. The `blend` target (`fuzz/targets/blend.fuzz.ts`, async like `glb`) reads each
+input through `readBlend` and `renderBlendHtml` and runs the shared page and cost oracle
+(`binaryOracle.ts`): a `BlendError` is the documented refusal, and anything else (a
+`RangeError`, a `TypeError`, a `CostError`, a `PageError`) is a finding. Random bytes almost
+never begin with `BLENDER`, so input that is not already a `.blend` and is not gzip or
+Zstandard gets one of three headers written over its start, picked by byte 31: legacy 64-bit
+(`BLENDER-v405`), legacy 32-bit (`BLENDER_v249`) and Blender 5 large (`BLENDER17-01v0501`).
+The unmodified input is read as well, so the unpacking and the refusals stay reachable.
+`file-source` has a third kind for it: a first byte of `0xe0` to `0xef` reads the rest as a
+Blender file, through the worker's task, from a file, in pieces and from memory a second
+time, all four of which must agree.
+
+- **Seeds** (`fuzz/corpus/blend/`, 23 files of 7 bytes to 6 KB, written by
+  `scripts/make-fuzz-seeds.js` from `tests/blend/fixture.ts`; each is also in
+  `fuzz/corpus/file-source/` after a `0xe0` byte): the three layouts, with and without a
+  thumbnail; gzip (64-bit and 32-bit); Zstandard as one frame, as many frames with the seek
+  table, and as many frames without it; libraries with linked placeholders; file paths under
+  the old (`name`, `filename`) and new (`filepath`) field names and an image path held in a
+  pointer; the old and new mesh count names (`totvert` and `verts_num`); no DNA1; no ENDB;
+  cut off mid-block and inside the header; a block that declares a length past the file; and
+  text with a `BLENDER` prefix that is not a blend file.
+- **Dictionary** (`fuzz/dict/blend.dict`, 62 entries): the six file headers, the gzip and
+  Zstandard magics and the seek table's, block codes (`REND`, `TEST`, `GLOB`, `DNA1`, `ENDB`,
+  `OB\0\0`, ...), the struct table's section tags, the struct and field names the reader
+  asks for with their pointer and array spellings, and prototype names (`__proto__`,
+  `constructor`, `toString`) as a struct, field or data-block name.
+- **Oracle**: the page and cost checks above, with the thumbnail's PNG left out of the
+  compared info because the reader made it.
+
+Real-file checks were by hand on Blender 5.0 and 5.1 files only. Blender 2.x to 4.x files, the
+gzip packing and the 32-bit layout are known from the format and exercised by the synthetic
+seeds, not by files saved by those Blender versions.
+
+Measured on Windows, one process, straight through Jazzer.js 4:
+
+| Run                                    | Time  | Runs    | cov | ft   | Findings |
+| -------------------------------------- | ----- | ------- | --- | ---- | -------- |
+| `blend`, seeds only (start of the run) | n/a   | 24      | 626 | 1201 | 0        |
+| `blend`, 23 seeds and `blend.dict`     | 60 s  | 242,785 | 746 | 2202 | 0        |
+| `blend`, 23 seeds and `blend.dict`     | 301 s | 967,112 | n/a | n/a  | 0        |
+
+The 60-second run started from an empty evolved corpus. The 301-second run's coverage and
+feature counts were not captured, so they are left out. Neither run found a crash, a cost
+or a page failure.
+
+Line coverage of the committed seeds replayed once (`node fuzz/coverage-report.js`), with
+the minimums set 5 points under it (10 for files under 40 lines): `walk.ts` 177 of 213
+(83.1%, minimum 78), `sdna.ts` 110 of 125 (88%, 83), `unpack.ts` 53 of 62 (85.5%, 80),
+`read.ts` 204 of 217 (94%, 89), `render.ts` 87 of 90 (96.7%, 91), `index.ts` 4 of 4 and
+`model.ts` 2 of 2 (100%, 90). `blend` is also listed for the shared readers it runs:
+`binary/reader.ts`, `binary/text.ts`, `binary/html.ts`, `pkg/decompress.ts` (gunzip and
+Zstandard) and `pe/icon.ts` (`encodePng`). Their minimums are unchanged; with `blend` added
+they measure 91.4%, 100%, 100%, 80.9% and 85%. How much of that each target contributes
+was not measured separately.
+
 ## Coverage manifest, measured 2026-11-26
 
 A fuzz target that nobody remembers to write for a new parser is the gap this closes.
@@ -475,6 +535,7 @@ Measured, 135 parsers and 9 non-parsers; 17,212 of 22,447 lines (76.7%) overall:
 | ------------------------------------ | ------- | ------------- | --------------------------- | -------- |
 | `src/pkg/`                           | 41      | 81.5%         | `wheel.ts` 54.8             | 49 to 90 |
 | `src/pe/`                            | 8       | 88.1%         | `signer.ts` 83.1            | 78 to 90 |
+| `src/blend/` (added 2026-11-29)      | 7       | 89.3%         | `walk.ts` 83.1              | 78 to 91 |
 | `src/binary/`                        | 9       | 82.9%         | `goBuildInfo.ts` 71.7       | 66 to 95 |
 | `src/xlsx/`                          | 5       | 88.9%         | `render.ts` 87.2            | 82 to 85 |
 | `src/pptx/`                          | 10      | 77.9%         | `read/shape.ts` 59.7        | 54 to 95 |
