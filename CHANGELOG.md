@@ -6,6 +6,7 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- **The hidden characters notice keeps focus on the same run when a line above is deleted.** Focus was remembered by a run's line and column, so after a whole earlier line went, a different run could sit at the old position and take it. A run is now identified by its characters (kinds, code points, count and decoded text) plus its order among runs with identical characters. If the focused run no longer exists, focus goes to the run list (its summary when the list is closed) instead of a neighbour. Runs with identical characters cannot be told apart by anything but order, so deleting an earlier twin moves focus to the next one. Checked by jsdom tests; not in a real window. Fixes #295.
 - **A crafted key file no longer yields an inexact number in the DER reader.** `Der.int` accepted up to seven content bytes, so a value above 2^53 came back rounded, against its own 2^48 limit. It now takes at most six value bytes, plus the 0x00 sign byte DER requires before a value whose top bit is set, so the largest value is 2^48 - 1. Anything larger, and an integer padded with a redundant leading zero (which X.690 forbids), returns undefined (shown as not determined). Found by the nightly `key-encodings` fuzz target. Fixes #289.
 
 ### Planned

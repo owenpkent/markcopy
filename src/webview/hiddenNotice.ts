@@ -19,6 +19,16 @@ const KIND_NOUN: Record<HiddenKind, [string, string]> = {
   filler: ['Hangul filler', 'Hangul fillers'],
 };
 
+/**
+ * What identifies a run across a redraw: its content (kinds, code points, count
+ * and decoded text), not where it stands. Deleting a line above moves every run
+ * after it, so a line and column would name a different run afterwards. Runs
+ * with identical content are told apart by their order among their twins.
+ */
+function runFingerprint(run: HiddenRun): string {
+  return [run.kinds.join(','), run.codePoints.join(','), run.count, run.decoded ?? ''].join('|');
+}
+
 const plural = (n: number, one: string, many: string): string => (n === 1 ? one : many);
 
 function isRun(value: unknown): value is HiddenRun {
@@ -185,7 +195,11 @@ export function createHiddenNotice(anchor: HTMLElement, host: HiddenNoticeHost):
       summary.textContent = plural(runs.length, 'Show the run', 'Show the runs');
       const list = document.createElement('ul');
       list.className = 'mc-hidden-list';
+      const twins = new Map<string, number>();
       for (const run of runs) {
+        const fingerprint = runFingerprint(run);
+        const ordinal = twins.get(fingerprint) ?? 0;
+        twins.set(fingerprint, ordinal + 1);
         const item = document.createElement('li');
         const where = button(
           `Line ${run.line}, column ${run.column}`,
@@ -200,7 +214,7 @@ export function createHiddenNotice(anchor: HTMLElement, host: HiddenNoticeHost):
           'mc-hidden-link',
         );
         where.title = 'Go to this run in the editor';
-        where.dataset.focus = `run:${run.line}:${run.column}`;
+        where.dataset.focus = `run:${fingerprint}#${ordinal}`;
         const what = document.createElement('span');
         what.textContent = `: ${describeRun(run)}`;
         item.append(where, what);
@@ -231,6 +245,13 @@ export function createHiddenNotice(anchor: HTMLElement, host: HiddenNoticeHost):
           (el) => el.dataset.focus === focusId,
         );
         again?.focus({ preventScroll: true });
+        if (!again && focusId.startsWith('run:')) {
+          // The run the reader was on is gone. Land on the list (or its summary
+          // while the list is closed) rather than on a neighbour that now sits
+          // where it was.
+          list.tabIndex = -1;
+          (details.open ? list : summary).focus({ preventScroll: true });
+        }
         // Earlier results may be gone, so the offset can put the link above or
         // below the visible part of the list: move the list the least that
         // shows it. The link itself is what must show, not its whole row, which

@@ -135,8 +135,45 @@ two ${tags('hi')}`);
     expect(document.activeElement).toBe(bar().querySelector('.mc-hidden-actions button'));
   });
 
+  describe('when a line above the focused run is deleted', () => {
+    const file = (lines: string[]): string => lines.join(String.fromCharCode(10));
+    const a = `a ${tags('aa')}`;
+    const b = `b ${tags('bb')}`;
+    const c = `c ${tags('cc')}`;
+    const links = (): HTMLButtonElement[] => [
+      ...bar().querySelectorAll<HTMLButtonElement>('.mc-hidden-link'),
+    ];
+
+    it('keeps focus on the same run, now on an earlier line', async () => {
+      await renderWith(h, scanHiddenText(file([a, b, c])));
+      links()[1].focus();
+      expect(links()[1].textContent).toMatch(/^Line 2,/);
+      // Line 1 goes: b moves to line 1 and c takes the old coordinates of b.
+      await renderWith(h, scanHiddenText(file([b, c])));
+      const focused = document.activeElement as HTMLElement;
+      expect(focused).toBe(links()[0]);
+      expect(focused.textContent).toMatch(/^Line 1,/);
+      expect(focused.closest('li')?.textContent).toContain('bb');
+    });
+
+    it('puts focus on the list when the focused run is gone', async () => {
+      await renderWith(h, scanHiddenText(file([a, b, c])));
+      (bar().querySelector('details') as HTMLDetailsElement).open = true;
+      links()[1].focus();
+      await renderWith(h, scanHiddenText(file([a, c])));
+      expect(document.activeElement).toBe(bar().querySelector('.mc-hidden-list'));
+    });
+
+    it('tells runs with the same characters apart by their order', async () => {
+      await renderWith(h, scanHiddenText(file([a, a, a])));
+      links()[2].focus();
+      await renderWith(h, scanHiddenText(file([a, a, a])));
+      expect(document.activeElement).toBe(links()[2]);
+    });
+  });
+
   it('keeps the list scrolled where it was, so the focused link stays in view', async () => {
-    const text = Array.from({ length: 55 }, (_, n) => `l${n} ${tags('x')}`).join(
+    const text = Array.from({ length: 55 }, (_, n) => `l${n} ${tags(`x${n}`)}`).join(
       String.fromCharCode(10),
     );
     const scan = scanHiddenText(text);
@@ -187,9 +224,9 @@ two ${tags('hi')}`);
     };
   }
   const longFile = (clean: number): string =>
-    Array.from({ length: 55 }, (_, n) => (n < clean ? `l${n}` : `l${n} ${tags('x')}`)).join(
-      String.fromCharCode(10),
-    );
+    Array.from({ length: 55 }, (_, n) =>
+      n < clean ? `l${n}` : `l${n} ${tags('x'.repeat(n + 1))}`,
+    ).join(String.fromCharCode(10));
   const linkTop = (label: RegExp): number => {
     const link = [...bar().querySelectorAll<HTMLElement>('.mc-hidden-link')].find((b) =>
       label.test(b.textContent ?? ''),
