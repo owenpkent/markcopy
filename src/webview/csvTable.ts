@@ -37,6 +37,8 @@ export interface GridState {
   scrollLeft: number;
   /** The `<col>` widths once the reader has resized a column; absent on automatic layout. */
   widths?: string[];
+  /** How many columns the file had (`data-mc-columns`), shown or not, when the widths were set. */
+  columns?: string;
 }
 
 // A redraw replaces the whole grid: the table, its <col> elements, and the
@@ -55,6 +57,7 @@ export function captureGridState(root: ParentNode): GridState | undefined {
     scrollLeft: wrap.scrollLeft,
     widths:
       table?.dataset.mcFrozen === '1' ? columnsOf(table).map((col) => col.style.width) : undefined,
+    columns: table?.dataset.mcColumns,
   };
 }
 
@@ -66,10 +69,19 @@ export function restoreGridState(root: ParentNode, state: GridState | undefined)
   }
   const table = wrap.querySelector<HTMLTableElement>('table.mc-csv');
   const cols = table ? columnsOf(table) : [];
-  // Widths go back only onto the same number of columns. After a column is
-  // inserted or deleted they no longer line up with what they were set on, and
-  // a grid on automatic sizing is better than one with every width off by one.
-  if (table && state.widths && state.widths.length === cols.length && cols.length > 0) {
+  // Widths go back only onto the same columns. After a column is inserted or
+  // deleted they no longer line up with what they were set on, and a grid on
+  // automatic sizing is better than one with every width off by one.
+  //
+  // "The same columns" is judged by how many the file has, not only by how many
+  // are on screen. A grid cut off at markcopy.csv.maxColumns shows the same
+  // number before and after an insert, with every column moved along by one.
+  const sameColumns =
+    table !== null &&
+    state.widths !== undefined &&
+    state.widths.length === cols.length &&
+    state.columns === table.dataset.mcColumns;
+  if (table && state.widths && sameColumns && cols.length > 0) {
     const widths = state.widths;
     cols.forEach((col, i) => (col.style.width = widths[i]));
     table.style.tableLayout = 'fixed';

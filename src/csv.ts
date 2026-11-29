@@ -620,7 +620,16 @@ export function renderCsvHtml(text: string, opts: CsvHtmlOptions = {}): CsvHtmlR
   // sheet cannot become editable through a change to the webview wiring; keying it
   // off the preview kind would leave that one condition standing between a reader
   // and an edit that silently goes nowhere.
-  parts.push(`<table class="mc-csv" data-mc-editable="1" data-source-line="${records[0].line}">`);
+  //
+  // `data-mc-columns` is how many columns the file has, shown or not. The grid
+  // carries the reader's column widths across a redraw only while that number
+  // holds (src/webview/csvTable.ts), and the number of columns on screen cannot
+  // stand in for it: at markcopy.csv.maxColumns an inserted column pushes one
+  // off the right edge and the count on screen never moves.
+  parts.push(
+    `<table class="mc-csv" data-mc-editable="1" data-mc-columns="${widest}" ` +
+      `data-source-line="${records[0].line}">`,
+  );
 
   // An explicit <col> per column is what the resize handles size; without it a
   // width set on one cell only lasts until the browser re-lays out the table.
