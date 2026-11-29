@@ -135,13 +135,18 @@ export function formatValue(value: number, code: string, date1904: boolean): str
   // 1900-02-29 is real data in a 1900-system file (Excel wrote it, and serial 60
   // means that day to every reader of the file), so a preview reproduces it
   // rather than silently correcting the value by a day.
-  const calendar = date1904 ? calendarFormatFor(code, value) : undefined;
   try {
-    const text =
-      calendar === undefined
-        ? formatNumber(code, value)
-        : formatNumber(calendar, value + DATE_1904_OFFSET);
-    return typeof text === 'string' ? text : generalNumber(value);
+    // The code as the file wrote it goes through the formatter first, whatever
+    // happens next. That is the answer when nothing shifts, and it is also the
+    // test of the code: a calendar section is formatted on its own below, and a
+    // section can be valid inside a code that is not (`yyyy;yyyy;yyyy;yyyy`
+    // has a fourth section a number format cannot have). Left unchecked, such
+    // a code would display a date where every other reader of the file shows
+    // the raw number.
+    const text = formatNumber(code, value);
+    const calendar = date1904 ? calendarFormatFor(code, value) : undefined;
+    const shown = calendar === undefined ? text : formatNumber(calendar, value + DATE_1904_OFFSET);
+    return typeof shown === 'string' ? shown : generalNumber(value);
   } catch {
     return generalNumber(value);
   }
