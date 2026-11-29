@@ -1268,6 +1268,17 @@ const leaf = (name: string, key = rsaSpki(2048)): Uint8Array =>
 only('signer', 'pkcs7-signed-data', 0, buildSignedData(signer));
 only('signer', 'pkcs7-image-hash', 0, signedWith(SHA256_OID, new Uint8Array(32).fill(7)));
 only('signer', 'pkcs7-printable-strings', 0, buildSignedData({ ...signer, stringTag: 0x13 }));
+only(
+  'signer',
+  'issue-302-truncated-image-digest-oid',
+  0,
+  Uint8Array.from(
+    Buffer.from(
+      'ADCBqgYJKoZIhvcNAQcCoIGcMIGZAgEBMQ8wDQYJYIZIAWUDBAIBBQAwUQYKKwYBBAGCNwIBBKBDMEEwDAYKKwYBBAGCNwIBDzAxMA0GAYZlSAkDYAQCAQUABCAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBzEwMC4NBgkqhkiG9w0BAQsFADAZMRcwFQYDVQQDDA5VbnJlbGF0ZWQgUm9vdDAeFw0E',
+      'base64',
+    ).subarray(1),
+  ),
+);
 only('signer', 'certificate-rsa', 1, leaf('Acme'));
 only('signer', 'certificate-rsa-4096', 1, leaf('Acme 4096', rsaSpki(4096)));
 const apkSigner = (v3: boolean, certificate: Uint8Array, algorithm = 0x0103): Uint8Array => {
