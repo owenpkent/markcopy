@@ -4,6 +4,11 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- **The CSV grid keeps its place and its column widths when it redraws.** Every cell edit, and every change typed in the text editor, redraws the grid, and a redraw replaces the wrapper that scrolls it along with the columns. The grid went back to its top-left corner and to automatic widths each time, then jumped to bring the edited cell back into view. The scroll position and any widths set by hand are now carried onto the new grid for a redraw of the same CSV file. Inserting or deleting a column still returns the widths to automatic, and a workbook switching sheets starts the new sheet fresh. (#308)
+- **A one-column CSV no longer loses a row when a cell is cleared or a row is inserted.** An empty field in a row of one was written as nothing at all, which left a blank line, and a blank line is not a row: the cleared row vanished from the grid, and Insert Row added a line the grid never showed. Such a row is now written as `""`. The same goes for a row left with one empty field when a column is deleted. (#309)
+
 ### Planned
 
 - PlantUML support.

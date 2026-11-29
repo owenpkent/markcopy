@@ -250,6 +250,12 @@ export function formatField(value: string, delimiter: string): string {
   return value;
 }
 
+// What to write for a record that is one empty field and nothing else. Written
+// bare it would be a blank line, and the parser does not count a blank line as a
+// record: the row would vanish from the grid and every row below it would move
+// up. A quoted empty field is the same value and keeps the line a record.
+const EMPTY_RECORD = '""';
+
 /** A single replacement to apply to the document, as offsets into its text. */
 export interface CsvCellEdit {
   start: number;
@@ -281,7 +287,13 @@ export function cellEdit(
 
   const span = record.spans[column];
   if (span) {
-    return { start: span.start, end: span.end, text: formatField(value, delimiter) };
+    // Clearing the only field of a row must not blank its line.
+    const alone = record.spans.length === 1 && value === '';
+    return {
+      start: span.start,
+      end: span.end,
+      text: alone ? EMPTY_RECORD : formatField(value, delimiter),
+    };
   }
 
   // The row is shorter than the grid is wide (a ragged file). Grow it in place:
@@ -391,7 +403,9 @@ function rowEdits(
   // The blank row is as wide as the row it lands next to rather than as wide as
   // the widest row in the file: a ragged document stays exactly as ragged as it
   // was, and the grid never gains a column because an empty row was added to it.
-  const blank = delimiter.repeat(Math.max(0, record.cells.length - 1));
+  // Next to a one-field row that is no delimiters at all, so the row is spelled
+  // as a quoted empty field: a bare newline would add a blank line, not a row.
+  const blank = delimiter.repeat(Math.max(0, record.cells.length - 1)) || EMPTY_RECORD;
   const above = op === 'insertRowAbove';
   // Below inserts at the end of the record's own text, before the terminator
   // that closes it, so the last row of a file that does not end in a newline
@@ -436,6 +450,16 @@ function columnEdits(
         return []; // a short row that never reached this column
       }
       const next = record.spans[column + 1];
+      // A row of two fields whose other one is empty would be left a blank
+      // line, which is not a row. It still has a column, so it keeps its place
+      // as a quoted empty field. (A row whose only field is the one deleted is
+      // different, and is handled below: it has no column left to keep.)
+      if (record.spans.length === 2) {
+        const other = record.spans[column === 0 ? 1 : 0];
+        if (other.start === other.end) {
+          return [{ start: recordStart(record), end: recordEnd(record), text: EMPTY_RECORD }];
+        }
+      }
       if (next) {
         // The field and the delimiter behind it, so everything to its right
         // slides one column left.

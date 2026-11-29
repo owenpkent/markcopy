@@ -31,6 +31,57 @@ export function resetColumnWidths(table: HTMLTableElement): void {
   delete table.dataset.mcFrozen;
 }
 
+/** What the reader did to a grid that a redraw would otherwise undo. */
+export interface GridState {
+  scrollTop: number;
+  scrollLeft: number;
+  /** The `<col>` widths once the reader has resized a column; absent on automatic layout. */
+  widths?: string[];
+}
+
+// A redraw replaces the whole grid: the table, its <col> elements, and the
+// wrapper that scrolls it. Every cell edit ends in one, and so does every
+// change made in the text editor, so without these two the grid snapped back to
+// its top-left corner and its automatic widths each time. Taken from the old
+// grid before it goes and put onto the new one once it is wired up.
+export function captureGridState(root: ParentNode): GridState | undefined {
+  const wrap = root.querySelector<HTMLElement>('.mc-csv-wrap');
+  if (!wrap) {
+    return undefined;
+  }
+  const table = wrap.querySelector<HTMLTableElement>('table.mc-csv');
+  return {
+    scrollTop: wrap.scrollTop,
+    scrollLeft: wrap.scrollLeft,
+    widths:
+      table?.dataset.mcFrozen === '1' ? columnsOf(table).map((col) => col.style.width) : undefined,
+  };
+}
+
+/** Put a captured state onto the grid now under `root`. True when its scroller moved. */
+export function restoreGridState(root: ParentNode, state: GridState | undefined): boolean {
+  const wrap = root.querySelector<HTMLElement>('.mc-csv-wrap');
+  if (!state || !wrap) {
+    return false;
+  }
+  const table = wrap.querySelector<HTMLTableElement>('table.mc-csv');
+  const cols = table ? columnsOf(table) : [];
+  // Widths go back only onto the same number of columns. After a column is
+  // inserted or deleted they no longer line up with what they were set on, and
+  // a grid on automatic sizing is better than one with every width off by one.
+  if (table && state.widths && state.widths.length === cols.length && cols.length > 0) {
+    const widths = state.widths;
+    cols.forEach((col, i) => (col.style.width = widths[i]));
+    table.style.tableLayout = 'fixed';
+    table.dataset.mcFrozen = '1';
+    retotal(table, cols);
+  }
+  // After the widths: they decide how far the grid can scroll sideways.
+  wrap.scrollTop = state.scrollTop;
+  wrap.scrollLeft = state.scrollLeft;
+  return state.scrollTop !== 0 || state.scrollLeft !== 0;
+}
+
 function columnsOf(table: HTMLTableElement): HTMLTableColElement[] {
   return Array.from(table.querySelectorAll<HTMLTableColElement>('colgroup > col'));
 }

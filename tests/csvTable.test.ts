@@ -1,6 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderCsvHtml } from '../src/csv';
-import { enhanceCsvTables, resetColumnWidths } from '../src/webview/csvTable';
+import {
+  captureGridState,
+  enhanceCsvTables,
+  resetColumnWidths,
+  restoreGridState,
+} from '../src/webview/csvTable';
 
 // jsdom has no layout engine, so every box measures 0x0 and pointer capture is
 // missing. Give cells a fixed width and stub capture so the drag logic, which
@@ -184,6 +189,74 @@ describe('resetColumnWidths', () => {
     resetColumnWidths(table);
     drag(grips[0], 100, 150);
     expect(widthOf(cols[1])).toBe(CELL_PX + 50);
+  });
+});
+
+// A redraw replaces the grid outright, which is what `grid()` does when called
+// a second time: new wrapper, new table, new <col> elements.
+describe('grid state across a redraw', () => {
+  const wrapOf = (): HTMLElement => document.querySelector('.mc-csv-wrap') as HTMLElement;
+
+  it('puts the scroll position back on the new wrapper', () => {
+    grid();
+    wrapOf().scrollTop = 480;
+    wrapOf().scrollLeft = 96;
+    const state = captureGridState(document.body);
+
+    grid('a,b,c\n1,2,3\n4,5,changed');
+    expect(wrapOf().scrollTop).toBe(0);
+    expect(restoreGridState(document.body, state)).toBe(true);
+    expect(wrapOf().scrollTop).toBe(480);
+    expect(wrapOf().scrollLeft).toBe(96);
+  });
+
+  it('puts resized column widths back, and leaves the table on fixed layout', () => {
+    const before = grid();
+    drag(before.grips[0], 100, 200);
+    const widths = before.cols.map((c) => c.style.width);
+    const state = captureGridState(document.body);
+
+    const after = grid('a,b,c\n1,2,3\n4,5,changed');
+    expect(after.table.style.tableLayout).toBe('');
+    restoreGridState(document.body, state);
+    expect(after.cols.map((c) => c.style.width)).toEqual(widths);
+    expect(after.table.style.tableLayout).toBe('fixed');
+    expect(after.table.dataset.mcFrozen).toBe('1');
+    expect(parseFloat(after.table.style.width)).toBe(
+      after.cols.reduce((sum, c) => sum + widthOf(c), 0),
+    );
+    // And a later drag carries on from the restored width, not a fresh measure.
+    drag(after.grips[0], 100, 150);
+    expect(widthOf(after.cols[1])).toBe(CELL_PX + 100 + 50);
+  });
+
+  it('leaves a grid nobody resized on automatic layout', () => {
+    grid();
+    const state = captureGridState(document.body);
+    expect(state?.widths).toBeUndefined();
+    const after = grid();
+    expect(restoreGridState(document.body, state)).toBe(false);
+    expect(after.table.style.tableLayout).toBe('');
+    expect(after.cols.every((c) => c.style.width === '')).toBe(true);
+  });
+
+  it('drops the widths when the column count changed, and still restores the scroll', () => {
+    const before = grid();
+    drag(before.grips[0], 100, 200);
+    wrapOf().scrollTop = 200;
+    const state = captureGridState(document.body);
+
+    const after = grid('a,b,c,d\n1,2,3,4'); // a column was inserted
+    expect(restoreGridState(document.body, state)).toBe(true);
+    expect(after.table.style.tableLayout).toBe('');
+    expect(after.cols.every((c) => c.style.width === '')).toBe(true);
+    expect(wrapOf().scrollTop).toBe(200);
+  });
+
+  it('has nothing to capture or restore without a grid', () => {
+    document.body.innerHTML = '<p>Not a grid.</p>';
+    expect(captureGridState(document.body)).toBeUndefined();
+    expect(restoreGridState(document.body, { scrollTop: 10, scrollLeft: 0 })).toBe(false);
   });
 });
 

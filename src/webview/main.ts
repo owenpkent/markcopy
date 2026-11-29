@@ -4,7 +4,12 @@ import DOMPurify from 'dompurify';
 import { htmlToMarkdown } from './markdownConvert';
 import { addMedia, applyMedia, beginMediaSet, materializeMedia, snapshotMedia } from './ooxmlMedia';
 import { tableToDelimited, tableToMarkdown } from './table';
-import { enhanceCsvTables, resetColumnWidths } from './csvTable';
+import {
+  captureGridState,
+  enhanceCsvTables,
+  resetColumnWidths,
+  restoreGridState,
+} from './csvTable';
 import { enableCsvEditing, editorIn, gridRefFrom, parkFocus } from './csvEdit';
 import { createMenu, revealLabel, type MenuEntry } from './menu';
 import {
@@ -353,6 +358,13 @@ async function render(
   // formatting HTML, data-source-line attributes, and the mermaid placeholder
   // (<pre class="mermaid-src">) intact. The CSP enforces the remote image
   // setting for every image load, including srcset, SVG, and CSS URLs.
+  //
+  // A CSV grid scrolls inside its own wrapper, which is about to be replaced
+  // along with the column widths the reader set, so both are noted first. Only
+  // for a redraw of the same CSV: a workbook redraws to show a different sheet,
+  // and one sheet's widths and position mean nothing on another.
+  const gridState =
+    !docChanged && document.body.dataset.mcKind === 'csv' ? captureGridState(content) : undefined;
   content.innerHTML = DOMPurify.sanitize(html);
   // A Word or PowerPoint picture is a reference until its bytes arrive; any
   // that already have (a redraw after a settings change, say) show at once.
@@ -366,6 +378,13 @@ async function render(
   // grid's own scroller drive preview -> editor sync (the page itself does not
   // scroll in the CSV layout, so the window listener never fires there).
   enhanceCsvTables(content);
+  // Before the editing below restores focus: it scrolls the focused cell into
+  // view by the shortest route, which is no move at all once the grid is back
+  // where the reader left it. The scroll this fires is ours, not the reader's,
+  // so it is kept out of preview -> editor sync like the other programmatic ones.
+  if (restoreGridState(content, gridState)) {
+    suppressSyncTo(scrollTop());
+  }
   // `docVersion` is the parameter, deliberately, not a shared latest-render
   // global: it pins the edit to the version *this* grid was drawn from. Reading
   // a global here would stamp a grid that a later render had already replaced
