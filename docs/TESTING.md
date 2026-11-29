@@ -213,6 +213,8 @@ Spot-check one row per clipboard flavor; the full table is the [Copy Matrix](COP
 - [ ] Select a sentence containing an inline equation, then search it: the query has the equation once, not its hidden MathML twin as well. In a CSV grid, a selection across rows searches the cell text without the row numbers.
 - [ ] In an Excel sheet and a PowerPoint deck, **Search Google** opens the browser too. Selecting a slide title that wraps onto a second line with a manual line break searches its words with a space between the lines, not run together.
 
+- [ ] Narrow table: open a Markdown file with a table holding a long URL, inline code with a long path and a cell of ordinary prose, and make the pane about 300 px wide. The table shrinks to the pane with the long tokens broken across lines and no sideways scroll; a 12-column table still scrolls sideways inside its own box rather than clipping. Check light, dark and a high-contrast theme. Right-click the table -> **Copy as** -> rich text and paste into a document: the table looks as it did before (no forced breaks). A CSV grid in the same pane keeps its own column sizing. Measured only in headless Chrome so far (#296).
+
 ### Hidden characters
 
 - [ ] Open a Markdown file whose text contains tag-smuggled ASCII (a run of characters from U+E0020 to U+E007F after a visible word) and zero-width characters. A notice appears above the preview with the run count and character count, a warn tone, and "spells out hidden text" when a run decodes. Legible in light, dark and a high-contrast theme.

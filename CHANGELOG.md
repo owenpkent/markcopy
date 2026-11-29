@@ -6,6 +6,7 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ### Fixed
 
+- **Markdown tables now shrink to a narrow pane.** A table cell's narrowest width was its longest unbreakable run (a URL, inline code, a path), so a table stopped narrowing early and scrolled sideways even when its cells held prose. Cells now break long tokens (`overflow-wrap: anywhere`, with a 5ch floor so short words do not stack one letter to a line); a table with too many columns still scrolls inside its own box. CSV and spreadsheet grids are unchanged, and the rule is display only (rich-text copies do not read it). Checked in headless Chrome at 300 px (a three-column table with a long URL and path fits; a 12-column table still scrolls) and by a stylesheet test; not yet in a real window. Fixes #296.
 - **A crafted key file no longer yields an inexact number in the DER reader.** `Der.int` accepted up to seven content bytes, so a value above 2^53 came back rounded, against its own 2^48 limit. It now takes at most six value bytes, plus the 0x00 sign byte DER requires before a value whose top bit is set, so the largest value is 2^48 - 1. Anything larger, and an integer padded with a redundant leading zero (which X.690 forbids), returns undefined (shown as not determined). Found by the nightly `key-encodings` fuzz target. Fixes #289.
 
 ### Planned

@@ -309,6 +309,21 @@ body.mc-wrap-code .markdown-body pre:not(.mc-force-light, .mc-force-light *) {
   border: 1px solid var(--mc-border);
   padding: 6px 13px;
 }
+/* A Markdown table shrinks to the pane. With automatic table layout a column's
+   minimum width is its longest unbreakable run (a URL, inline code, a path), so
+   without this the table stops narrowing early and scrolls sideways even when
+   its cells are plain prose. `anywhere` (unlike `break-word`) also lowers that
+   minimum, so long tokens break instead; the 5ch floor keeps a column of short
+   words from collapsing to one letter per line, and a table with too many
+   columns still scrolls inside its own box (overflow: auto above). The CSV and spreadsheet
+   grids (table.mc-csv) size their own columns and are left alone. Display only:
+   overflow-wrap is not among INLINE_PROPS in src/webview/main.ts, so rich text
+   copies never carry it. */
+.markdown-body table:not(.mc-csv) > :is(thead, tbody, tfoot) > tr > :is(th, td) {
+  overflow-wrap: anywhere;
+  word-break: normal;
+  min-width: 5ch;
+}
 .markdown-body th {
   background: var(--mc-th-bg);
   font-weight: 600;
