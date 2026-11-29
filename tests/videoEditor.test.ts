@@ -377,14 +377,15 @@ describe('VideoEditorProvider container offers', () => {
       const { send } = await open('clip.webm');
       await send({ type: 'proxyRequest' });
       expect(tools.findFfmpeg).toHaveBeenLastCalledWith('');
+      // Nothing is built yet and the setting is unchanged, so a second offer
+      // must reuse the cached lookup (this fails if the cache is removed).
+      const lookups = tools.findFfmpeg.mock.calls.length;
+      await send({ type: 'proxyRequest' });
+      expect(tools.findFfmpeg.mock.calls.length).toBe(lookups);
       configured = 'C:/new/ffmpeg.exe';
       await send({ type: 'proxyStart', kind: 'picture' });
       expect(tools.findFfmpeg).toHaveBeenLastCalledWith('C:/new/ffmpeg.exe');
       expect(tools.transcode.mock.calls[0][0].ffmpeg).toBe('C:/new/ffmpeg.exe');
-      // An unchanged setting is not looked up a second time.
-      const lookups = tools.findFfmpeg.mock.calls.length;
-      await send({ type: 'proxyStart', kind: 'picture' });
-      expect(tools.findFfmpeg.mock.calls.length).toBe(lookups);
     } finally {
       vi.mocked(vs.workspace.getConfiguration).mockImplementation(original as never);
     }

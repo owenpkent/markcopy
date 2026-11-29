@@ -803,26 +803,26 @@ function lastLine(stderr: string): string {
 }
 
 /**
- * What to tell the reader when a tool would not start.
+ * What to tell the reader when a tool failed.
  *
- * A missing or non-executable file is the common case (a stale
- * `markcopy.video.ffmpegPath`, or an ffmpeg uninstalled since it was found), and
- * Node's own text for it ("spawn X ENOENT") says neither what MarkCopy was
- * trying to do nor what to change. Anything else keeps its own words.
+ * One rule, no list of error codes: an error raised before the child process
+ * started is a launch failure, whatever Node called it (ENOENT, EACCES, EFTYPE,
+ * or UNKNOWN on Node 20 for Windows). Node's own text ("spawn X ENOENT") says
+ * neither what MarkCopy was doing nor what to change, so a launch failure names
+ * the path and the setting, with the code in brackets for diagnosis. An error
+ * after the process started is something the tool did, and keeps its own words.
  */
-export function spawnFailureMessage(command: string, err: unknown): string {
-  const code = (err as { code?: unknown } | null)?.code;
-  const fix = 'Install ffmpeg, or set markcopy.video.ffmpegPath to the full path of ffmpeg.';
-  if (code === 'ENOENT') {
-    return `could not run ${command}: no such file. ${fix}`;
+export function spawnFailureMessage(command: string, err: unknown, started = false): string {
+  if (started) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return `could not run ${command} (${detail}).`;
   }
-  // EFTYPE is what Windows reports for a file that is not an executable image,
-  // ENOEXEC the same on POSIX (a script with no interpreter line, a wrong arch).
-  if (code === 'EACCES' || code === 'EPERM' || code === 'EFTYPE' || code === 'ENOEXEC') {
-    return `could not run ${command}: it is not an executable file this user may run. ${fix}`;
-  }
-  const detail = err instanceof Error ? err.message : String(err);
-  return `could not run ${command} (${detail}).`;
+  const raw = (err as { code?: unknown } | null)?.code;
+  const code = typeof raw === 'string' || typeof raw === 'number' ? ` [${raw}]` : '';
+  return (
+    `could not run ${command}: it is missing or is not an executable file this user may run${code}. ` +
+    'Install ffmpeg, or set markcopy.video.ffmpegPath to the full path of ffmpeg.'
+  );
 }
 
 interface RunOptions {
@@ -856,6 +856,8 @@ export function run(
 
     let stdout = '';
     let stderr = '';
+    // Set by the child's 'spawn' event: an 'error' before it is a launch failure.
+    let started = false;
     let settled = false;
     let stallTimer: NodeJS.Timeout | undefined;
     let exitTimer: NodeJS.Timeout | undefined;
@@ -938,8 +940,11 @@ export function run(
       stderr += chunk;
     });
 
+    child.on('spawn', () => {
+      started = true;
+    });
     child.on('error', (err) => {
-      finish(() => reject(new Error(spawnFailureMessage(command, err))));
+      finish(() => reject(new Error(spawnFailureMessage(command, err, started))));
     });
     child.on('close', (code) => {
       if (cancelled || stalled) {

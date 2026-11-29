@@ -200,17 +200,25 @@ describe('spawnFailureMessage', () => {
     expect(spawnFailureMessage('/etc/hosts', err)).toContain('markcopy.video.ffmpegPath');
   });
 
-  it.each(['EFTYPE', 'ENOEXEC'])('names the setting for %s (not an executable image)', (code) => {
-    const err = Object.assign(new Error(`spawn ${code}`), { code });
-    const msg = spawnFailureMessage('C:/bin/ffmpeg.exe', err);
-    expect(msg).toContain('C:/bin/ffmpeg.exe');
-    expect(msg).toContain('markcopy.video.ffmpegPath');
-    expect(msg).not.toContain(`spawn ${code}`);
-  });
+  // One rule: an error before the process started is a launch failure, whatever
+  // its code. UNKNOWN is what Node 20 on Windows gives for an unusable .exe.
+  it.each(['EFTYPE', 'ENOEXEC', 'UNKNOWN', 'EWHATEVER'])(
+    'names the path and the setting for %s before the process started',
+    (code) => {
+      const err = Object.assign(new Error(`spawn ${code}`), { code });
+      const msg = spawnFailureMessage('C:/bin/ffmpeg.exe', err);
+      expect(msg).toContain('C:/bin/ffmpeg.exe');
+      expect(msg).toContain('markcopy.video.ffmpegPath');
+      expect(msg).toContain(`[${code}]`);
+    },
+  );
 
-  it('keeps the original words for any other failure', () => {
-    expect(spawnFailureMessage('ffmpeg', new Error('boom'))).toBe('could not run ffmpeg (boom).');
-    expect(spawnFailureMessage('ffmpeg', 'odd')).toBe('could not run ffmpeg (odd).');
+  it('keeps the original words for an error after the process started', () => {
+    const err = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+    const msg = spawnFailureMessage('ffmpeg', err, true);
+    expect(msg).toBe('could not run ffmpeg (write EPIPE).');
+    expect(msg).not.toContain('markcopy.video.ffmpegPath');
+    expect(spawnFailureMessage('ffmpeg', 'odd', true)).toBe('could not run ffmpeg (odd).');
   });
 });
 
