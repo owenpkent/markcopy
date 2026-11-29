@@ -550,6 +550,8 @@ class ProxySession {
   // what lets a cancelled encode come back offering to build the same named
   // codec, rather than falling back to the generic message.
   private tools: FfmpegTools | undefined;
+  /** The `video.ffmpegPath` value `tools` was found with. */
+  private toolsFor = '';
   private probed: Promise<SourceProbe> | undefined;
   // The sound offer is made at most once per panel, so a webview that reports
   // `playable` again (a reload, a second load) cannot nag after a Dismiss.
@@ -794,7 +796,7 @@ class ProxySession {
   }
 
   /**
-   * The ffmpeg for this panel, found once.
+   * The ffmpeg for this panel, found once per value of `video.ffmpegPath`.
    *
    * Only a successful lookup sticks. A failed one is deliberately not
    * remembered: "no ffmpeg" is the answer most likely to stop being true while
@@ -806,7 +808,17 @@ class ProxySession {
     if (!vscode.workspace.isTrusted) {
       return undefined;
     }
-    this.tools ??= await findFfmpeg(cfg.get<string>('video.ffmpegPath', ''));
+    const configured = cfg.get<string>('video.ffmpegPath', '');
+    if (this.tools && configured !== this.toolsFor) {
+      // The setting changed while the panel was open: the old executable (and
+      // the probe it produced) no longer answers for the new one.
+      this.tools = undefined;
+      this.probed = undefined;
+    }
+    if (!this.tools) {
+      this.tools = await findFfmpeg(configured);
+      this.toolsFor = configured;
+    }
     return this.tools;
   }
 

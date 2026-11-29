@@ -557,6 +557,11 @@ const buildAction: OverlayAction = {
   label: 'Build Playable Copy',
   run: () => vscode.postMessage({ type: 'proxyStart' }),
 };
+/** After a failure: fix the setting or the file, then try again in this panel. */
+const retryAction: OverlayAction = {
+  label: 'Try Again',
+  run: () => vscode.postMessage({ type: 'proxyStart' }),
+};
 const buildSoundAction: OverlayAction = {
   label: 'Build Copy with Sound',
   run: () => vscode.postMessage({ type: 'proxyStart', kind: 'sound' }),
@@ -619,7 +624,7 @@ function onProxyMessage(msg: ProxyMessage): void {
       break;
     }
     case 'failed':
-      showOverlay(proxyFailed(fileName, msg.detail ?? ''), [openExternalAction()]);
+      showOverlay(proxyFailed(fileName, msg.detail ?? ''), [retryAction, openExternalAction()]);
       break;
   }
 }

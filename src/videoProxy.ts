@@ -136,7 +136,12 @@ export function ffmpegCandidates(
   const absolute =
     platform === 'darwin'
       ? ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/opt/local/bin/ffmpeg']
-      : ['/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/snap/bin/ffmpeg'];
+      : [
+          '/usr/bin/ffmpeg',
+          '/usr/local/bin/ffmpeg',
+          '/snap/bin/ffmpeg',
+          '/home/linuxbrew/.linuxbrew/bin/ffmpeg',
+        ];
   return dedupe(['ffmpeg', ...absolute]);
 }
 
@@ -167,7 +172,7 @@ export function ffprobeFor(ffmpeg: string, platform: NodeJS.Platform = process.p
 }
 
 /** Whether `path` exists and is executable by us. */
-async function isExecutable(path: string): Promise<boolean> {
+export async function isExecutable(path: string): Promise<boolean> {
   try {
     await access(path, constants.X_OK);
     return true;
@@ -188,6 +193,7 @@ async function resolveOnPath(
   name: string,
   platform: NodeJS.Platform,
   env: Record<string, string | undefined>,
+  canRun: (path: string) => Promise<boolean>,
 ): Promise<string | undefined> {
   const raw = env['PATH'] ?? env['Path'] ?? env['path'];
   if (!raw) {
@@ -201,7 +207,7 @@ async function resolveOnPath(
     // Strip the quotes Windows tolerates around a PATH entry with a space in it;
     // path.join would otherwise build a directory name that includes them.
     const full = path.join(platform === 'win32' ? dir.replace(/^"|"$/g, '') : dir, name);
-    if (await isExecutable(full)) {
+    if (await canRun(full)) {
       return full;
     }
   }
@@ -226,6 +232,7 @@ export async function findFfmpeg(
   configured: string | undefined,
   platform: NodeJS.Platform = process.platform,
   env: Record<string, string | undefined> = process.env,
+  canRun: (path: string) => Promise<boolean> = isExecutable,
 ): Promise<FfmpegTools | undefined> {
   const trimmed = configured?.trim();
   if (trimmed) {
@@ -234,8 +241,8 @@ export async function findFfmpeg(
   for (const candidate of ffmpegCandidates(platform, env)) {
     const bare = !candidate.includes('/') && !candidate.includes('\\');
     const found = bare
-      ? await resolveOnPath(candidate, platform, env)
-      : (await isExecutable(candidate))
+      ? await resolveOnPath(candidate, platform, env, canRun)
+      : (await canRun(candidate))
         ? candidate
         : undefined;
     if (found !== undefined) {
@@ -795,6 +802,29 @@ function lastLine(stderr: string): string {
   return lines[lines.length - 1] ?? '';
 }
 
+/**
+ * What to tell the reader when a tool failed.
+ *
+ * One rule, no list of error codes: an error raised before the child process
+ * started is a launch failure, whatever Node called it (ENOENT, EACCES, EFTYPE,
+ * or UNKNOWN on Node 20 for Windows). Node's own text ("spawn X ENOENT") says
+ * neither what MarkCopy was doing nor what to change, so a launch failure names
+ * the path and the setting, with the code in brackets for diagnosis. An error
+ * after the process started is something the tool did, and keeps its own words.
+ */
+export function spawnFailureMessage(command: string, err: unknown, started = false): string {
+  if (started) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return `could not run ${command} (${detail}).`;
+  }
+  const raw = (err as { code?: unknown } | null)?.code;
+  const code = typeof raw === 'string' || typeof raw === 'number' ? ` [${raw}]` : '';
+  return (
+    `could not run ${command}: it is missing or is not an executable file this user may run${code}. ` +
+    'Install ffmpeg, or set markcopy.video.ffmpegPath to the full path of ffmpeg.'
+  );
+}
+
 interface RunOptions {
   signal?: AbortSignal;
   /** Kill the process if `onStdout` goes this long without being called. */
@@ -820,12 +850,14 @@ export function run(
     try {
       child = spawn(command, args, { windowsHide: true });
     } catch (err) {
-      reject(new Error(`could not run ${command} (${String(err)}).`));
+      reject(new Error(spawnFailureMessage(command, err)));
       return;
     }
 
     let stdout = '';
     let stderr = '';
+    // Set by the child's 'spawn' event: an 'error' before it is a launch failure.
+    let started = false;
     let settled = false;
     let stallTimer: NodeJS.Timeout | undefined;
     let exitTimer: NodeJS.Timeout | undefined;
@@ -908,8 +940,11 @@ export function run(
       stderr += chunk;
     });
 
+    child.on('spawn', () => {
+      started = true;
+    });
     child.on('error', (err) => {
-      finish(() => reject(new Error(`could not run ${command} (${err.message}).`)));
+      finish(() => reject(new Error(spawnFailureMessage(command, err, started))));
     });
     child.on('close', (code) => {
       if (cancelled || stalled) {
