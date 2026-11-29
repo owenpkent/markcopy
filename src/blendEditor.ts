@@ -6,6 +6,7 @@ import {
   ExportCancelled,
   exportGlb,
   findBlender,
+  noteExportSource,
   prepareExport,
   removeExport,
 } from './blendExport';
@@ -219,6 +220,9 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
         let output: string | undefined;
         try {
           output = await prepareExport(name);
+          // So a picture saved from the 3D view is offered a place beside this
+          // file and not beside the temporary model. `removeExport` forgets it.
+          noteExportSource(output, sourcePath);
           await exportGlb({ blender, input: sourcePath, output, signal: controller.signal });
           const model: ExportedModel = {
             source: key,

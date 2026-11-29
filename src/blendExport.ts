@@ -16,9 +16,9 @@
 // Nothing here imports `vscode`, so it is all unit-testable.
 import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
-import { mkdtemp, readdir, rm, stat, lstat } from 'node:fs/promises';
+import { mkdtemp, readdir, rmdir, stat, lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, extname, join, posix, win32 } from 'node:path';
+import { basename, dirname, extname, join, posix, resolve, win32 } from 'node:path';
 import { clip, printable } from './binary/text';
 import {
   KILL_GRACE_MS,
@@ -402,9 +402,78 @@ function runBlender(
 // Temp files
 // ---------------------------------------------------------------------------
 
-/** Where exports live: one fixed folder, each export in a folder of its own inside it. */
+/**
+ * Where exports live: one fixed folder per user, each export in a folder of its
+ * own inside it.
+ *
+ * The system temp folder is the user's own on Windows and macOS. On Linux it is
+ * `/tmp`, shared by every account, and a single fixed name there belongs to
+ * whoever exported first: it is made with mode 0700, `ensureProxyDir` rightly
+ * refuses it to everyone else, and since cleanup only ever removes what is
+ * inside it, it stays refused. The account's numeric id keeps the name stable
+ * from one session to the next and different from every other account's.
+ */
 export function exportDir(): string {
-  return join(tmpdir(), 'markcopy-blend');
+  const uid = process.getuid?.();
+  return join(tmpdir(), uid === undefined ? 'markcopy-blend' : `markcopy-blend-${uid}`);
+}
+
+// What `prepareExport` names a folder: its prefix and the characters mkdtemp
+// adds. Cleanup touches nothing in the root that is not named like this.
+const EXPORT_FOLDER = /^export-[A-Za-z0-9]+$/;
+
+/**
+ * Whether two paths name the same place.
+ *
+ * Not `===`. VS Code lowercases the drive letter of a `Uri.fsPath`, and the
+ * temp folder comes from the OS spelled `C:`, so on Windows the same folder
+ * arrives here in two spellings and a case-sensitive test called it a
+ * different one: the export was never deleted when its tab closed.
+ */
+export function samePath(a: string, b: string): boolean {
+  const left = resolve(a);
+  const right = resolve(b);
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+/**
+ * Whether `root` is a real directory of this user's own: not a link to one, and
+ * not someone else's. The same two questions `ensureProxyDir` asks before an
+ * export is written, asked again before anything is deleted.
+ */
+async function isOwnDirectory(root: string): Promise<boolean> {
+  try {
+    // lstat: a symlink or a junction reads as a link here, not as the directory
+    // it points at, which is the whole point of looking.
+    const info = await lstat(root);
+    const uid = process.getuid?.();
+    return info.isDirectory() && (uid === undefined || info.uid === uid);
+  } catch {
+    return false;
+  }
+}
+
+// Which .blend each export on disk was made from, by the export's path. The 3D
+// viewer opens the GLB as a file like any other and knows nothing of the
+// .blend; this is how it finds out where "beside the model" really is.
+const exportSources = new Map<string, string>();
+const sourceKey = (glb: string): string =>
+  process.platform === 'win32' ? resolve(glb).toLowerCase() : resolve(glb);
+
+/** Record the .blend an export was made from. Forgotten when the export is removed. */
+export function noteExportSource(glb: string, source: string): void {
+  exportSources.set(sourceKey(glb), source);
+}
+
+/**
+ * The .blend a model was exported from, or undefined for any other file.
+ *
+ * The viewer's Save View as PNG suggests a place beside the model it has open.
+ * For an export that is the temporary folder, where a saved picture is the
+ * last thing a reader expects to find later; it is offered beside the .blend.
+ */
+export function exportSource(glb: string): string | undefined {
+  return exportSources.get(sourceKey(glb));
 }
 
 // Names Windows will not create a file under, whatever the extension.
@@ -444,21 +513,31 @@ export async function prepareExport(
 }
 
 /**
- * Delete an export and its folder, quietly.
+ * Delete an export, and its folder if that leaves it empty, quietly.
  *
  * Refuses a path that is not an export folder's file, so a mistake elsewhere
  * cannot turn this into a way to delete something else.
+ *
+ * Only the export itself is deleted. The folder is removed with `rmdir`, which
+ * fails on one that still holds something, and that is the intent: anything
+ * else in there was put there by the reader (a picture saved from the 3D view
+ * lands beside the model it was taken of), and it is theirs to keep.
  */
 export async function removeExport(file: string, root: string = exportDir()): Promise<void> {
   const folder = dirname(file);
-  if (dirname(folder) !== root) {
+  if (!samePath(dirname(folder), root) || !EXPORT_FOLDER.test(basename(folder))) {
     return;
   }
+  exportSources.delete(sourceKey(file));
   await removeQuietly(file);
+  await removeIfEmpty(folder);
+}
+
+async function removeIfEmpty(folder: string): Promise<void> {
   try {
-    await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rmdir(folder);
   } catch {
-    /* a stranded empty folder is not worth failing a close over */
+    /* not empty, so it holds something of the reader's; or already gone */
   }
 }
 
@@ -473,29 +552,61 @@ const STALE_EXPORT_MS = 24 * 60 * 60 * 1000;
  * Every export is removed when its tab closes and every failed or cancelled one
  * when it ends, so normally this finds nothing. It is for an extension host that
  * was killed or a machine that lost power.
+ *
+ * It runs at every activation, whether or not a Blender file was ever opened,
+ * so it is written to be unable to delete anything but an export:
+ *
+ * - The root has to be a real directory of this user's own. `readdir` follows
+ *   a symlink or a junction, and a root that is one would have had this walking
+ *   and deleting from whatever it pointed at. A linked root ends the sweep.
+ * - Only folders named the way `prepareExport` names them are looked at, and
+ *   only real ones: a link in that place is left alone, not followed.
+ * - From a stale folder, only the models go (`*.glb`), and the folder itself
+ *   only if that empties it. Nothing is removed recursively.
  */
 export async function sweepExportDir(
   dir: string = exportDir(),
   now: number = Date.now(),
 ): Promise<void> {
+  if (!(await isOwnDirectory(dir))) {
+    return; // no folder yet, which is the common case; or not one to touch
+  }
   let entries: string[];
   try {
     entries = await readdir(dir);
   } catch {
-    return; // no folder yet, which is the common case
+    return;
   }
   await Promise.all(
     entries.map(async (name) => {
+      if (!EXPORT_FOLDER.test(name)) {
+        return;
+      }
       const full = join(dir, name);
       try {
-        // lstat: a symlink is never followed into, only removed if it is old.
         const info = await lstat(full);
-        if (now - info.mtimeMs > STALE_EXPORT_MS) {
-          await rm(full, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        if (info.isDirectory() && now - info.mtimeMs > STALE_EXPORT_MS) {
+          await clearExportFolder(full);
         }
       } catch {
         /* raced with another window's own cleanup; it can have it */
       }
     }),
   );
+}
+
+/** Delete the models in a stale export folder, then the folder if nothing else is in it. */
+async function clearExportFolder(folder: string): Promise<void> {
+  for (const name of await readdir(folder)) {
+    if (!name.toLowerCase().endsWith('.glb')) {
+      continue;
+    }
+    const full = join(folder, name);
+    // A file, and not a link to one: unlinking a link is harmless, but there is
+    // no reason for anything but the export itself to be here under that name.
+    if ((await lstat(full)).isFile()) {
+      await removeQuietly(full);
+    }
+  }
+  await removeIfEmpty(folder);
 }

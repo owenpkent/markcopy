@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
@@ -13,9 +13,12 @@ import {
   exportDir,
   exportFileName,
   exportGlb,
+  exportSource,
   findBlender,
+  noteExportSource,
   prepareExport,
   removeExport,
+  samePath,
   sweepExportDir,
 } from '../src/blendExport';
 
@@ -499,11 +502,37 @@ describe('export folder', () => {
     root = join(await mkdtemp(join(tmpdir(), 'markcopy-blendroot-')), 'markcopy-blend');
   });
   afterEach(async () => {
+    vi.restoreAllMocks();
     await rm(dirname(root), { recursive: true, force: true });
   });
 
-  it('lives under the system temp folder', () => {
-    expect(exportDir()).toBe(join(tmpdir(), 'markcopy-blend'));
+  it('lives under the system temp folder, in a folder of the user own', () => {
+    const uid = process.getuid?.();
+    expect(exportDir()).toBe(
+      join(tmpdir(), uid === undefined ? 'markcopy-blend' : `markcopy-blend-${uid}`),
+    );
+  });
+
+  // /tmp is one folder for every account on a Linux machine. One fixed name in
+  // it belongs to whoever exported first, and nobody else could export at all.
+  it('gives two accounts that share a temp folder a root each', () => {
+    const asUser = (uid: number): string => {
+      const spy = vi
+        .spyOn(process as unknown as { getuid: () => number }, 'getuid')
+        .mockReturnValue(uid);
+      try {
+        return exportDir();
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    if (process.getuid === undefined) {
+      // No account ids here (Windows), and the temp folder is already per user.
+      expect(exportDir()).toBe(join(tmpdir(), 'markcopy-blend'));
+      return;
+    }
+    expect(asUser(1000)).toBe(join(tmpdir(), 'markcopy-blend-1000'));
+    expect(asUser(1001)).toBe(join(tmpdir(), 'markcopy-blend-1001'));
   });
 
   it('gives each export a folder of its own, named after the file', async () => {
@@ -529,6 +558,20 @@ describe('export folder', () => {
     expect(await readdir(root)).toEqual([]);
   });
 
+  // Save View as PNG in the 3D tab can put a picture beside the model. Closing
+  // the tab used to remove the whole folder, picture and all.
+  it('deletes only the export, and leaves a folder that holds something the reader saved', async () => {
+    const file = await prepareExport('a.blend', root);
+    await writeFile(file, 'glTF');
+    const picture = join(dirname(file), 'a-view.png');
+    await writeFile(picture, 'PNG');
+
+    await removeExport(file, root);
+    await expect(stat(file)).rejects.toThrow();
+    expect((await stat(picture)).isFile()).toBe(true);
+    expect(await readdir(dirname(file))).toEqual(['a-view.png']);
+  });
+
   it('is quiet about an export that is already gone', async () => {
     const file = await prepareExport('a.blend', root);
     await removeExport(file, root);
@@ -546,41 +589,150 @@ describe('export folder', () => {
     await writeFile(deep, 'x');
     await removeExport(deep, root);
     expect((await stat(deep)).isFile()).toBe(true);
+    // Nor is a folder in the root that prepareExport did not name.
+    const other = join(root, 'notes', 'file.glb');
+    await mkdir(dirname(other), { recursive: true });
+    await writeFile(other, 'x');
+    await removeExport(other, root);
+    expect((await stat(other)).isFile()).toBe(true);
+  });
+
+  describe('on Windows, where one folder has two spellings', () => {
+    const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+    afterEach(() => {
+      if (realPlatform) {
+        Object.defineProperty(process, 'platform', realPlatform);
+      }
+    });
+    const onPlatform = (platform: NodeJS.Platform): void => {
+      Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+    };
+
+    // VS Code hands back `c:\...` for a path the OS spells `C:\...`.
+    it('takes a drive letter in either case for the same path', () => {
+      onPlatform('win32');
+      expect(
+        samePath('C:\\Users\\me\\Temp\\markcopy-blend', 'c:\\Users\\me\\Temp\\markcopy-blend'),
+      ).toBe(true);
+      expect(samePath('C:\\Temp\\markcopy-blend', 'C:\\Temp\\markcopy-other')).toBe(false);
+    });
+
+    it('still tells two cases apart where the file system does', () => {
+      onPlatform('linux');
+      expect(samePath('/tmp/markcopy-blend', '/tmp/Markcopy-Blend')).toBe(false);
+      expect(samePath('/tmp/markcopy-blend', '/tmp/markcopy-blend/')).toBe(true);
+    });
+
+    it.runIf(process.platform === 'win32')(
+      'deletes an export whose path arrives with the drive letter lowercased',
+      async () => {
+        const file = await prepareExport('a.blend', root);
+        await writeFile(file, 'glTF');
+        const lowered = file[0].toLowerCase() + file.slice(1);
+        const raised = root[0].toUpperCase() + root.slice(1);
+        expect(lowered).not.toBe(raised + file.slice(root.length));
+
+        await removeExport(lowered, raised);
+        expect(await readdir(root)).toEqual([]);
+      },
+    );
+  });
+
+  it('remembers which Blender file an export came from, until the export is removed', async () => {
+    const file = await prepareExport('a.blend', root);
+    await writeFile(file, 'glTF');
+    expect(exportSource(file)).toBeUndefined();
+
+    noteExportSource(file, join('projects', 'a.blend'));
+    expect(exportSource(file)).toBe(join('projects', 'a.blend'));
+    expect(exportSource(join(dirname(file), 'other.glb'))).toBeUndefined();
+
+    await removeExport(file, root);
+    expect(exportSource(file)).toBeUndefined();
   });
 });
 
 describe('sweepExportDir', () => {
   const DAY = 24 * 60 * 60 * 1000;
   let root: string;
+  let outside: string;
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'markcopy-blendsweep-'));
+    outside = await mkdtemp(join(tmpdir(), 'markcopy-blendoutside-'));
   });
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
   });
 
-  async function exportFolder(name: string, ageMs: number, now: number): Promise<string> {
-    const folder = join(root, name);
+  /** A folder holding a model, dated `ageMs` ago. Named like an export unless told otherwise. */
+  async function folderIn(dir: string, name: string, ageMs: number, now: number): Promise<string> {
+    const folder = join(dir, name);
     await mkdir(folder);
     await writeFile(join(folder, 'a.glb'), 'glTF');
     const when = new Date(now - ageMs);
     await utimes(folder, when, when);
     return folder;
   }
+  /** Date a folder again, after something written into it moved its time. */
+  async function age(folder: string, ageMs: number, now: number): Promise<void> {
+    const when = new Date(now - ageMs);
+    await utimes(folder, when, when);
+  }
 
-  it('removes folders older than a day and keeps newer ones', async () => {
+  it('removes export folders older than a day and keeps newer ones', async () => {
     const now = Date.now();
-    await exportFolder('old', 2 * DAY, now);
-    await exportFolder('new', 60_000, now);
+    await folderIn(root, 'export-old001', 2 * DAY, now);
+    await folderIn(root, 'export-new001', 60_000, now);
     await sweepExportDir(root, now);
-    expect(await readdir(root)).toEqual(['new']);
+    expect(await readdir(root)).toEqual(['export-new001']);
   });
 
-  it('removes a stale folder with files inside it', async () => {
+  it('takes only the model from a stale folder that also holds something the reader saved', async () => {
     const now = Date.now();
-    const old = await exportFolder('old', 3 * DAY, now);
+    const old = await folderIn(root, 'export-old002', 3 * DAY, now);
+    await writeFile(join(old, 'a-view.png'), 'PNG');
+    await mkdir(join(old, 'renders'));
+    await writeFile(join(old, 'renders', 'final.png'), 'PNG');
+    await age(old, 3 * DAY, now);
+
     await sweepExportDir(root, now);
-    await expect(stat(old)).rejects.toThrow();
+    expect((await readdir(old)).sort()).toEqual(['a-view.png', 'renders']);
+    expect(await readdir(join(old, 'renders'))).toEqual(['final.png']);
+  });
+
+  it('leaves alone anything in the root that is not named like an export', async () => {
+    const now = Date.now();
+    const notes = await folderIn(root, 'notes', 3 * DAY, now);
+    await writeFile(join(root, 'export-file01'), 'a file, not a folder');
+    await sweepExportDir(root, now);
+    expect(await readdir(notes)).toEqual(['a.glb']);
+    expect((await readdir(root)).sort()).toEqual(['export-file01', 'notes']);
+  });
+
+  // The sweep runs at every activation. A root that is a link would have it
+  // listing, and deleting from, wherever the link points.
+  it('does nothing at all when the root is a link to another folder', async () => {
+    const now = Date.now();
+    const target = join(outside, 'documents');
+    await mkdir(target);
+    const kept = await folderIn(target, 'export-old003', 3 * DAY, now);
+    await rm(root, { recursive: true, force: true });
+    // A junction on Windows, which needs no privilege; a symlink elsewhere.
+    await symlink(target, root, 'junction');
+
+    await sweepExportDir(root, now);
+    expect(await readdir(kept)).toEqual(['a.glb']);
+  });
+
+  it('does not follow a link that sits where an export folder would', async () => {
+    const now = Date.now();
+    const target = await folderIn(outside, 'export-real01', 3 * DAY, now);
+    await symlink(target, join(root, 'export-link01'), 'junction');
+
+    await sweepExportDir(root, now);
+    expect(await readdir(target)).toEqual(['a.glb']);
+    expect(await readdir(root)).toEqual(['export-link01']);
   });
 
   it('does nothing when there is no folder yet', async () => {

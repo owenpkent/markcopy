@@ -311,11 +311,18 @@ start Blender by posting `viewIn3d` in a workspace that has not been trusted.
 - **Bounded.** The whole run has a five-minute limit, after which Blender is killed (and killed hard
   after a short grace period). Only the last 16 KiB of what it prints is kept, and only its last line,
   with control and bidirectional-override characters removed and cut to 300 characters, is shown.
-- **A private temporary folder.** Exports go under `markcopy-blend` in the system temp folder, made
-  with mode 0700 and refused if it is not a directory, is a symlink or is owned by another user (the
-  checks of the video proxy folder). Each export has a `mkdtemp` folder of its own. The GLB is deleted
-  when no tab shows it any more, when a failed or cancelled export ends, and by a startup sweep of
-  anything older than 24 hours. A delete refuses a path that is not directly inside an export folder.
+- **A private temporary folder.** Exports go under `markcopy-blend` in the system temp folder
+  (`markcopy-blend-<uid>` where accounts have a numeric id, so two accounts sharing `/tmp` each have
+  their own), made with mode 0700 and refused if it is not a directory, is a symlink or is owned by
+  another user (the checks of the video proxy folder). Each export has a `mkdtemp` folder of its own.
+  The GLB is deleted when no tab shows it any more, when a failed or cancelled export ends, and by a
+  startup sweep of export folders older than 24 hours.
+- **Cleanup deletes exports and nothing else.** A delete refuses a path that is not directly inside a
+  folder `prepareExport` named. The startup sweep runs whether or not a Blender file was ever opened,
+  so it makes the same checks on the root before listing it (a root that is a symlink, a junction or
+  another user's ends the sweep), looks only at real folders named like an export, and removes from a
+  stale one only its `.glb` files. No folder is removed recursively: one is removed only once it is
+  empty, so a picture saved beside the model from the 3D view is left where it was put.
 - **Blender is not sandboxed.** MarkCopy does not limit what Blender does while it loads the file. It
   parses the file with its own code (the scene, linked libraries, packed data), which is a larger
   and different attack surface than MarkCopy's own byte reader, and `--disable-autoexec` covers

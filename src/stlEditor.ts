@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { openInDefaultApp, revealInOs } from './revealInOs';
 import { getNonce } from './previewShell';
 import { applyMarkcopySetting } from './settingsScope';
+import { exportSource } from './blendExport';
 import { basename, saveFrame } from './videoEditor';
 import { parseStlMessage } from './messages/stl';
 import { isStlSetting } from './messages/settings';
@@ -95,9 +96,19 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
         case 'revealInOS':
           revealInOs(document.uri);
           break;
-        case 'saveFrame':
-          await saveFrame(document.uri, msg.name, msg.data, webview);
+        case 'saveFrame': {
+          // The dialog opens beside the model, except for a model MarkCopy
+          // exported from a Blender file: that one sits in a temporary folder,
+          // so the place offered is beside the .blend it came from.
+          const source = exportSource(document.uri.fsPath);
+          await saveFrame(
+            source === undefined ? document.uri : vscode.Uri.file(source),
+            msg.name,
+            msg.data,
+            webview,
+          );
           break;
+        }
         case 'openAsText':
           // Always the host's own document, in the plain text editor.
           await vscode.commands.executeCommand('vscode.openWith', document.uri, 'default');
