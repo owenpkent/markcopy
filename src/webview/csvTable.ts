@@ -41,12 +41,31 @@ function gripRow(table: HTMLTableElement): HTMLTableRowElement | undefined {
   return table.tHead?.rows[0] ?? table.tBodies[0]?.rows[0];
 }
 
+/** True when the page is a CSV or spreadsheet preview, whose grid the renderer made. */
+function isNativeGridPreview(): boolean {
+  const kind = document.body.dataset.mcKind;
+  return kind === 'csv' || kind === 'xlsx';
+}
+
 function setupColumnResize(table: HTMLTableElement): void {
   const cols = columnsOf(table);
   const row = gripRow(table);
-  if (!row || cols.length !== row.cells.length) {
-    // The renderer emits one <col> per cell including the row-number gutter. If
-    // they ever disagree, the width math below would shear, so do nothing.
+  if (!row || cols.length === 0 || cols.length !== row.cells.length) {
+    // The renderer emits one <col> per cell including the row-number gutter, so
+    // a mismatch would shear the width math below: leave the table unresizable.
+    // Whether that is worth reporting depends on where the table came from, not
+    // on the counts. In a live CSV or spreadsheet preview the grid is the
+    // renderer's own, so a missing or disagreeing colgroup is a renderer bug:
+    // say so in the console (the webview's developer tools) and on the table.
+    // Anywhere else (a selection copied as Markdown keeps the table markup but
+    // not its <colgroup>, or only part of it) the table is just a fragment.
+    if (isNativeGridPreview()) {
+      table.dataset.mcResize = 'off';
+      console.warn(
+        `MarkCopy: column resizing is off for a table (${cols.length} <col> elements, ` +
+          `${row?.cells.length ?? 0} cells in its first row).`,
+      );
+    }
     return;
   }
 

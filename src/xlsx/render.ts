@@ -48,8 +48,9 @@ export function renderSheetHtml(o: RenderOptions): string {
   parts.push('<table class="mc-csv mc-xlsx">');
 
   // One <col> per rendered column plus the gutter, which is what csvTable.ts
-  // sizes when a divider is dragged. A count that disagrees with the header cells
-  // disables resizing silently, with no error anywhere.
+  // sizes when a divider is dragged. In a live spreadsheet or CSV preview, a missing
+  // colgroup or a count that disagrees with the first row's cells turns resizing
+  // off for the table, with a console warning and `data-mc-resize="off"` on it.
   parts.push('<colgroup><col class="mc-csv-gutter-col" />');
   for (const c of columns) {
     const width = o.sheet.widths[c];

@@ -26,6 +26,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   document.body.className = '';
+  delete document.body.dataset.mcKind;
 });
 
 // A 3-column grid (plus the row-number gutter), built by the real renderer so
@@ -35,6 +36,7 @@ function grid(csv = 'a,b,c\n1,2,3\n4,5,6'): {
   cols: HTMLTableColElement[];
   grips: HTMLElement[];
 } {
+  document.body.dataset.mcKind = 'csv';
   document.body.innerHTML = renderCsvHtml(csv).html;
   enhanceCsvTables(document.body);
   return {
@@ -182,5 +184,63 @@ describe('resetColumnWidths', () => {
     resetColumnWidths(table);
     drag(grips[0], 100, 150);
     expect(widthOf(cols[1])).toBe(CELL_PX + 50);
+  });
+});
+
+describe('a table whose columns do not match its cells', () => {
+  // Whether to warn depends on where the table came from (the preview kind),
+  // never on the counts.
+  function native(kind: string, mutate: () => void): HTMLTableElement {
+    document.body.dataset.mcKind = kind;
+    document.body.innerHTML = renderCsvHtml('a,b,c\n1,2,3').html;
+    mutate();
+    enhanceCsvTables(document.body);
+    return document.querySelector('table.mc-csv') as HTMLTableElement;
+  }
+
+  it.each(['csv', 'xlsx'])('in a %s preview, a lost <col> is reported', (kind) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const table = native(kind, () => document.querySelector('colgroup > col:last-child')?.remove());
+    expect(table.querySelectorAll('.mc-csv-grip').length).toBe(0);
+    expect(table.dataset.mcResize).toBe('off');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('column resizing is off');
+    expect(String(warn.mock.calls[0][0])).toContain('3 <col>');
+  });
+
+  it.each(['csv', 'xlsx'])('in a %s preview, a missing colgroup is reported', (kind) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const table = native(kind, () => document.querySelector('colgroup')?.remove());
+    expect(table.querySelectorAll('.mc-csv-grip').length).toBe(0);
+    expect(table.dataset.mcResize).toBe('off');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('0 <col>');
+  });
+
+  it('in a Markdown preview, a fragment with no colgroup is skipped silently', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const table = native('markdown', () => document.querySelector('colgroup')?.remove());
+    expect(table.querySelectorAll('.mc-csv-grip').length).toBe(0);
+    expect(table.dataset.mcResize).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('in a Markdown preview, a copied selection that kept its <col> elements but lost cells is silent', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const table = native('markdown', () => {
+      document.querySelector('thead tr th:last-child')?.remove();
+      document.querySelector('tbody tr td:last-child')?.remove();
+    });
+    expect(table.querySelectorAll('col').length).toBe(4);
+    expect(table.querySelectorAll('.mc-csv-grip').length).toBe(0);
+    expect(table.dataset.mcResize).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('says nothing for a table that matches', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { table } = grid();
+    expect(table.dataset.mcResize).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
   });
 });
