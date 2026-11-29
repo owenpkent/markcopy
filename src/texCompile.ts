@@ -579,9 +579,15 @@ async function lastWrite(dir: string, own: number): Promise<number> {
  * every failure along the way is swallowed, on the theory that another
  * window's own cleanup (or the next sweep) can have whatever this one could
  * not touch.
+ *
+ * `root` is a parameter so the tests can sweep a directory of their own. The
+ * real one is shared with every open preview on the machine, and a test that
+ * swept it would take a live document's build with it.
  */
-export async function sweepTexRoot(now: number = Date.now()): Promise<void> {
-  const root = texOutRoot();
+export async function sweepTexRoot(
+  now: number = Date.now(),
+  root: string = texOutRoot(),
+): Promise<void> {
   let entries: string[];
   try {
     entries = await readdir(root);

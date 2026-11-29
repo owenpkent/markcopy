@@ -574,7 +574,9 @@ describe('ensureTexDir', () => {
 });
 
 describe('sweepTexRoot', () => {
-  const root = texOutRoot();
+  // A root of this test's own, not the real one: that is shared with every
+  // open preview on the machine, and these tests empty the root they are given.
+  let root: string;
   const DAY = 24 * 60 * 60 * 1000;
   const now = Date.UTC(2026, 0, 2);
 
@@ -587,8 +589,7 @@ describe('sweepTexRoot', () => {
   };
 
   beforeEach(async () => {
-    await rm(root, { recursive: true, force: true });
-    await mkdir(root, { recursive: true });
+    root = await mkdtemp(join(tmpdir(), 'markcopy-tex-sweep-'));
   });
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
@@ -596,14 +597,14 @@ describe('sweepTexRoot', () => {
 
   it('removes output directories a crashed window left behind', async () => {
     await outputDir('deadbeef0001', 3 * DAY);
-    await sweepTexRoot(now);
+    await sweepTexRoot(now, root);
     expect(await readdir(root)).toEqual([]);
   });
 
   it('keeps one a preview open right now could still be using', async () => {
     await outputDir('livecafe0001', 60_000);
     await outputDir('stalecafe0002', 2 * DAY);
-    await sweepTexRoot(now);
+    await sweepTexRoot(now, root);
     expect(await readdir(root)).toEqual(['livecafe0001']);
   });
 
@@ -623,13 +624,13 @@ describe('sweepTexRoot', () => {
     await utimes(live, old, old);
     await utimes(stale, old, old);
 
-    await sweepTexRoot(now);
+    await sweepTexRoot(now, root);
     expect(await readdir(root)).toEqual(['livecafe0003']);
   });
 
   it('says nothing about a root that was never made', async () => {
     await rm(root, { recursive: true, force: true });
-    await expect(sweepTexRoot(now)).resolves.toBeUndefined();
+    await expect(sweepTexRoot(now, root)).resolves.toBeUndefined();
   });
 });
 
