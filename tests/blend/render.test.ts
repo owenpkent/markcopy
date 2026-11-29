@@ -14,6 +14,7 @@ const BASE: BlendInfo = {
   layout: 'legacy',
   compression: 'none',
   scenes: [],
+  sceneCount: 0,
   kinds: [],
   meshes: [],
   meshCount: 0,
@@ -238,6 +239,27 @@ describe('renderBlendHtml: the tables', () => {
     expect(html).toContain('<th>Library</th><th>Linked data-blocks</th>');
     expect(html).toContain('<td>//lib.blend</td><td>3</td>');
     expect(html).toContain('<td>//none.blend</td><td>0</td>');
+  });
+
+  it('adds a packed column only for a file that has packed something', () => {
+    const html = page({
+      libraries: [
+        { path: '//library.blend', linked: 0, packed: 4 },
+        { path: '//other.blend', linked: 2 },
+      ],
+    });
+    expect(html).toContain(
+      '<th>Library</th><th>Linked data-blocks</th><th>Packed into this file</th>',
+    );
+    expect(html).toContain('<td>//library.blend</td><td>0</td><td>4</td>');
+    expect(html).toContain('<td>//other.blend</td><td>2</td><td>0</td>');
+    expect(page({ libraries: [{ path: '//lib.blend', linked: 3 }] })).not.toContain('Packed into');
+  });
+
+  it('says so when the scene list is not all of the scenes', () => {
+    const scenes = [{ name: 'Scene', startFrame: 1, endFrame: 250 }];
+    expect(page({ scenes, sceneCount: 65 })).toContain('Showing 1 of 65 scenes.');
+    expect(page({ scenes, sceneCount: 1 })).not.toContain('Showing 1 of');
   });
 
   it('lists each file path, with a note that the data may be packed instead', () => {

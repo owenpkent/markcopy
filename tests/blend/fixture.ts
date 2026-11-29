@@ -78,6 +78,8 @@ export interface BlockSpec {
   address?: bigint;
   /** The address of the library this data-block came from, written into its ID. */
   lib?: bigint;
+  /** For a library that is the archive of packed data: the address of the library it was packed from. */
+  archiveOf?: bigint;
   /** For a scene: its frame range, written into its render settings. */
   frames?: [start: number, end: number];
 }
@@ -145,6 +147,9 @@ export function defaultStructs(layout: BlendLayout, names: FieldNames): StructDe
   const libraryFields: [string, string][] = [id, ['char', `${names.libraryPath}[1024]`]];
   if (names.libraryPath === 'name') {
     libraryFields.push(['char', 'filename[1024]']);
+  } else {
+    // Blender 5: the archive that holds packed data points back at the library it was packed from.
+    libraryFields.push(['Library', '*archive_parent_library']);
   }
   const imageFields: [string, string][] = [id];
   if (names.imagePath === 'pointer') {
@@ -544,6 +549,15 @@ export function buildBlend(spec: BlendSpec = {}): Uint8Array {
           view.setBigUint64(lib.offset, spec1.lib, true);
         } else {
           view.setUint32(lib.offset, Number(spec1.lib), true);
+        }
+      }
+      if (spec1.archiveOf !== undefined) {
+        const parent = struct.fields.find((f) => f.name === 'archive_parent_library')!;
+        const view = new DataView(payload.buffer);
+        if (pointerSize === 8) {
+          view.setBigUint64(parent.offset, spec1.archiveOf, true);
+        } else {
+          view.setUint32(parent.offset, Number(spec1.archiveOf), true);
         }
       }
       if (spec1.frames) {
