@@ -4,6 +4,10 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- **A local image whose file name has a space or an accent now loads in the Markdown preview.** markdown-it percent-escapes an image destination, so `![](<my photo.png>)` and `![](café.png)` reached the host as `my%20photo.png` and `caf%C3%A9.png`, and the host looked those spellings up on disk without undoing the escapes. Links were decoded; images were not. `localImageRef` now decodes the path once, after splitting off any `?query` or `#fragment`, and links take the same decoded path, so an absolute Windows path written with backslashes (which arrive as `%5C`) is recognised as absolute too. (#306)
+
 ### Planned
 
 - PlantUML support.
