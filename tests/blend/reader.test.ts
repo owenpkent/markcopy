@@ -272,6 +272,34 @@ describe('readBlend: scenes read from their own blocks', () => {
     const info = await read(buildBlend({ blocks: many }));
     expect(info.scenes).toHaveLength(MAX_SCENES);
     expect(info.kinds.find((k) => k.code === 'SC')?.count).toBe(MAX_SCENES + 30);
+    // And says how many there are, so the list can say it is not all of them.
+    expect(info.sceneCount).toBe(MAX_SCENES + 30);
+  });
+
+  // The scene a file was saved on is the one with a render summary. Listed
+  // last among more scenes than fit, it was the one left out.
+  it('keeps the scene the file was saved on when there are more scenes than it lists', async () => {
+    const others = Array.from({ length: MAX_SCENES }, (_, i) => scene(`S${i}`, i, i + 1));
+    const info = await read(
+      buildBlend({
+        scenes: [{ name: 'ZActive', start: 7, end: 17 }],
+        blocks: [...others, scene('ZActive', 7, 17)],
+      }),
+    );
+    expect(info.scenes).toHaveLength(MAX_SCENES);
+    expect(info.scenes.at(-1)).toEqual({ name: 'ZActive', startFrame: 7, endFrame: 17 });
+    expect(info.scenes.at(-2)?.name).toBe(`S${MAX_SCENES - 2}`);
+    expect(info.sceneCount).toBe(MAX_SCENES + 1);
+  });
+
+  it('counts only the scenes of the file own, and no more than it lists when all fit', async () => {
+    const info = await read(
+      buildBlend({
+        blocks: [scene('Local', 1, 10), { ...scene('Linked', 50, 60), lib: 0x5000n }],
+      }),
+    );
+    expect(info.scenes).toHaveLength(1);
+    expect(info.sceneCount).toBe(1);
   });
 });
 
@@ -408,6 +436,40 @@ describe('readBlend: libraries', () => {
       }),
     );
     expect(info.libraries).toEqual([{ path: '//packed.blend', linked: 3 }]);
+  });
+
+  // Packing gives Blender two records for one library file: the library, and
+  // an archive holding what was packed from it, which points back at it.
+  it('folds a packed archive into the row of the library it was packed from', async () => {
+    const source = 0x4100n;
+    const archive = 0x4200n;
+    const info = await read(
+      buildBlend({
+        blocks: [
+          { code: 'LI', path: '//library.blend', address: source, linked: 1 },
+          { code: 'LI', path: '//library.blend', address: archive, archiveOf: source },
+          { code: 'ME', name: 'Cube', vertices: 8, lib: archive },
+          { code: 'OB', name: 'Cube', lib: archive },
+          { code: 'LI', path: '//other.blend', address: 0x4300n, linked: 2 },
+        ],
+      }),
+    );
+    expect(info.libraries).toEqual([
+      { path: '//library.blend', linked: 1, packed: 2 },
+      { path: '//other.blend', linked: 2 },
+    ]);
+  });
+
+  it('gives an archive whose source library is not in the file a row of its own', async () => {
+    const info = await read(
+      buildBlend({
+        blocks: [
+          { code: 'LI', path: '//gone.blend', address: 0x4200n, archiveOf: 0x9900n },
+          { code: 'ME', name: 'Cube', vertices: 8, lib: 0x4200n },
+        ],
+      }),
+    );
+    expect(info.libraries).toEqual([{ path: '//gone.blend', linked: 0, packed: 1 }]);
   });
 
   it.each(['legacy64', 'legacy32', 'large'] as BlendLayout[])(

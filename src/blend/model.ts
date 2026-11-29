@@ -47,6 +47,8 @@ export interface BlendLibrary {
   path: string;
   /** Data-blocks linked from it. */
   linked: number;
+  /** Data-blocks packed from it into this file. Absent when nothing from it was packed. */
+  packed?: number;
 }
 
 export interface BlendInfo {
@@ -68,6 +70,8 @@ export interface BlendInfo {
   savedAs?: string;
   thumbnail?: BlendThumbnail;
   scenes: BlendScene[];
+  /** Scenes of the file's own, which `scenes` may list only some of. */
+  sceneCount: number;
   kinds: BlendKind[];
   meshes: BlendMesh[];
   /** Meshes in the file, which `meshes` may list only the first of. */

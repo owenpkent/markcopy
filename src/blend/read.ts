@@ -180,8 +180,13 @@ function readSceneSummary(kept: Kept): BlendScene | undefined {
  * REND summary only for the scene that was current and those flagged for
  * background rendering, so a second scene is otherwise missing.
  */
-function readScenes(walker: BlockWalker, dna: Dna | undefined): BlendScene[] {
+function readScenes(
+  walker: BlockWalker,
+  dna: Dna | undefined,
+): { scenes: BlendScene[]; linked: number } {
   const scenes: BlendScene[] = [];
+  // Scenes this file only links, which are not its own and are not listed.
+  let linked = 0;
   const idStruct = dna?.struct('ID');
   const nameField = idStruct?.field('name');
   const libField = idStruct?.field('lib');
@@ -196,7 +201,11 @@ function readScenes(walker: BlockWalker, dna: Dna | undefined): BlendScene[] {
         continue;
       }
       const struct = structOf(dna, kept);
-      if (struct !== sceneStruct || !sceneStruct || !pointerIsNull(kept.data, libField)) {
+      if (struct !== sceneStruct || !sceneStruct) {
+        continue;
+      }
+      if (!pointerIsNull(kept.data, libField)) {
+        linked++;
         continue;
       }
       const start = int(kept.data, { ...first, offset: render.offset + first.offset });
@@ -206,13 +215,79 @@ function readScenes(walker: BlockWalker, dna: Dna | undefined): BlendScene[] {
       }
     }
   }
+  // The render summaries name the scene the file was saved on, which is the one
+  // a reader most expects to find. A file with more scenes than are listed used
+  // to fill the list from the scene blocks first and leave that one out, so the
+  // summaries the blocks did not already give take their places from the end.
+  const summaries: BlendScene[] = [];
   for (const kept of walker.scenes) {
     const scene = readSceneSummary(kept);
-    if (scene && scenes.length < MAX_SCENES && !scenes.some((one) => one.name === scene.name)) {
-      scenes.push(scene);
+    if (
+      scene &&
+      summaries.length < MAX_SCENES &&
+      !scenes.some((one) => one.name === scene.name) &&
+      !summaries.some((one) => one.name === scene.name)
+    ) {
+      summaries.push(scene);
     }
   }
-  return scenes;
+  const room = Math.max(0, MAX_SCENES - summaries.length);
+  return { scenes: [...scenes.slice(0, room), ...summaries], linked };
+}
+
+/** The address a pointer field holds, or undefined when the field lies outside the kept bytes. */
+function pointerOf(data: Uint8Array, field: DnaField | undefined): bigint | undefined {
+  if (!field || !field.pointer || field.offset + field.size > data.length) {
+    return undefined;
+  }
+  const view = new DataView(data.buffer, data.byteOffset, data.length);
+  return field.size === 8
+    ? view.getBigUint64(field.offset, true)
+    : field.size === 4
+      ? BigInt(view.getUint32(field.offset, true))
+      : undefined;
+}
+
+/** A library as its own block describes it, before a packed copy is folded into its source. */
+interface FoundLibrary {
+  path: string;
+  count: number;
+  address?: bigint;
+  /** For the archive Blender keeps packed data under: the library the data was packed from. */
+  parent?: bigint;
+}
+
+/**
+ * One row per library file.
+ *
+ * Packing linked data gives Blender two records for one library: the library
+ * itself, and an archive that holds what was packed from it. Both name the
+ * same file, so listing them as they come showed that file twice, with
+ * different counts and nothing to say which was which. The archive points at
+ * its source (`archive_parent_library`), and its count goes on that row as
+ * the packed count. One whose source is not in the file keeps a row of its own.
+ */
+function foldLibraries(found: FoundLibrary[]): BlendLibrary[] {
+  const rows: (BlendLibrary & { address?: bigint })[] = [];
+  for (const library of found) {
+    if (library.parent === undefined) {
+      rows.push({ path: library.path, linked: library.count, address: library.address });
+    }
+  }
+  for (const library of found) {
+    if (library.parent === undefined) {
+      continue;
+    }
+    const source = rows.find((row) => row.address === library.parent);
+    if (source) {
+      source.packed = (source.packed ?? 0) + library.count;
+    } else {
+      rows.push({ path: library.path, linked: 0, packed: library.count });
+    }
+  }
+  return rows.map(({ path, linked, packed }) =>
+    packed === undefined ? { path, linked } : { path, linked, packed },
+  );
 }
 
 // The block is two 32-bit sizes and then 8-bit RGBA rows, bottom row first.
@@ -247,7 +322,7 @@ function readDataBlocks(info: BlendInfo, walker: BlockWalker, dna: Dna | undefin
   const nameField = dna?.struct('ID')?.field('name');
   const meshes: BlendMesh[] = [];
   const paths: BlendPath[] = [];
-  const libraries: BlendLibrary[] = [];
+  const libraries: FoundLibrary[] = [];
   if (dna && nameField) {
     for (const kept of walker.ids) {
       const struct = structOf(dna, kept);
@@ -289,7 +364,13 @@ function readDataBlocks(info: BlendInfo, walker: BlockWalker, dna: Dna | undefin
           const counted = lib !== undefined && lib.pointer && lib.offset === 3 * lib.size;
           const refs =
             counted && kept.address !== undefined ? (walker.libraryRefs.get(kept.address) ?? 0) : 0;
-          libraries.push({ path, linked: (kept.linked ?? 0) + refs });
+          const parent = pointerOf(kept.data, struct.field('archive_parent_library'));
+          libraries.push({
+            path,
+            count: (kept.linked ?? 0) + refs,
+            address: kept.address,
+            parent: parent === undefined || parent === 0n ? undefined : parent,
+          });
         }
       } else {
         const field =
@@ -318,7 +399,7 @@ function readDataBlocks(info: BlendInfo, walker: BlockWalker, dna: Dna | undefin
   info.meshes = meshes;
   info.meshCount = walker.counts.get('ME') ?? 0;
   info.paths = paths;
-  info.libraries = libraries;
+  info.libraries = foldLibraries(libraries);
 }
 
 export async function readBlend(source: ByteSource): Promise<BlendInfo> {
@@ -339,6 +420,7 @@ export async function readBlend(source: ByteSource): Promise<BlendInfo> {
     compression: unpacked.compression,
     unpackedSize: unpacked.compression === 'none' ? undefined : unpacked.unpacked,
     scenes: [],
+    sceneCount: 0,
     kinds: [],
     meshes: [],
     meshCount: 0,
@@ -359,7 +441,11 @@ export async function readBlend(source: ByteSource): Promise<BlendInfo> {
   if (walker.global && dna) {
     readGlobal(info, walker.global, dna);
   }
-  info.scenes.push(...readScenes(walker, dna));
+  const { scenes, linked: linkedScenes } = readScenes(walker, dna);
+  info.scenes = scenes;
+  // Its own scenes, as far as the file was walked: every scene block but the
+  // ones seen to be linked. Never fewer than the list shows.
+  info.sceneCount = Math.max(scenes.length, (walker.counts.get('SC') ?? 0) - linkedScenes);
   if (walker.thumbnailTooBig) {
     info.warnings.push(THUMBNAIL_TOO_BIG);
   } else if (walker.thumbnail) {

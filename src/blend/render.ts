@@ -135,7 +135,12 @@ export function renderBlendHtml(info: BlendInfo, options: RenderOptions): string
         grid(
           ['Scene', 'Frames'],
           info.scenes.map((scene) => [scene.name, `${scene.startFrame} to ${scene.endFrame}`]),
-        ),
+        ) +
+          (info.sceneCount > info.scenes.length
+            ? note(
+                `Showing ${formatNumber(info.scenes.length)} of ${formatNumber(info.sceneCount)} scenes.`,
+              )
+            : ''),
       ),
     );
   }
@@ -168,10 +173,21 @@ export function renderBlendHtml(info: BlendInfo, options: RenderOptions): string
     parts.push(
       block(
         'Linked libraries',
-        table(
-          ['Library', 'Linked data-blocks'],
-          info.libraries.map((library) => [library.path, formatNumber(library.linked)]),
-        ),
+        // The packed column appears only for a file that has packed something:
+        // most have not, and a column of zeros would say nothing.
+        info.libraries.some((library) => library.packed !== undefined)
+          ? table(
+              ['Library', 'Linked data-blocks', 'Packed into this file'],
+              info.libraries.map((library) => [
+                library.path,
+                formatNumber(library.linked),
+                formatNumber(library.packed ?? 0),
+              ]),
+            )
+          : table(
+              ['Library', 'Linked data-blocks'],
+              info.libraries.map((library) => [library.path, formatNumber(library.linked)]),
+            ),
         true,
       ),
     );
