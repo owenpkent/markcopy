@@ -103,7 +103,7 @@ Unlike the PDF and STL viewers, the file is streamed rather than read: the webvi
 
 A clip with an **alpha channel** (a ProRes 4444 lower third, say) is laid over a transparency checkerboard rather than flattened onto black, because a 99%-transparent graphic composited onto black looks exactly like a clip that renders nothing. The status line says `alpha on checkerboard` in that case, which also tells you the board is baked into any frame you grab.
 
-Set `markcopy.video.transcode` to `ask` if you work with long 4K masters and would rather press a button than have an encode start on its own, or to `off` to keep the old behaviour: a message naming the likely cause and an **Open in Default App** button. With no ffmpeg installed you get that same message, plus a note that installing one would let MarkCopy play the file here.
+Set `markcopy.video.transcode` to `ask` if you work with long 4K masters and would rather press a button than have an encode start on its own, or to `off` to keep the old behaviour: a message naming the likely cause and an **Open in Default App** button. With no ffmpeg installed you get that same message, plus a note that installing one would let MarkCopy play the file here. If an ffmpeg is configured or was found but cannot start (a stale `markcopy.video.ffmpegPath`, or an install removed since), the message says it could not run that path and names the setting, with **Try Again** beside **Open in Default App**. Fix the setting and press **Try Again**: the next build uses the new path without reopening the tab.
 
 ## Audio preview
 
