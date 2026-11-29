@@ -46,7 +46,15 @@ function setupColumnResize(table: HTMLTableElement): void {
   const row = gripRow(table);
   if (!row || cols.length !== row.cells.length) {
     // The renderer emits one <col> per cell including the row-number gutter. If
-    // they ever disagree, the width math below would shear, so do nothing.
+    // they ever disagree, the width math below would shear, so leave the table
+    // unresizable. That is a renderer bug, not something the reader did, so say
+    // so where a bug report can find it: a console warning (the webview's
+    // developer tools) and an attribute on the table, rather than a popup.
+    table.dataset.mcResize = 'off';
+    console.warn(
+      `MarkCopy: column resizing is off for a table (${cols.length} <col> elements, ` +
+        `${row?.cells.length ?? 0} cells in its first row).`,
+    );
     return;
   }
 

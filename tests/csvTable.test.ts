@@ -184,3 +184,26 @@ describe('resetColumnWidths', () => {
     expect(widthOf(cols[1])).toBe(CELL_PX + 50);
   });
 });
+
+describe('a table whose columns do not match its cells', () => {
+  it('stays unresizable, and says so rather than failing silently', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    document.body.innerHTML = renderCsvHtml('a,b,c\n1,2,3').html;
+    // Lose a <col>, as a renderer bug would.
+    document.querySelector('colgroup > col:last-child')?.remove();
+    enhanceCsvTables(document.body);
+    const table = document.querySelector('table.mc-csv') as HTMLTableElement;
+    expect(table.querySelectorAll('.mc-csv-grip').length).toBe(0);
+    expect(table.dataset.mcResize).toBe('off');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('column resizing is off');
+    expect(String(warn.mock.calls[0][0])).toContain('3 <col>');
+  });
+
+  it('says nothing for a table that matches', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { table } = grid();
+    expect(table.dataset.mcResize).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
