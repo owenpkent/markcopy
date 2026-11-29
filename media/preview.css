@@ -318,11 +318,21 @@ body.mc-wrap-code .markdown-body pre:not(.mc-force-light, .mc-force-light *) {
    columns still scrolls inside its own box (overflow: auto above). The CSV and spreadsheet
    grids (table.mc-csv) size their own columns and are left alone. Display only:
    overflow-wrap is not among INLINE_PROPS in src/webview/main.ts, so rich text
-   copies never carry it. */
-.markdown-body table:not(.mc-csv) > :is(thead, tbody, tfoot) > tr > :is(th, td) {
-  overflow-wrap: anywhere;
-  word-break: normal;
-  min-width: 5ch;
+   copies never carry it. Scoped to the live Markdown preview: the PDF page
+   (no data-mc-kind, see src/pdfExport.ts) and the PowerPoint shell keep their
+   own table sizing, and an element being captured for Copy as PNG carries
+   mc-force-light (as do its cells), so the picture keeps the layout it had. */
+@media screen {
+  body[data-mc-kind='markdown']
+    .markdown-body
+    table:not(.mc-csv)
+    > :is(thead, tbody, tfoot)
+    > tr
+    > :is(th, td):not(.mc-force-light, .mc-force-light *) {
+    overflow-wrap: anywhere;
+    word-break: normal;
+    min-width: 5ch;
+  }
 }
 .markdown-body th {
   background: var(--mc-th-bg);

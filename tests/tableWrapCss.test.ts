@@ -34,11 +34,47 @@ function wraps(el: Element): boolean {
   });
 }
 
-function cell(tableClass: string, tag: 'th' | 'td'): Element {
-  document.body.innerHTML = `<div class="markdown-body"><table class="${tableClass}">
+function cell(
+  tableClass: string,
+  tag: 'th' | 'td',
+  opts: { kind?: string; wrapperClass?: string } = {},
+): Element {
+  document.body.setAttribute('data-mc-kind', opts.kind ?? 'markdown');
+  document.body.innerHTML = `<div class="markdown-body ${opts.wrapperClass ?? ''}"><table class="${tableClass}">
     <thead><tr><th>h</th></tr></thead><tbody><tr><td>d</td></tr></tbody></table></div>`;
   return document.querySelector(tag)!;
 }
+
+describe('Markdown table cell wrapping scope (stylesheet)', () => {
+  it('skips the PDF page (no data-mc-kind) and the PowerPoint shell', () => {
+    // Measured: a 16-column PDF lost its last column, a PowerPoint table scrolled.
+    expect(wraps(cell('', 'td'))).toBe(true);
+    document.body.removeAttribute('data-mc-kind');
+    document.body.innerHTML =
+      '<div class="markdown-body"><table><tbody><tr><td>d</td></tr></tbody></table></div>';
+    expect(wraps(document.querySelector('td')!)).toBe(false);
+    expect(wraps(cell('', 'td', { kind: 'pptx' }))).toBe(false);
+    expect(wraps(cell('', 'td', { kind: 'docx' }))).toBe(false);
+  });
+  it('skips a table captured for Copy as PNG, and a cell inside a captured element', () => {
+    // Measured: a copied PNG grew from 536 x 294 to 536 x 822.
+    document.body.setAttribute('data-mc-kind', 'markdown');
+    document.body.innerHTML = `<div class="markdown-body"><table class="mc-force-light">
+      <tbody><tr><td>d</td></tr></tbody></table></div>`;
+    expect(wraps(document.querySelector('td')!)).toBe(false);
+    document.body.innerHTML = `<div class="markdown-body"><div class="mc-force-light"><table>
+      <tbody><tr><td>d</td></tr></tbody></table></div></div>`;
+    expect(wraps(document.querySelector('td')!)).toBe(false);
+    document.body.innerHTML = `<div class="markdown-body"><table>
+      <tbody><tr><td class="mc-force-light">d</td></tr></tbody></table></div>`;
+    expect(wraps(document.querySelector('td')!)).toBe(false);
+  });
+  it('is screen only', () => {
+    expect(readFileSync(join(process.cwd(), 'media', 'preview.css'), 'utf8')).toMatch(
+      /@media screen \{\s*body\[data-mc-kind='markdown'\]\s+\.markdown-body\s+table:not\(\.mc-csv\)/,
+    );
+  });
+});
 
 describe('Markdown table cell wrapping (stylesheet)', () => {
   it('lets Markdown table header and body cells break long tokens', () => {
