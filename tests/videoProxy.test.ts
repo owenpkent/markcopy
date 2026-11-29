@@ -200,6 +200,14 @@ describe('spawnFailureMessage', () => {
     expect(spawnFailureMessage('/etc/hosts', err)).toContain('markcopy.video.ffmpegPath');
   });
 
+  it.each(['EFTYPE', 'ENOEXEC'])('names the setting for %s (not an executable image)', (code) => {
+    const err = Object.assign(new Error(`spawn ${code}`), { code });
+    const msg = spawnFailureMessage('C:/bin/ffmpeg.exe', err);
+    expect(msg).toContain('C:/bin/ffmpeg.exe');
+    expect(msg).toContain('markcopy.video.ffmpegPath');
+    expect(msg).not.toContain(`spawn ${code}`);
+  });
+
   it('keeps the original words for any other failure', () => {
     expect(spawnFailureMessage('ffmpeg', new Error('boom'))).toBe('could not run ffmpeg (boom).');
     expect(spawnFailureMessage('ffmpeg', 'odd')).toBe('could not run ffmpeg (odd).');

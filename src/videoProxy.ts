@@ -816,7 +816,9 @@ export function spawnFailureMessage(command: string, err: unknown): string {
   if (code === 'ENOENT') {
     return `could not run ${command}: no such file. ${fix}`;
   }
-  if (code === 'EACCES' || code === 'EPERM') {
+  // EFTYPE is what Windows reports for a file that is not an executable image,
+  // ENOEXEC the same on POSIX (a script with no interpreter line, a wrong arch).
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EFTYPE' || code === 'ENOEXEC') {
     return `could not run ${command}: it is not an executable file this user may run. ${fix}`;
   }
   const detail = err instanceof Error ? err.message : String(err);
