@@ -105,26 +105,23 @@ function dotted(der: Uint8Array, value: Node | undefined): string | undefined {
   if (value?.tag !== 0x06 || value.end <= value.start || value.end - value.start > 32) {
     return undefined;
   }
-  const arcs: number[] = [];
-  let arc = 0;
-  for (let i = value.start; i < value.end; i++) {
-    arc = arc * 128 + (der[i] & 0x7f);
-    // Past 2^40 an arc is no OID anyone assigns; stop before doubles lose digits.
-    if (arc > 2 ** 40) {
-      return undefined;
-    }
-    if (der[i] & 0x80) {
-      if (i === value.end - 1) {
-        // The last byte still says "more follows": the OID is cut off.
-        return undefined;
-      }
-      continue;
-    }
-    arcs.push(arc);
-    arc = 0;
+  if (der[value.end - 1] & 0x80) {
+    // The last byte still says "more follows": the OID is cut off.
+    return undefined;
   }
-  const first = Math.min(Math.floor(arcs[0] / 40), 2);
-  return [first, arcs[0] - first * 40, ...arcs.slice(1)].join('.');
+  // An arc can be any size (a UUID-based OID carries a 128-bit one), so arcs are
+  // summed as bigint and stay exact. The 32-byte limit above bounds the work.
+  const arcs: bigint[] = [];
+  let arc = 0n;
+  for (let i = value.start; i < value.end; i++) {
+    arc = arc * 128n + BigInt(der[i] & 0x7f);
+    if (!(der[i] & 0x80)) {
+      arcs.push(arc);
+      arc = 0n;
+    }
+  }
+  const first = arcs[0] >= 80n ? 2n : arcs[0] / 40n;
+  return [first, arcs[0] - first * 40n, ...arcs.slice(1)].join('.');
 }
 
 const hex = (bytes: Uint8Array): string =>

@@ -229,6 +229,24 @@ describe('Authenticode image hash', () => {
     expect(readImageDigest(signedWith([0x2a, 0x03], new Uint8Array(32)))?.oid).toBe('1.2.3');
   });
 
+  it('reads a valid OID with a very large arc exactly, and keeps its stored digest', () => {
+    const stored = new Uint8Array(32).fill(7);
+    // 1.2.3.(2^40 + 1): the last arc is 0xA0 0x80 0x80 0x80 0x80 0x01 in base 128.
+    const past40 = readImageDigest(
+      signedWith([0x2a, 0x03, 0xa0, 0x80, 0x80, 0x80, 0x80, 0x01], stored),
+    );
+    expect(past40?.oid).toBe('1.2.3.1099511627777');
+    expect(past40?.digest).toEqual(stored);
+    // 1.2.(2^64 + 1), past what a double holds exactly: 0x82, eight 0x80, 0x01.
+    const past64 = readImageDigest(
+      signedWith([0x2a, 0x82, ...new Array<number>(8).fill(0x80), 0x01], stored),
+    );
+    expect(past64?.oid).toBe('1.2.18446744073709551617');
+    expect(past64?.digest).toEqual(stored);
+    // A first byte of 80 or more is always 2.x, however large x is.
+    expect(readImageDigest(signedWith([0x88, 0x37], stored))?.oid).toBe('2.999');
+  });
+
   it('says so when the stored digest cannot be read', async () => {
     const bare = buildPe({
       certificate: tlv(
