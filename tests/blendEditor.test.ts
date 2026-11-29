@@ -526,6 +526,26 @@ describe('View in 3D', () => {
       expect(page.html()).not.toContain(NO_BLENDER_NOTE);
     });
 
+    // A scene whose objects all come from a library has no object block of its
+    // own: only a library and a placeholder for each thing linked from it.
+    it('is offered for a file whose objects are all linked from a library', async () => {
+      const page = await openPage(
+        'offer-linked.blend',
+        buildBlend({ blocks: [{ code: 'LI', path: '//assets/cube.blend', linked: 2 }] }),
+      );
+      expect(page.html()).toContain('cube.blend');
+      expect(page.html()).toContain(BUTTON);
+    });
+
+    it('is not offered for a library nothing is linked from', async () => {
+      const page = await openPage(
+        'offer-unused-library.blend',
+        buildBlend({ blocks: [{ code: 'LI', path: '//assets/unused.blend' }] }),
+      );
+      expect(page.html()).toContain('unused.blend');
+      expect(page.html()).not.toContain(BUTTON);
+    });
+
     it('is not offered when only part of the file was read', async () => {
       // Cut a file off in the middle of its blocks: the walk then ends early.
       const whole = buildBlend({
@@ -648,6 +668,27 @@ describe('View in 3D', () => {
       expect(blender.exportGlb).toHaveBeenCalledTimes(1);
       const [first, second] = await opened();
       expect(second[1]).toBe(first[1]);
+    });
+
+    // What a file with a library exports can change with the library alone.
+    // The file's own size and date do not move, so they cannot vouch for the
+    // model made last time.
+    it('exports a file that draws on a library afresh every time, changed or not', async () => {
+      const page = await openPage(
+        'click-library.blend',
+        buildBlend({
+          blocks: [
+            { code: 'OB', name: 'Cube' },
+            { code: 'LI', path: '//assets/cube.blend', linked: 1 },
+          ],
+        }),
+      );
+      await page.post({ type: 'viewIn3d' });
+      await page.post({ type: 'viewIn3d' });
+
+      expect(blender.exportGlb).toHaveBeenCalledTimes(2);
+      const [first, second] = await opened();
+      expect(second[1]).not.toBe(first[1]);
     });
 
     it('exports again when the file has changed', async () => {

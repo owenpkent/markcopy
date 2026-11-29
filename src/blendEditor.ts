@@ -61,6 +61,9 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
   private readonly offers = new Map<string, View3dOffer>();
   // Exports not yet deleted, by the GLB's path.
   private readonly models = new Map<string, ExportedModel>();
+  // Open documents whose last read found libraries: their geometry can change
+  // without the file itself changing.
+  private readonly withLibraries = new Set<string>();
   // Documents with an export under way, and the way to stop it.
   private readonly running = new Map<string, AbortController>();
   private tabListener: vscode.Disposable | undefined;
@@ -118,6 +121,7 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
       dispose: () => {
         session.dispose?.();
         this.offers.delete(key);
+        this.withLibraries.delete(key);
         this.running.get(key)?.abort();
         // An export whose tab is still open stays until that tab closes.
         void this.collect(key);
@@ -175,8 +179,15 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
     }
 
     // An unchanged file whose export is still on disk is shown again, not exported again.
+    //
+    // Unless it draws on libraries. Its size and date say nothing about them:
+    // a mesh edited in the library file changes what this file exports and
+    // leaves this file exactly as it was, so the old model would be shown as
+    // the current one. Such a file is exported afresh on every click.
+    const reusable = !this.withLibraries.has(key);
     for (const model of this.models.values()) {
       if (
+        reusable &&
         model.source === key &&
         model.opened &&
         model.sourceSize === source.size &&
@@ -302,7 +313,21 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
     const { info } = result;
     // Offered only for a read that reached the end of the file and found objects:
     // a page that shows a partial list may be of a file Blender cannot export either.
-    const hasObjects = info.kinds.some((kind) => kind.code === 'OB' && kind.count > 0);
+    //
+    // Objects linked from a library count. A scene can be made of nothing else,
+    // and such a file holds no object of its own, only a placeholder naming
+    // each one in the library; what kind of thing a placeholder stands for is
+    // not read here, so any linked data lets the file through to Blender, which
+    // is the one that knows.
+    const linked = info.libraries.some((library) => library.linked > 0);
+    const hasObjects = linked || info.kinds.some((kind) => kind.code === 'OB' && kind.count > 0);
+    // Remembered for the export: a model made from a file that draws on
+    // libraries is never reused (see exportAndOpen).
+    if (info.libraries.length > 0) {
+      this.withLibraries.add(uri.toString());
+    } else {
+      this.withLibraries.delete(uri.toString());
+    }
     return {
       html: renderBlendHtml(info, {
         fileName,
