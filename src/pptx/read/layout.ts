@@ -141,30 +141,89 @@ export function readLayoutChain(
   };
 }
 
-/** Match by idx first, then by type (title ~ ctrTitle), layout before master. */
+/** A slide placeholder's own geometry comes first; this is the layout's, then the master's. */
 export function resolvePlaceholderGeom(
   ref: PlaceholderRef,
   chain: LayoutChain,
 ): Geometry | undefined {
-  return (
-    findPlaceholderShape(ref, chain.layoutPlaceholders)?.geom ??
-    findPlaceholderShape(ref, chain.masterPlaceholders)?.geom
-  );
+  const { layout, master } = inheritedPlaceholders(ref, chain);
+  return layout?.geom ?? master?.geom;
 }
 
-/** The one placeholder shape in `list` this ref names: by idx first, then by type. */
-function findPlaceholderShape(
+/**
+ * The layout placeholder a slide placeholder inherits from, and the master
+ * placeholder that one inherits from in turn.
+ *
+ * The two steps match differently, and treating them alike is a real bug
+ * rather than a simplification. A slide finds its layout placeholder by
+ * `idx`. The layout finds its master placeholder by *type*: a master has one
+ * body, and every content placeholder on every layout inherits from it,
+ * whatever its index. Looking the master up by the slide's index instead
+ * lands on whichever master placeholder happens to share the number. In a Two
+ * Content layout the right-hand column is index 2, and so is the master's
+ * date, so the column took the date's size and its `<a:buNone/>`.
+ */
+function inheritedPlaceholders(
   ref: PlaceholderRef,
-  list: PlaceholderShape[],
-): PlaceholderShape | undefined {
-  if (ref.idx !== undefined) {
-    const byIdx = list.find((p) => p.ref.idx === ref.idx);
-    if (byIdx !== undefined) {
-      return byIdx;
-    }
-  }
+  chain: LayoutChain,
+): { layout?: PlaceholderShape; master?: PlaceholderShape } {
+  const layout = findOnLayout(ref, chain.layoutPlaceholders);
+  // The layout placeholder's type is the one that names the master's, when
+  // there is a layout placeholder; a slide placeholder with no counterpart on
+  // its layout goes by its own.
+  const wanted = masterType((layout?.ref ?? ref).type);
+  const master = chain.masterPlaceholders.find((p) => masterType(p.ref.type) === wanted);
+  return { layout, master };
+}
+
+/**
+ * The layout placeholder with this slide placeholder's index.
+ *
+ * An index left out is index 0, on both sides: that is the schema's default,
+ * and a layout can hold one placeholder that states `idx="1"` and another of
+ * the same type that states none. Reading the omitted one as "no index, match
+ * by type" picks whichever of the two comes first.
+ *
+ * Where several share the index, the one of the same type wins. A stated
+ * index that no placeholder of that type carries still matches by index alone
+ * (a content placeholder that now holds a table keeps its index and changes
+ * its type), and only then falls back to type. An omitted index is weaker
+ * evidence, since most placeholders that omit it are titles, so it never
+ * matches a placeholder of another type.
+ */
+function findOnLayout(ref: PlaceholderRef, list: PlaceholderShape[]): PlaceholderShape | undefined {
+  const idx = ref.idx ?? 0;
   const wanted = normalizeType(ref.type);
-  return list.find((p) => normalizeType(p.ref.type) === wanted);
+  const sameType = (p: PlaceholderShape): boolean => normalizeType(p.ref.type) === wanted;
+  const sameIdx = list.filter((p) => (p.ref.idx ?? 0) === idx);
+  if (ref.idx === undefined) {
+    return sameIdx.find(sameType) ?? list.find(sameType);
+  }
+  return sameIdx.find(sameType) ?? sameIdx[0] ?? list.find(sameType);
+}
+
+/**
+ * The master placeholder type a layout placeholder of `type` inherits from.
+ *
+ * A master carries a title, a body, and the slide furniture. Titles go to the
+ * title and each piece of furniture to its own; everything else (a body, a
+ * subtitle, an untyped content placeholder, a picture, chart or table
+ * placeholder) inherits from the body.
+ */
+function masterType(type: string | undefined): string {
+  switch (type) {
+    case 'title':
+    case 'ctrTitle':
+      return 'title';
+    case 'dt':
+    case 'ftr':
+    case 'hdr':
+    case 'sldNum':
+    case 'sldImg':
+      return type;
+    default:
+      return 'body';
+  }
 }
 
 /**
@@ -346,10 +405,9 @@ export function buildLevelProviders(
   masterStyles: MasterTextStyles,
   defaultTextStyle: XNode | undefined,
 ): (level: number) => (XNode | undefined)[] {
-  const layoutLstStyle =
-    ref === undefined ? undefined : findPlaceholderShape(ref, chain.layoutPlaceholders)?.lstStyle;
-  const masterLstStyle =
-    ref === undefined ? undefined : findPlaceholderShape(ref, chain.masterPlaceholders)?.lstStyle;
+  const inherited = ref === undefined ? {} : inheritedPlaceholders(ref, chain);
+  const layoutLstStyle = inherited.layout?.lstStyle;
+  const masterLstStyle = inherited.master?.lstStyle;
   const masterTextStyle =
     kind === 'title'
       ? masterStyles.titleStyle

@@ -357,6 +357,73 @@ describe('bullets', () => {
     ).html;
     expect(html).toContain('<li>Own bullet</li>');
   });
+
+  /** A layout or master placeholder: where it sits and what its list style says. */
+  const styled = (ph: { type?: string; idx?: number }, lvl1: string): string =>
+    spShape({
+      ph,
+      xfrm: xfrmXml(0, 0, 6000000, 400000),
+      txBody: txBodyXml(paraXml({}), lvl1 === '' ? '' : `<a:lvl1pPr>${lvl1}</a:lvl1pPr>`),
+    });
+
+  // A Two Content layout: the right-hand column is index 2, and so is the
+  // master's date. The column inherits from the master's body, which it finds
+  // by type; looked up by index it lands on the date instead.
+  it("inherits a content column's bullets from the master body, not from whatever shares its index", () => {
+    const html = renderDeckHtml(
+      buildPptx({
+        slides: [{ spTree: plain({ idx: 2 }, 'Right column', 0) }],
+        layoutPlaceholders: styled({ idx: 2 }, ''),
+        masterPlaceholders:
+          styled({ type: 'body', idx: 1 }, '') + styled({ type: 'dt', idx: 2 }, '<a:buNone/>'),
+        masterTxStyles: BULLETED_BODY,
+      }),
+    ).html;
+    expect(html).toContain('<li>Right column</li>');
+  });
+
+  it("takes the date's own style from the master date, by type, whatever its index", () => {
+    // The slide's date is index 10 and the master's is index 2: no index in common.
+    const html = renderDeckHtml(
+      buildPptx({
+        slides: [{ spTree: plain({ type: 'dt', idx: 10 }, '1 June', 0) }],
+        layoutPlaceholders: styled({ type: 'dt', idx: 10 }, ''),
+        masterPlaceholders:
+          styled({ type: 'body', idx: 1 }, '') +
+          styled({ type: 'dt', idx: 2 }, '<a:buChar char="&#8226;"/>'),
+      }),
+    ).html;
+    expect(html).toContain('<li>1 June</li>');
+  });
+
+  // A layout can state idx="1" on one body placeholder and nothing on another.
+  // Nothing means index 0, so a slide body that states nothing is the second.
+  it('reads an omitted placeholder index as 0 when matching a slide to its layout', () => {
+    const layoutPlaceholders =
+      styled({ type: 'body', idx: 1 }, '<a:buNone/>') +
+      styled({ type: 'body' }, '<a:buChar char="&#8226;"/>');
+    const render = (ph: { type?: string; idx?: number }): string =>
+      renderDeckHtml(
+        buildPptx({ slides: [{ spTree: plain(ph, 'Body line', 0) }], layoutPlaceholders }),
+      ).html;
+    expect(render({ type: 'body' })).toContain('<li>Body line</li>');
+    // And the one that does state its index still finds its own.
+    expect(render({ type: 'body', idx: 1 })).not.toContain('<li>');
+  });
+
+  it('does not let an omitted index match a placeholder of another type', () => {
+    // The title also omits its index. A body that omits its own is not the title.
+    const layoutPlaceholders =
+      styled({ type: 'title' }, '<a:buNone/>') +
+      styled({ type: 'body', idx: 1 }, '<a:buChar char="&#8226;"/>');
+    const html = renderDeckHtml(
+      buildPptx({
+        slides: [{ spTree: plain({ type: 'body' }, 'Body line', 0) }],
+        layoutPlaceholders,
+      }),
+    ).html;
+    expect(html).toContain('<li>Body line</li>');
+  });
 });
 
 describe('tables', () => {
