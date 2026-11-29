@@ -4,6 +4,13 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Planned
+
+- PlantUML support.
+- An email-safe export profile (table-based layout, fully inlined).
+
+## [1.9.1] - 2026-11-29
+
 ### Fixed
 
 - **A missing or wrong ffmpeg now says what to change.** Starting an ffmpeg that is not there (a stale `markcopy.video.ffmpegPath`, or an install removed since it was found) showed Node's `spawn ... ENOENT`. It now reads `could not run <path>: it is missing or is not an executable file this user may run [ENOENT]. Install ffmpeg, or set markcopy.video.ffmpegPath to the full path of ffmpeg.`, with the error code in brackets, for any failure to launch it, whatever the code: an error raised before the process started is a launch failure, which also covers `UNKNOWN` on Node 20 for Windows. Errors after it started keep their own wording. A failed build now offers **Try Again** next to **Open in Default App**. The message appears when ffmpeg fails to start; a missing ffprobe is handled silently (the video panel falls back to an empty probe and the audio panel leaves out the optional details). Changing `markcopy.video.ffmpegPath` while a video preview is open is now picked up by its next build, without reopening it. Automatic detection also checks a Linuxbrew install (`/home/linuxbrew/.linuxbrew/bin/ffmpeg`). The rest of the issue was already in place (PATH first, then per-platform install folders each checked for existence, the machine-scoped setting, an up-front notice when none is found, and MarkCopy does not add the workspace folder to the search); the Scoop profile loop it describes is a single path now. Checked by unit tests with a stubbed filesystem (PATH, macOS, Linuxbrew and winget fallbacks, a configured path never probed, nothing found) and the new message text; not run against a real missing ffmpeg in a window. Fixes #54.
@@ -12,11 +19,6 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - **The hidden characters notice keeps focus on the same run when a line above is deleted.** Focus was remembered by a run's line and column, so after a whole earlier line went, a different run could sit at the old position and take it. A run is now identified by a hash of its characters in order, its count and decoded text, plus its order among runs with identical characters. If the focused run no longer exists, focus goes to the run list (its summary when the list is closed) and stays there through later edits. Runs with identical characters cannot be told apart by anything but order, so deleting an earlier twin moves focus to the next one. Checked by jsdom tests and in headless Chrome; not in a real window. Fixes #295.
 - **A crafted key file no longer yields an inexact number in the DER reader.** `Der.int` accepted up to seven content bytes, so a value above 2^53 came back rounded, against its own 2^48 limit. It now takes at most six value bytes, plus the 0x00 sign byte DER requires before a value whose top bit is set, so the largest value is 2^48 - 1. Anything larger, and an integer padded with a redundant leading zero (which X.690 forbids), returns undefined (shown as not determined). Found by the nightly `key-encodings` fuzz target. Fixes #289.
 - **A signed executable whose digest algorithm identifier is cut off no longer reads as `NaN.NaN`.** The Authenticode image-hash reader decoded the algorithm OID without noticing that its last byte still said "more arcs follow", so a truncated OID in a crafted signature came out as the text `NaN.NaN`. It is now treated as unreadable, like the same case in the signer detail reader. A valid identifier still reads in full however large its numbers are (they are now summed exactly), so an unfamiliar algorithm keeps its identifier and stored digest. A reader of an executable preview would have seen an image hash row naming the algorithm `NaN.NaN` (no check was computed) instead of the "stored digest could not be read" note. Not caused by the DER integer change in #297: the code is from the image hash check added in 1.9.0, so 1.9.0 is affected. Found by the nightly `signer` fuzz target. Fixes #302.
-
-### Planned
-
-- PlantUML support.
-- An email-safe export profile (table-based layout, fully inlined).
 
 ## [1.9.0] - 2026-11-28
 
@@ -774,7 +776,8 @@ Initial release.
 - GitHub and VS Code style profiles (`markcopy.styleProfile`) and a scroll-sync toggle (`markcopy.syncScroll`).
 - Mermaid diagrams and highlight.js syntax highlighting.
 
-[Unreleased]: https://github.com/owenpkent/markcopy/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/owenpkent/markcopy/compare/v1.9.1...HEAD
+[1.9.1]: https://github.com/owenpkent/markcopy/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/owenpkent/markcopy/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/owenpkent/markcopy/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/owenpkent/markcopy/compare/v1.6.1...v1.7.0
