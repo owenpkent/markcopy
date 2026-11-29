@@ -173,12 +173,16 @@ describe('exportArgs', () => {
     expect(EXPORT_EXPR).not.toContain('\n');
   });
 
-  it('drops options an older exporter does not know, and leaves out what the viewer discards', () => {
-    expect(EXPORT_EXPR).toContain('if n in p');
+  // What the expression does with these on a given exporter is run for real, in
+  // Python, in tests/blendExportExpr.test.ts. This pins what it asks for.
+  it('asks for the scene as the file shows it, and leaves out what the viewer discards', () => {
+    expect(EXPORT_EXPR).toContain('if a(n,v)');
     for (const option of [
       "export_format='GLB'",
       'export_apply=True',
       'use_visible=True',
+      'use_active_scene=True',
+      'export_current_frame=True',
       "export_image_format='NONE'",
       'export_animations=False',
       'export_cameras=False',

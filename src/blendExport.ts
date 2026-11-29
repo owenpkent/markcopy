@@ -159,14 +159,54 @@ export async function findBlender(
 // What Blender runs after it has loaded the file. One line with no double
 // quotes, so it needs no quoting on any platform when passed as one argument.
 //
-// The options are filtered against what this Blender's exporter knows, so an
-// older exporter drops the ones it lacks instead of failing on them. Textures,
-// animation, skins, morph targets, cameras and lights are left out because the
-// 3D viewer discards them, and Draco compression is off because the viewer
-// refuses it. Modifiers are applied and only visible objects are exported, so
-// the model is what the file shows when it is opened.
-export const EXPORT_EXPR =
-  "import bpy,sys;o=sys.argv[sys.argv.index('--')+1];p=bpy.ops.export_scene.gltf.get_rna_type().properties.keys();k=dict(export_format='GLB',export_apply=True,use_visible=True,export_image_format='NONE',export_animations=False,export_skins=False,export_morph=False,export_cameras=False,export_lights=False,export_draco_mesh_compression_enable=False);bpy.ops.export_scene.gltf(filepath=o,**{n:v for n,v in k.items() if n in p})";
+// Textures, animation, skins, morph targets, cameras and lights are left out
+// because the 3D viewer discards them, and Draco compression is off because the
+// viewer refuses it. The rest make the model what the file shows when it is
+// opened: modifiers applied, only visible objects, only the scene the file was
+// saved on, and at the frame it was saved on.
+//
+// The last two are not the exporter's defaults. Left alone it writes every
+// scene in the file, and the viewer draws one while its size limit counts them
+// all; and with animation off it still rewinds to frame zero first, so a scene
+// saved on frame 30 came out posed as it is on frame 0.
+const EXPORT_OPTIONS = [
+  "export_format='GLB'",
+  'export_apply=True',
+  'use_visible=True',
+  'use_active_scene=True',
+  'export_current_frame=True',
+  "export_image_format='NONE'",
+  'export_animations=False',
+  'export_skins=False',
+  'export_morph=False',
+  'export_cameras=False',
+  'export_lights=False',
+  'export_draco_mesh_compression_enable=False',
+];
+
+// What Blender runs after it has loaded the file. One line with no double
+// quotes, so it needs no quoting on any platform when passed as one argument.
+//
+// Every option is checked against what this Blender's exporter accepts, so an
+// older one drops what it cannot take instead of failing the whole export:
+//
+// - `r` is the exporter's own list of properties. An option it does not have
+//   is dropped (`n in r`).
+// - `e(n)` is the values an enum option lists. Having the option is not enough:
+//   Blender 3.0 has `export_image_format` and takes only AUTO and JPEG for it,
+//   so NONE made it reject the call, for a cube with no textures at all. A
+//   value the list does not hold is dropped and the exporter's default stands.
+//   An enum whose values are worked out when the dialog opens (`export_format`
+//   is one) lists nothing here, and nothing is not a refusal.
+export const EXPORT_EXPR = [
+  'import bpy,sys',
+  "o=sys.argv[sys.argv.index('--')+1]",
+  'r=bpy.ops.export_scene.gltf.get_rna_type().properties',
+  "e=lambda n:[i.identifier for i in r[n].enum_items] if r[n].type=='ENUM' else []",
+  'a=lambda n,v:n in r and (not e(n) or v in e(n))',
+  `k=dict(${EXPORT_OPTIONS.join(',')})`,
+  'bpy.ops.export_scene.gltf(filepath=o,**{n:v for n,v in k.items() if a(n,v)})',
+].join(';');
 
 /**
  * The Blender command line that exports `input` to `output`.
