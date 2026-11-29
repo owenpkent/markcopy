@@ -457,6 +457,19 @@ describe('the exemptions are narrow', () => {
   });
 });
 
+describe('a run sequence', () => {
+  it('is order sensitive where the sorted code point labels are not', () => {
+    const X = cp(0x200b);
+    const Y = cp(0x2060);
+    const runs = [X + X + Y, X + Y + X, Y + X + X].map((s) => scanHiddenText(`t${s}t`).runs[0]);
+    expect(new Set(runs.map((r) => r.codePoints.join())).size).toBe(1);
+    expect(new Set(runs.map((r) => r.sequence)).size).toBe(3);
+    expect(scanHiddenText(`t${X + Y}t`).runs[0].sequence).toBe(
+      scanHiddenText(`longer line ${X + Y} x`).runs[0].sequence,
+    );
+  });
+});
+
 describe('fingerprint', () => {
   it('differs for different payloads of the same size', () => {
     const a = scanHiddenText(`a ${tagsOf('hello')}`);

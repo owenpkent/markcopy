@@ -25,6 +25,13 @@ export interface HiddenRun {
   /** Code points in the run. */
   count: number;
   kinds: HiddenKind[];
+  /**
+   * A hash of the run's code units in their original order (8 hex digits). The
+   * labels below are sorted and distinct, so `XXY`, `XYX` and `YXX` share them;
+   * this tells those runs apart, and the notice uses it to keep keyboard focus
+   * on the same run across a redraw.
+   */
+  sequence: string;
   /** Distinct 'U+XXXX' labels in ascending order, at most MAX_LABELS. */
   codePoints: string[];
   /** True when the run has more distinct code points than `codePoints` lists. */
@@ -496,7 +503,12 @@ function describe(text: string, found: Found, needDecode: boolean): HiddenRun {
     }
   }
   const sorted = [...distinct].sort((a, b) => a - b);
+  let sequence = 0x811c9dc5;
+  for (let u = found.start; u < found.end; u++) {
+    sequence = Math.imul(sequence ^ text.charCodeAt(u), 0x01000193) >>> 0;
+  }
   const run: HiddenRun = {
+    sequence: sequence.toString(16).padStart(8, '0'),
     line: found.line,
     column: found.column,
     offset: found.start,

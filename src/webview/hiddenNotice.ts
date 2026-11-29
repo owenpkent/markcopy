@@ -20,13 +20,15 @@ const KIND_NOUN: Record<HiddenKind, [string, string]> = {
 };
 
 /**
- * What identifies a run across a redraw: its content (kinds, code points, count
- * and decoded text), not where it stands. Deleting a line above moves every run
- * after it, so a line and column would name a different run afterwards. Runs
- * with identical content are told apart by their order among their twins.
+ * What identifies a run across a redraw: its content, not where it stands.
+ * Deleting a line above moves every run after it, so a line and column would
+ * name a different run afterwards. The content is the host's order-sensitive
+ * hash of the run's characters (`codePoints` is sorted and distinct, so it
+ * cannot tell `XYX` from `YXX`). Runs with identical content are told apart by
+ * their order among their twins.
  */
 function runFingerprint(run: HiddenRun): string {
-  return [run.kinds.join(','), run.codePoints.join(','), run.count, run.decoded ?? ''].join('|');
+  return [run.sequence, run.count, run.decoded ?? ''].join('|');
 }
 
 const plural = (n: number, one: string, many: string): string => (n === 1 ? one : many);
@@ -195,6 +197,10 @@ export function createHiddenNotice(anchor: HTMLElement, host: HiddenNoticeHost):
       summary.textContent = plural(runs.length, 'Show the run', 'Show the runs');
       const list = document.createElement('ul');
       list.className = 'mc-hidden-list';
+      // The fallback focus target when the focused run is gone. A stable id lets
+      // the next redraw find it again instead of dropping focus to the page.
+      list.dataset.focus = 'list';
+      list.tabIndex = -1;
       const twins = new Map<string, number>();
       for (const run of runs) {
         const fingerprint = runFingerprint(run);
@@ -249,7 +255,6 @@ export function createHiddenNotice(anchor: HTMLElement, host: HiddenNoticeHost):
           // The run the reader was on is gone. Land on the list (or its summary
           // while the list is closed) rather than on a neighbour that now sits
           // where it was.
-          list.tabIndex = -1;
           (details.open ? list : summary).focus({ preventScroll: true });
         }
         // Earlier results may be gone, so the offset can put the link above or
@@ -257,7 +262,7 @@ export function createHiddenNotice(anchor: HTMLElement, host: HiddenNoticeHost):
         // shows it. The link itself is what must show, not its whole row, which
         // can be taller than the list; a link taller than the list is aligned
         // at its top. A list with no height (details closed) has nothing to show.
-        if (again && list.contains(again) && list.clientHeight > 0) {
+        if (again && again !== list && list.contains(again) && list.clientHeight > 0) {
           const area = list.getBoundingClientRect();
           const box = again.getBoundingClientRect();
           if (box.top < area.top || box.height > area.height) {
