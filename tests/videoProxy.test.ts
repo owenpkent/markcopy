@@ -20,6 +20,7 @@ import {
   proxyFileName,
   REMUXABLE_VIDEO,
   silentAudio,
+  spawnFailureMessage,
   sweepProxyDir,
   transcodeArgs,
   type SourceProbe,
@@ -134,6 +135,74 @@ describe('findFfmpeg', () => {
     // and turn "not installed" into a spawn failure at the worst moment.
     // win32 for the reason in the test above.
     expect(await findFfmpeg('', 'win32', { PATH: '/does/not/exist' })).toBeUndefined();
+  });
+});
+
+describe('findFfmpeg with a stubbed filesystem', () => {
+  const only =
+    (...present: string[]) =>
+    async (p: string) =>
+      present.includes(p);
+
+  it('finds ffmpeg on PATH before the fixed install locations', async () => {
+    const found = await findFfmpeg(
+      '',
+      'linux',
+      { PATH: '/a:/b' },
+      only('/b/ffmpeg', '/usr/bin/ffmpeg'),
+    );
+    expect(found).toEqual({ ffmpeg: '/b/ffmpeg', ffprobe: '/b/ffprobe' });
+  });
+
+  it('falls back to a known install location when PATH has none', async () => {
+    const found = await findFfmpeg('', 'darwin', { PATH: '/a' }, only('/opt/homebrew/bin/ffmpeg'));
+    expect(found?.ffmpeg).toBe('/opt/homebrew/bin/ffmpeg');
+  });
+
+  it('finds a Linuxbrew install', async () => {
+    const brew = '/home/linuxbrew/.linuxbrew/bin/ffmpeg';
+    const found = await findFfmpeg('', 'linux', { PATH: '' }, only(brew));
+    expect(found).toEqual({ ffmpeg: brew, ffprobe: '/home/linuxbrew/.linuxbrew/bin/ffprobe' });
+  });
+
+  it('finds winget on Windows when PATH lacks it', async () => {
+    const local = 'C:\\Users\\me\\AppData\\Local';
+    const link = local + '\\Microsoft\\WinGet\\Links\\ffmpeg.exe';
+    const found = await findFfmpeg('', 'win32', { PATH: '', LOCALAPPDATA: local }, only(link));
+    expect(found?.ffmpeg).toBe(link);
+  });
+
+  it('never probes the filesystem for a configured path', async () => {
+    let probed = false;
+    const found = await findFfmpeg('/x/ffmpeg', 'linux', {}, async () => {
+      probed = true;
+      return false;
+    });
+    expect(found?.ffmpeg).toBe('/x/ffmpeg');
+    expect(probed).toBe(false);
+  });
+
+  it('reports nothing when no candidate is present', async () => {
+    expect(await findFfmpeg('', 'linux', { PATH: '/a' }, only())).toBeUndefined();
+  });
+});
+
+describe('spawnFailureMessage', () => {
+  it('names the setting when the file is missing', () => {
+    const msg = spawnFailureMessage('/old/ffmpeg', { code: 'ENOENT', message: 'spawn ENOENT' });
+    expect(msg).toContain('/old/ffmpeg');
+    expect(msg).toContain('markcopy.video.ffmpegPath');
+    expect(msg).not.toContain('spawn ENOENT');
+  });
+
+  it('names the setting when the file is not runnable', () => {
+    const err = Object.assign(new Error('spawn EACCES'), { code: 'EACCES' });
+    expect(spawnFailureMessage('/etc/hosts', err)).toContain('markcopy.video.ffmpegPath');
+  });
+
+  it('keeps the original words for any other failure', () => {
+    expect(spawnFailureMessage('ffmpeg', new Error('boom'))).toBe('could not run ffmpeg (boom).');
+    expect(spawnFailureMessage('ffmpeg', 'odd')).toBe('could not run ffmpeg (odd).');
   });
 });
 

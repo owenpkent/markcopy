@@ -136,7 +136,12 @@ export function ffmpegCandidates(
   const absolute =
     platform === 'darwin'
       ? ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/opt/local/bin/ffmpeg']
-      : ['/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/snap/bin/ffmpeg'];
+      : [
+          '/usr/bin/ffmpeg',
+          '/usr/local/bin/ffmpeg',
+          '/snap/bin/ffmpeg',
+          '/home/linuxbrew/.linuxbrew/bin/ffmpeg',
+        ];
   return dedupe(['ffmpeg', ...absolute]);
 }
 
@@ -167,7 +172,7 @@ export function ffprobeFor(ffmpeg: string, platform: NodeJS.Platform = process.p
 }
 
 /** Whether `path` exists and is executable by us. */
-async function isExecutable(path: string): Promise<boolean> {
+export async function isExecutable(path: string): Promise<boolean> {
   try {
     await access(path, constants.X_OK);
     return true;
@@ -188,6 +193,7 @@ async function resolveOnPath(
   name: string,
   platform: NodeJS.Platform,
   env: Record<string, string | undefined>,
+  canRun: (path: string) => Promise<boolean>,
 ): Promise<string | undefined> {
   const raw = env['PATH'] ?? env['Path'] ?? env['path'];
   if (!raw) {
@@ -201,7 +207,7 @@ async function resolveOnPath(
     // Strip the quotes Windows tolerates around a PATH entry with a space in it;
     // path.join would otherwise build a directory name that includes them.
     const full = path.join(platform === 'win32' ? dir.replace(/^"|"$/g, '') : dir, name);
-    if (await isExecutable(full)) {
+    if (await canRun(full)) {
       return full;
     }
   }
@@ -226,6 +232,7 @@ export async function findFfmpeg(
   configured: string | undefined,
   platform: NodeJS.Platform = process.platform,
   env: Record<string, string | undefined> = process.env,
+  canRun: (path: string) => Promise<boolean> = isExecutable,
 ): Promise<FfmpegTools | undefined> {
   const trimmed = configured?.trim();
   if (trimmed) {
@@ -234,8 +241,8 @@ export async function findFfmpeg(
   for (const candidate of ffmpegCandidates(platform, env)) {
     const bare = !candidate.includes('/') && !candidate.includes('\\');
     const found = bare
-      ? await resolveOnPath(candidate, platform, env)
-      : (await isExecutable(candidate))
+      ? await resolveOnPath(candidate, platform, env, canRun)
+      : (await canRun(candidate))
         ? candidate
         : undefined;
     if (found !== undefined) {
@@ -795,6 +802,27 @@ function lastLine(stderr: string): string {
   return lines[lines.length - 1] ?? '';
 }
 
+/**
+ * What to tell the reader when a tool would not start.
+ *
+ * A missing or non-executable file is the common case (a stale
+ * `markcopy.video.ffmpegPath`, or an ffmpeg uninstalled since it was found), and
+ * Node's own text for it ("spawn X ENOENT") says neither what MarkCopy was
+ * trying to do nor what to change. Anything else keeps its own words.
+ */
+export function spawnFailureMessage(command: string, err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  const fix = 'Install ffmpeg, or set markcopy.video.ffmpegPath to the full path of ffmpeg.';
+  if (code === 'ENOENT') {
+    return `could not run ${command}: no such file. ${fix}`;
+  }
+  if (code === 'EACCES' || code === 'EPERM') {
+    return `could not run ${command}: it is not an executable file this user may run. ${fix}`;
+  }
+  const detail = err instanceof Error ? err.message : String(err);
+  return `could not run ${command} (${detail}).`;
+}
+
 interface RunOptions {
   signal?: AbortSignal;
   /** Kill the process if `onStdout` goes this long without being called. */
@@ -820,7 +848,7 @@ export function run(
     try {
       child = spawn(command, args, { windowsHide: true });
     } catch (err) {
-      reject(new Error(`could not run ${command} (${String(err)}).`));
+      reject(new Error(spawnFailureMessage(command, err)));
       return;
     }
 
@@ -909,7 +937,7 @@ export function run(
     });
 
     child.on('error', (err) => {
-      finish(() => reject(new Error(`could not run ${command} (${err.message}).`)));
+      finish(() => reject(new Error(spawnFailureMessage(command, err))));
     });
     child.on('close', (code) => {
       if (cancelled || stalled) {
