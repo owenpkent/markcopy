@@ -461,6 +461,21 @@ Measured so far, manually on Windows 11 with scripts over the reader and by hand
 - [ ] Right-click: **Copy Rich Text**, **Copy as** > **Markdown**, a table's **Copy Table** and its CSV and TSV work; **Search Google** works on a selection; **Save as PDF**, **Save as Word** and **Save as PowerPoint** export the whole page.
 - [ ] Light, dark, and green themes are all legible, including the tables and notes.
 
+View in 3D (not yet run in a real window or against any Blender but 5.1 by hand: unit tests mock the process and never start Blender; as of this change):
+
+- [ ] With Blender installed and a trusted workspace, a page for a file with objects shows a **View in 3D** button under "Blender X.Y file", styled like **Read this file**. Press it: a notification "Blender is exporting <name> for the 3D view" appears, then the model opens beside the page in the 3D preview with a tab titled `<name>.glb`, showing what the scene shows when opened in Blender (visible objects, modifiers applied).
+- [ ] ★ **Blender not found**: with `markcopy.blend.blenderPath` empty and Blender off `PATH` and not in an install folder (or renamed), the page shows "Install Blender, or set markcopy.blend.blenderPath, and a View in 3D button appears here." in place of the button. Set the setting to a real `blender` and the button appears without reopening the tab.
+- [ ] **Cancel** in the notification stops Blender (no `blender` process left in Task Manager), shows no error, and leaves no `.glb` under `%TEMP%markcopy-blend`.
+- [ ] **Failure and Try Again**: point `markcopy.blend.blenderPath` at a program that is not Blender, then at one that exits with an error. The message says what went wrong, naming the setting for a program that cannot start, and **Try Again** runs the export again. A file Blender cannot load (rename a text file to `.blend`, skip the confirmation) shows "Blender could not export this file: File format is not supported in file ...", which is the error Blender logged and not its closing "Blender quit" line.
+- [ ] **Wrong path names the setting**: with `markcopy.blend.blenderPath` set to a path that does not exist, the message reads `could not run <path>: it is missing or is not an executable file this user may run [ENOENT]` and ends with the advice to install Blender or set `markcopy.blend.blenderPath`.
+- [ ] **Untrusted workspace**: in Restricted Mode the page shows neither the button nor the note, and `markcopy.blend.blenderPath` is shown as restricted in Settings. Trust the workspace and the button appears.
+- [ ] A file on a remote or virtual file system, a partial read (a truncated copy) and a scene with no objects (a file holding only a mesh data-block, or an empty scene) show no button.
+- [ ] **Tab close deletes the temp file**: with the model open, note its folder under `%TEMP%markcopy-blend`; close the 3D tab and the folder is gone. Closing the Blender page first leaves the model's folder until its tab closes.
+- [ ] **A repeat click reuses the export**: press the button twice quickly and Blender starts once. After the model has opened, press it again and the same tab is shown with no new notification; save the `.blend` (so its modification time changes) and press it again, and Blender runs again.
+- [ ] A scene with a very large mesh count that exceeds the 3D preview's limit is refused by the viewer with its own message, and the temp folder is still deleted when that tab closes.
+- [ ] The 3D tab's right-click menu is the 3D viewer's own (copy view, dimensions, themes); the button itself puts nothing on the clipboard.
+- [ ] With a `.blend` that has a script attached (a driver or a text datablock set to register), View in 3D does not run it (Blender is started with `--disable-autoexec`).
+
 ## CSV / TSV grid
 
 Open [sample.csv](../sample.csv).

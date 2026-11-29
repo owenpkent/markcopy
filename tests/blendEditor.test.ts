@@ -6,16 +6,47 @@
 // reason, as in tests/ooxmlEditor.test.ts (read its header for why this file
 // needs the node environment).
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const openExternal = vi.hoisted(() => vi.fn());
 
+// What the host reports, which a test changes between runs.
+const host = vi.hoisted(() => ({
+  trusted: true,
+  blenderPath: '',
+  tabs: [] as { input: unknown }[],
+  tabsChanged: undefined as undefined | (() => void),
+  cancel: undefined as undefined | (() => void),
+}));
+
+// Blender is never started by a test: the lookup and the export are replaced.
+const blender = vi.hoisted(() => ({
+  findBlender: vi.fn(),
+  prepareExport: vi.fn(),
+  exportGlb: vi.fn(),
+  removeExport: vi.fn(),
+}));
+
+vi.mock('../src/blendExport', async (importOriginal) => ({
+  ...(await importOriginal<typeof BlendExport>()),
+  ...blender,
+}));
+
+// The 3D preview pulls in the video editor and more; only its view type is used.
+vi.mock('../src/stlEditor', () => ({ StlEditorProvider: { viewType: 'markcopy.stlPreview' } }));
+
 vi.mock('vscode', () => ({
   Uri: {
     parse: (value: string) => ({ scheme: /^([a-z][a-z0-9+.-]*):/i.exec(value)?.[1] ?? '' }),
+    file: (path: string) => ({
+      scheme: 'file',
+      path: path.replace(/\\/g, '/'),
+      fsPath: path,
+      toString: () => `file:///${path.replace(/\\/g, '/')}`,
+    }),
     joinPath: (base: { path: string }, ...segments: string[]) => ({
       path: `${base.path}/${segments.join('/')}`,
       fsPath: `${base.path}/${segments.join('/')}`,
@@ -23,8 +54,12 @@ vi.mock('vscode', () => ({
   },
   env: { openExternal },
   workspace: {
+    get isTrusted() {
+      return host.trusted;
+    },
     getConfiguration: vi.fn(() => ({
-      get: (_key: string, fallback: unknown) => fallback,
+      get: (key: string, fallback: unknown) =>
+        key === 'blend.blenderPath' ? host.blenderPath : fallback,
     })),
     createFileSystemWatcher: vi.fn(() => ({
       onDidChange: vi.fn(() => ({ dispose: () => undefined })),
@@ -40,33 +75,99 @@ vi.mock('vscode', () => ({
       public pattern: string,
     ) {}
   },
+  ProgressLocation: { Notification: 15 },
+  ViewColumn: { Beside: -2 },
+  TabInputCustom: class {
+    constructor(
+      public uri: unknown,
+      public viewType: string,
+    ) {}
+  },
   commands: { executeCommand: vi.fn() },
-  window: { setStatusBarMessage: vi.fn() },
+  window: {
+    setStatusBarMessage: vi.fn(),
+    showErrorMessage: vi.fn(),
+    showWarningMessage: vi.fn(),
+    withProgress: vi.fn(),
+    tabGroups: {
+      get all() {
+        return [{ tabs: host.tabs }];
+      },
+      onDidChangeTabs: vi.fn((listener: () => void) => {
+        host.tabsChanged = listener;
+        return {
+          dispose: () => {
+            host.tabsChanged = undefined;
+          },
+        };
+      }),
+    },
+  },
 }));
 
 import { DocxEditorProvider } from '../src/docxEditor';
 import { BlendEditorProvider } from '../src/blendEditor';
 import { ExeEditorProvider } from '../src/exeEditor';
+import { ExportCancelled } from '../src/blendExport';
 import { runFileInfoTask } from '../src/fileInfoTask';
 import { buildBlend } from './blend/fixture';
 import type * as vscode from 'vscode';
+import type * as BlendExport from '../src/blendExport';
 
 const dir = mkdtempSync(join(tmpdir(), 'markcopy-blend-test-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-beforeEach(() => {
+beforeEach(async () => {
   openExternal.mockClear();
+  host.trusted = true;
+  host.blenderPath = '';
+  host.tabs = [];
+  host.tabsChanged = undefined;
+  host.cancel = undefined;
+  const vs = await import('vscode');
+  vi.mocked(vs.commands.executeCommand).mockReset();
+  vi.mocked(vs.window.showErrorMessage).mockReset().mockResolvedValue(undefined);
+  vi.mocked(vs.window.showWarningMessage).mockReset().mockResolvedValue(undefined);
+  vi.mocked(vs.window.withProgress)
+    .mockReset()
+    .mockImplementation(((_options: unknown, task: (...args: unknown[]) => unknown) =>
+      task(
+        { report: vi.fn() },
+        {
+          isCancellationRequested: false,
+          onCancellationRequested: (cb: () => void) => {
+            host.cancel = cb;
+            return { dispose: () => undefined };
+          },
+        },
+      )) as unknown as typeof vs.window.withProgress);
+  blender.findBlender.mockReset().mockResolvedValue('/b/blender');
+  // A real folder and file under the test's own temp folder, as the product makes
+  // one under the system's, so what is reused and deleted can be checked on disk.
+  blender.prepareExport
+    .mockReset()
+    .mockImplementation(async (name: string) =>
+      join(mkdtempSync(join(dir, 'export-')), name.replace(/\.blend$/i, '.glb')),
+    );
+  blender.exportGlb.mockReset().mockImplementation(async ({ output }: { output: string }) => {
+    writeFileSync(output, 'glTF');
+  });
+  blender.removeExport
+    .mockReset()
+    .mockImplementation(async (file: string) =>
+      rmSync(dirname(file), { recursive: true, force: true }),
+    );
 });
 
 const fakeContext = {
   extensionUri: { path: '/ext', fsPath: '/ext' },
 } as unknown as vscode.ExtensionContext;
 
-function documentAt(fsPath: string): vscode.CustomDocument {
+function documentAt(fsPath: string, scheme = 'file'): vscode.CustomDocument {
   const path = fsPath.replace(/\\/g, '/');
   return {
     uri: {
-      scheme: 'file',
+      scheme,
       path: path.startsWith('/') ? path : `/${path}`,
       fsPath,
       toString: () => `file:///${path}`,
@@ -78,6 +179,7 @@ function documentAt(fsPath: string): vscode.CustomDocument {
 function createPanel(): {
   panel: vscode.WebviewPanel;
   post: (msg: unknown) => Promise<void>;
+  close: () => void;
   posted: () => {
     type: string;
     kind?: string;
@@ -86,6 +188,7 @@ function createPanel(): {
   }[];
 } {
   let handler: ((msg: unknown) => unknown) | undefined;
+  let closed: (() => void) | undefined;
   const webview = {
     options: {},
     html: '',
@@ -100,8 +203,12 @@ function createPanel(): {
   return {
     panel: {
       webview,
-      onDidDispose: () => ({ dispose: () => undefined }),
+      onDidDispose: (cb: () => void) => {
+        closed = cb;
+        return { dispose: () => undefined };
+      },
     } as unknown as vscode.WebviewPanel,
+    close: () => closed?.(),
     post: async (msg) => {
       await handler?.(msg);
     },
@@ -333,5 +440,398 @@ describe('BlendEditorProvider render', () => {
     await post({ type: 'ready' });
     await post({ type: 'readFile' });
     expect(renders(posted())[1].html).toContain('MarkCopy could not preview this file');
+  });
+});
+
+describe('View in 3D', () => {
+  const OBJECTS = () => buildBlend({ blocks: [{ code: 'OB', name: 'Cube' }] });
+
+  /** Open a page on a real file and read it, the way a reader's click does. */
+  async function openPage(
+    name: string,
+    bytes: Uint8Array = OBJECTS(),
+    options: { scheme?: string } = {},
+  ) {
+    const path = join(dir, name);
+    writeFileSync(path, bytes);
+    const provider = new BlendEditorProvider(fakeContext, vi.fn(), vi.fn(), vi.fn());
+    provider.reader = (request) => runFileInfoTask(request);
+    const { panel, post, posted, close } = createPanel();
+    const document = documentAt(path, options.scheme);
+    await provider.resolveCustomEditor(document, panel);
+    await post({ type: 'ready' });
+    await post({ type: 'readFile' });
+    const html = () =>
+      posted()
+        .filter((m) => m.type === 'render')
+        .at(-1)?.html ?? '';
+    return { provider, post, posted, close, path, html };
+  }
+
+  const BUTTON = 'data-mc-action="view-3d"';
+  const NO_BLENDER_NOTE = 'Install Blender, or set markcopy.blend.blenderPath';
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  async function commands() {
+    const vs = await import('vscode');
+    return vi.mocked(vs.commands.executeCommand);
+  }
+  async function windowApi() {
+    return (await import('vscode')).window;
+  }
+  const opened = async () =>
+    (await commands()).mock.calls.filter(([command]) => command === 'vscode.openWith');
+
+  describe('the button on the page', () => {
+    it('is offered when a Blender is found', async () => {
+      const page = await openPage('offer-ready.blend');
+      expect(page.html()).toContain(BUTTON);
+      expect(page.html()).not.toContain(NO_BLENDER_NOTE);
+    });
+
+    it('is replaced by a note on installing Blender when none is found', async () => {
+      blender.findBlender.mockResolvedValue(undefined);
+      const page = await openPage('offer-none.blend');
+      expect(page.html()).not.toContain(BUTTON);
+      expect(page.html()).toContain(NO_BLENDER_NOTE);
+    });
+
+    it('is not offered, and no Blender is looked for, in an untrusted workspace', async () => {
+      host.trusted = false;
+      const page = await openPage('offer-untrusted.blend');
+      expect(page.html()).not.toContain(BUTTON);
+      expect(page.html()).not.toContain(NO_BLENDER_NOTE);
+      expect(blender.findBlender).not.toHaveBeenCalled();
+    });
+
+    it('is not offered for a file that is not on this machine', async () => {
+      const vs = await import('vscode');
+      const bytes = OBJECTS();
+      vi.mocked(vs.workspace.fs.stat).mockResolvedValue({ size: bytes.length } as never);
+      vi.mocked(vs.workspace.fs.readFile).mockResolvedValue(bytes);
+      const page = await openPage('offer-remote.blend', bytes, { scheme: 'vscode-remote' });
+      expect(page.html()).toContain('Cube');
+      expect(page.html()).not.toContain(BUTTON);
+      expect(page.html()).not.toContain(NO_BLENDER_NOTE);
+      expect(blender.findBlender).not.toHaveBeenCalled();
+    });
+
+    it('is not offered for a file holding no objects', async () => {
+      const page = await openPage(
+        'offer-empty.blend',
+        buildBlend({ blocks: [{ code: 'ME', name: 'Lonely', vertices: 1, edges: 0, faces: 0 }] }),
+      );
+      expect(page.html()).toContain('Lonely');
+      expect(page.html()).not.toContain(BUTTON);
+      expect(page.html()).not.toContain(NO_BLENDER_NOTE);
+    });
+
+    it('is not offered when only part of the file was read', async () => {
+      // Cut a file off in the middle of its blocks: the walk then ends early.
+      const whole = buildBlend({
+        blocks: [
+          { code: 'OB', name: 'Cube' },
+          { code: 'ME', name: 'Mesh', vertices: 8, edges: 12, faces: 6 },
+        ],
+      });
+      const page = await openPage('offer-partial.blend', whole.subarray(0, whole.length - 40));
+      expect(page.html()).not.toContain(BUTTON);
+    });
+
+    it('looks for Blender once per setting value and not again on a redraw', async () => {
+      const page = await openPage('offer-cache.blend');
+      await page.post({ type: 'ready' });
+      expect(blender.findBlender).toHaveBeenCalledTimes(1);
+    });
+
+    it('is drawn again by the setting, which the page lists among those it follows', () => {
+      const provider = new BlendEditorProvider(fakeContext, vi.fn(), vi.fn(), vi.fn());
+      expect((provider as unknown as { redrawSettings: string[] }).redrawSettings).toContain(
+        'markcopy.blend.blenderPath',
+      );
+    });
+  });
+
+  describe('clicking it', () => {
+    it('does nothing in an untrusted workspace', async () => {
+      const page = await openPage('click-untrusted.blend');
+      host.trusted = false;
+      await page.post({ type: 'viewIn3d' });
+      expect(blender.exportGlb).not.toHaveBeenCalled();
+      expect(await opened()).toEqual([]);
+    });
+
+    it('does nothing for a file that is not on this machine', async () => {
+      const vs = await import('vscode');
+      const bytes = OBJECTS();
+      vi.mocked(vs.workspace.fs.stat).mockResolvedValue({ size: bytes.length } as never);
+      vi.mocked(vs.workspace.fs.readFile).mockResolvedValue(bytes);
+      const page = await openPage('click-remote.blend', bytes, { scheme: 'vscode-remote' });
+      await page.post({ type: 'viewIn3d' });
+      expect(blender.exportGlb).not.toHaveBeenCalled();
+    });
+
+    it('warns, with a way to the setting, when there is no Blender', async () => {
+      blender.findBlender.mockResolvedValue(undefined);
+      const window = await windowApi();
+      vi.mocked(window.showWarningMessage).mockResolvedValue('Open Settings' as never);
+      const page = await openPage('click-none.blend');
+
+      await page.post({ type: 'viewIn3d' });
+      await flush();
+
+      expect(window.showWarningMessage).toHaveBeenCalledWith(
+        'MarkCopy could not find Blender. Install Blender, or set markcopy.blend.blenderPath to the full path of blender.',
+        'Open Settings',
+      );
+      expect(await commands()).toHaveBeenCalledWith(
+        'workbench.action.openSettings',
+        'markcopy.blend.blenderPath',
+      );
+      expect(blender.exportGlb).not.toHaveBeenCalled();
+    });
+
+    it('exports with the Blender found and opens the model beside the page', async () => {
+      const page = await openPage('click-ok.blend');
+      await page.post({ type: 'viewIn3d' });
+
+      expect(blender.exportGlb).toHaveBeenCalledTimes(1);
+      const call = blender.exportGlb.mock.calls[0][0];
+      expect(call).toMatchObject({ blender: '/b/blender', input: page.path });
+      expect(call.output.endsWith('click-ok.glb')).toBe(true);
+      const window = await windowApi();
+      expect(vi.mocked(window.withProgress).mock.calls[0][0]).toEqual({
+        location: 15,
+        title: 'Blender is exporting click-ok.blend for the 3D view',
+        cancellable: true,
+      });
+      const [open] = await opened();
+      expect(open[1].fsPath).toBe(call.output);
+      expect(open[2]).toBe('markcopy.stlPreview');
+      expect(open[3]).toEqual({ viewColumn: -2, preview: false });
+    });
+
+    it('uses the path from the setting, without looking for another', async () => {
+      host.blenderPath = '/custom/blender';
+      blender.findBlender.mockImplementation(async (configured: string) => configured);
+      const page = await openPage('click-setting.blend');
+      await page.post({ type: 'viewIn3d' });
+      expect(blender.exportGlb.mock.calls[0][0].blender).toBe('/custom/blender');
+    });
+
+    it('ignores a second click while an export runs', async () => {
+      let finish: () => void = () => undefined;
+      blender.exportGlb.mockImplementation(
+        ({ output }: { output: string }) =>
+          new Promise<void>((resolve) => {
+            finish = () => {
+              writeFileSync(output, 'glTF');
+              resolve();
+            };
+          }),
+      );
+      const page = await openPage('click-twice.blend');
+      const first = page.post({ type: 'viewIn3d' });
+      await flush();
+      await page.post({ type: 'viewIn3d' });
+      expect(blender.exportGlb).toHaveBeenCalledTimes(1);
+      finish();
+      await first;
+      expect(await opened()).toHaveLength(1);
+    });
+
+    it('shows an unchanged file its export again instead of exporting twice', async () => {
+      const page = await openPage('click-reuse.blend');
+      await page.post({ type: 'viewIn3d' });
+      await page.post({ type: 'viewIn3d' });
+
+      expect(blender.exportGlb).toHaveBeenCalledTimes(1);
+      const [first, second] = await opened();
+      expect(second[1]).toBe(first[1]);
+    });
+
+    it('exports again when the file has changed', async () => {
+      const page = await openPage('click-changed.blend');
+      await page.post({ type: 'viewIn3d' });
+      const later = new Date(Date.now() + 60_000);
+      utimesSync(page.path, later, later);
+      await page.post({ type: 'viewIn3d' });
+      expect(blender.exportGlb).toHaveBeenCalledTimes(2);
+    });
+
+    it('exports again when the earlier export is gone from the disk', async () => {
+      const page = await openPage('click-gone.blend');
+      await page.post({ type: 'viewIn3d' });
+      rmSync(blender.exportGlb.mock.calls[0][0].output);
+      await page.post({ type: 'viewIn3d' });
+      expect(blender.exportGlb).toHaveBeenCalledTimes(2);
+    });
+
+    it('does nothing but clean up when the reader cancels', async () => {
+      blender.exportGlb.mockImplementation(
+        ({ output, signal }: { output: string; signal: AbortSignal }) =>
+          new Promise<void>((_resolve, reject) => {
+            writeFileSync(output, 'partial');
+            signal.addEventListener('abort', () => reject(new ExportCancelled()));
+          }),
+      );
+      const page = await openPage('click-cancel.blend');
+      const click = page.post({ type: 'viewIn3d' });
+      await flush();
+      host.cancel?.();
+      await click;
+      await flush();
+
+      const window = await windowApi();
+      expect(window.showErrorMessage).not.toHaveBeenCalled();
+      expect(await opened()).toEqual([]);
+      expect(blender.removeExport).toHaveBeenCalledTimes(1);
+      expect(existsSync(blender.exportGlb.mock.calls[0][0].output)).toBe(false);
+    });
+
+    it('can export again after a cancel', async () => {
+      blender.exportGlb.mockRejectedValueOnce(new ExportCancelled());
+      const page = await openPage('click-recancel.blend');
+      await page.post({ type: 'viewIn3d' });
+      await page.post({ type: 'viewIn3d' });
+      expect(blender.exportGlb).toHaveBeenCalledTimes(2);
+      expect(await opened()).toHaveLength(1);
+    });
+
+    it('shows a failure with Try Again, deletes the partial output, and tries again on request', async () => {
+      blender.exportGlb.mockRejectedValueOnce(
+        new Error('Blender could not export this file: Error: boom'),
+      );
+      const window = await windowApi();
+      vi.mocked(window.showErrorMessage).mockResolvedValueOnce('Try Again' as never);
+      const page = await openPage('click-fail.blend');
+
+      await page.post({ type: 'viewIn3d' });
+      await flush();
+
+      expect(window.showErrorMessage).toHaveBeenCalledWith(
+        'Blender could not export this file: Error: boom',
+        'Try Again',
+      );
+      expect(blender.removeExport).toHaveBeenCalledTimes(1);
+      // Try Again ran the handler once more, and that one worked.
+      expect(blender.exportGlb).toHaveBeenCalledTimes(2);
+      expect(await opened()).toHaveLength(1);
+    });
+
+    it('does not try again unless asked', async () => {
+      blender.exportGlb.mockRejectedValue(new Error('Blender exited with code 1.'));
+      const page = await openPage('click-fail-2.blend');
+      await page.post({ type: 'viewIn3d' });
+      await flush();
+      expect(blender.exportGlb).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('cleaning up', () => {
+    const tabFor = async (glb: string) => {
+      const vs = await import('vscode');
+      return { input: new vs.TabInputCustom(vs.Uri.file(glb), 'markcopy.stlPreview') };
+    };
+
+    it('deletes the model when no tab shows it any more', async () => {
+      const page = await openPage('clean-tab.blend');
+      await page.post({ type: 'viewIn3d' });
+      const glb = blender.exportGlb.mock.calls[0][0].output;
+      host.tabs = [await tabFor(glb)];
+
+      host.tabsChanged?.();
+      await flush();
+      expect(blender.removeExport).not.toHaveBeenCalled();
+
+      host.tabs = [];
+      host.tabsChanged?.();
+      await flush();
+      expect(blender.removeExport).toHaveBeenCalledWith(glb);
+      expect(existsSync(glb)).toBe(false);
+      // Deleted once: a later tab change finds nothing more to do.
+      host.tabsChanged?.();
+      await flush();
+      expect(blender.removeExport).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps a model whose tab is open when the page that made it closes', async () => {
+      const page = await openPage('clean-page-open.blend');
+      await page.post({ type: 'viewIn3d' });
+      const glb = blender.exportGlb.mock.calls[0][0].output;
+      host.tabs = [await tabFor(glb)];
+
+      page.close();
+      await flush();
+
+      expect(blender.removeExport).not.toHaveBeenCalled();
+      expect(existsSync(glb)).toBe(true);
+    });
+
+    it('deletes a model no tab shows when the page that made it closes', async () => {
+      const page = await openPage('clean-page-closed.blend');
+      await page.post({ type: 'viewIn3d' });
+      const glb = blender.exportGlb.mock.calls[0][0].output;
+
+      page.close();
+      await flush();
+
+      expect(blender.removeExport).toHaveBeenCalledWith(glb);
+    });
+
+    it('does not export again for a page that has been closed and opened anew', async () => {
+      const first = await openPage('clean-reopen.blend');
+      await first.post({ type: 'viewIn3d' });
+      const glb = blender.exportGlb.mock.calls[0][0].output;
+      host.tabs = [await tabFor(glb)];
+      first.close();
+      await flush();
+
+      // The provider is shared, so a new page for the same file finds the export.
+      const document = documentAt(first.path);
+      const { panel, post } = createPanel();
+      await first.provider.resolveCustomEditor(document, panel);
+      await post({ type: 'viewIn3d' });
+
+      expect(blender.exportGlb).toHaveBeenCalledTimes(1);
+      expect(await opened()).toHaveLength(2);
+    });
+
+    it('stops an export under way when the page closes', async () => {
+      let signalSeen: AbortSignal | undefined;
+      blender.exportGlb.mockImplementation(
+        ({ signal }: { signal: AbortSignal }) =>
+          new Promise<void>((_resolve, reject) => {
+            signalSeen = signal;
+            signal.addEventListener('abort', () => reject(new ExportCancelled()));
+          }),
+      );
+      const page = await openPage('clean-running.blend');
+      const click = page.post({ type: 'viewIn3d' });
+      await flush();
+
+      page.close();
+      await click;
+
+      expect(signalSeen?.aborted).toBe(true);
+      expect(await opened()).toEqual([]);
+    });
+
+    it('deletes what is left, and stops listening, when the provider is disposed', async () => {
+      const page = await openPage('clean-dispose.blend');
+      await page.post({ type: 'viewIn3d' });
+      const glb = blender.exportGlb.mock.calls[0][0].output;
+
+      page.provider.dispose();
+      await flush();
+
+      expect(blender.removeExport).toHaveBeenCalledWith(glb);
+      expect(host.tabsChanged).toBeUndefined();
+    });
+
+    it('does not start listening to tabs until there is an export', async () => {
+      await openPage('clean-lazy.blend');
+      expect(host.tabsChanged).toBeUndefined();
+    });
   });
 });

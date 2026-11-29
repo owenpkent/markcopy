@@ -268,6 +268,7 @@ Differences worth stating:
 - **The thumbnail is a picture like any other.** It is the one image on the page, sent the way the executable's icon is, so it is part of a whole-document copy and of the exports.
 - **Open in Default App is offered, unlike the executable and package pages.** It opens the file in Blender. **Reveal in file manager** is there too.
 - There is no editing and no writeback: MarkCopy never writes to the file, and never starts Blender to read it.
+- **View in 3D is not a copy action.** The button (shown when a Blender is installed and the workspace is trusted) has Blender export a temporary GLB and opens it in the 3D preview, which has its own menu (see [3D models](#3d-models-stl-3mf-glb-step-stp-obj-gcode-gco)); nothing is placed on the clipboard by the button.
 
 ## 3D models (.stl, .3mf, .glb, .step, .stp, .obj, .gcode, .gco)
 

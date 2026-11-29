@@ -54,6 +54,7 @@ import { VideoEditorProvider } from './videoEditor';
 import { GifEditorProvider } from './gifEditor';
 import { ImageEditorProvider } from './imageEditor';
 import { AudioEditorProvider } from './audioEditor';
+import { sweepExportDir } from './blendExport';
 import { sweepProxyDir } from './videoProxy';
 import {
   disposeTexPreviews,
@@ -132,10 +133,18 @@ export function activate(context: vscode.ExtensionContext): void {
   // It is here for the window that was killed rather than closed, which never got
   // to run that cleanup. Fire and forget: nothing downstream waits on a sweep.
   void sweepProxyDir();
+  void sweepExportDir();
   void sweepPrintPreviewDirs(context.globalStorageUri.fsPath);
   void removeLegacyPrintPages(context.globalStorageUri.fsPath);
   // Same story for LaTeX build directories, which are larger and more numerous.
   void sweepTexRoot();
+
+  const blendProvider = new BlendEditorProvider(
+    context,
+    (docUri, bodyHtml) => void exportPdf(context, docUri, bodyHtml),
+    (docUri, bodyXhtml) => void exportDocx(docUri, bodyXhtml),
+    (docUri, bodyXhtml) => void exportPptx(docUri, bodyXhtml),
+  );
 
   context.subscriptions.push(
     // PDF files open in the MarkCopy PDF preview (a read-only custom editor).
@@ -231,19 +240,12 @@ export function activate(context: vscode.ExtensionContext): void {
     // Blender files open as a page of what they hold (a read-only custom
     // editor). Read as bytes, never run: a .blend can carry scripts, and none
     // of them is loaded.
-    vscode.window.registerCustomEditorProvider(
-      BlendEditorProvider.viewType,
-      new BlendEditorProvider(
-        context,
-        (docUri, bodyHtml) => void exportPdf(context, docUri, bodyHtml),
-        (docUri, bodyXhtml) => void exportDocx(docUri, bodyXhtml),
-        (docUri, bodyXhtml) => void exportPptx(docUri, bodyXhtml),
-      ),
-      {
-        supportsMultipleEditorsPerDocument: false,
-        webviewOptions: { retainContextWhenHidden: true },
-      },
-    ),
+    vscode.window.registerCustomEditorProvider(BlendEditorProvider.viewType, blendProvider, {
+      supportsMultipleEditorsPerDocument: false,
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
+    // Stops an export in flight and deletes the models it left when the extension deactivates.
+    blendProvider,
 
     // Key and signature text files (.pem, .key, .asc) are offered the same
     // page through Reopen Editor With, and still open as text by default.

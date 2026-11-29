@@ -287,7 +287,14 @@ describe('parseMarkdownMessage', () => {
 
 describe('parseOoxmlMessage', () => {
   it('accepts the shared messages', () => {
-    for (const type of ['ready', 'revealInOS', 'openExternal', 'openSettings', 'readFile']) {
+    for (const type of [
+      'ready',
+      'revealInOS',
+      'openExternal',
+      'openSettings',
+      'readFile',
+      'viewIn3d',
+    ]) {
       expect(parseOoxmlMessage({ type })).toEqual({ type });
     }
     expect(parseOoxmlMessage({ type: 'toast', text: 'hi' })).toEqual({ type: 'toast', text: 'hi' });

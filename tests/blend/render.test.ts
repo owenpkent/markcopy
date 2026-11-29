@@ -294,3 +294,33 @@ describe('renderBlendHtml: hostile strings', () => {
     expect(html.length).toBeLessThan(8000);
   });
 });
+
+describe('the View in 3D offer', () => {
+  const button =
+    '<button type="button" class="mc-info-read" data-mc-action="view-3d">View in 3D</button>';
+  const missing =
+    'Install Blender, or set markcopy.blend.blenderPath, and a View in 3D button appears here.';
+
+  it('shows the button under the title when a Blender was found', () => {
+    const html = page({}, { view3d: 'ready' });
+    expect(html).toContain(button);
+    expect(html).toContain('Blender exports the scene to a temporary GLB');
+    expect(html).not.toContain(missing);
+    // In the head, under the "Blender X.Y file" line and before any section.
+    expect(html.indexOf(button)).toBeGreaterThan(html.indexOf('Blender 4.5 file'));
+    expect(html.indexOf(button)).toBeLessThan(html.indexOf('<h2>'));
+  });
+
+  it('says what to install when there is no Blender', () => {
+    const html = page({}, { view3d: 'no-blender' });
+    expect(html).toContain(missing);
+    expect(html).not.toContain('data-mc-action="view-3d"');
+  });
+
+  it('shows nothing when the host did not offer it', () => {
+    const html = page();
+    expect(html).not.toContain('view-3d');
+    expect(html).not.toContain('View in 3D');
+    expect(html).not.toContain('blenderPath');
+  });
+});

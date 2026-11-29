@@ -1,8 +1,34 @@
+import * as vscode from 'vscode';
+import { stat } from 'node:fs/promises';
+import { posix } from 'node:path';
 import { renderBlendHtml, THUMB_MEDIA_ID } from './blend';
-import { FileInfoEditorProvider } from './fileInfoEditor';
+import {
+  ExportCancelled,
+  exportGlb,
+  findBlender,
+  prepareExport,
+  removeExport,
+} from './blendExport';
+import { FileInfoEditorProvider, REDRAW_SETTINGS } from './fileInfoEditor';
 import type { Digest } from './fileInspect';
 import type { FileInfoResult } from './fileInfoTask';
-import type { RenderResult } from './ooxmlEditor';
+import type { OoxmlSession, RenderResult } from './ooxmlEditor';
+import { StlEditorProvider } from './stlEditor';
+
+/** What a Blender lookup came to: a button, a note on installing Blender, or neither. */
+type View3dOffer = 'ready' | 'no-blender' | undefined;
+
+/** A GLB this provider exported and has not yet deleted. */
+interface ExportedModel {
+  /** The .blend it came from, as a URI string. */
+  source: string;
+  glb: vscode.Uri;
+  /** The .blend as it was when exported, so an unchanged file reuses the export. */
+  sourceSize: number;
+  sourceMtimeMs: number;
+  /** Set once the 3D preview has been asked to open it; before that no tab can show it. */
+  opened: boolean;
+}
 
 // A read-only custom editor for Blender files (.blend). Without it VS Code
 // shows "the file is not displayed because it is binary"; with it the version
@@ -11,8 +37,11 @@ import type { RenderResult } from './ooxmlEditor';
 //
 // How the file is approached (asked for first, read in a worker, never run) is
 // FileInfoEditorProvider's, shared with the executable and package previews.
-// This class says only which reader runs and how its result is drawn.
-export class BlendEditorProvider extends FileInfoEditorProvider {
+// This class says which reader runs, how its result is drawn, and owns the one
+// thing the page can do beyond reading: View in 3D, which has an installed
+// Blender export the scene to a temporary GLB and opens it in the 3D preview
+// (src/blendExport.ts).
+export class BlendEditorProvider extends FileInfoEditorProvider implements vscode.Disposable {
   public static readonly viewType = 'markcopy.blendPreview';
   protected readonly viewType = BlendEditorProvider.viewType;
   protected readonly kind = 'blend';
@@ -23,22 +52,260 @@ export class BlendEditorProvider extends FileInfoEditorProvider {
   // The default app for a .blend is Blender, which opens the file the way Word
   // opens a .docx. The other kinds turn this off because theirs would run them.
   protected override readonly opensInDefaultApp: boolean = true;
+  // The Blender setting changes whether the page offers View in 3D.
+  protected override readonly redrawSettings = [...REDRAW_SETTINGS, 'markcopy.blend.blenderPath'];
+
+  // What the Blender lookup found for each open page, written before the page is
+  // drawn so that `renderInfo`, which is synchronous, can read it.
+  private readonly offers = new Map<string, View3dOffer>();
+  // Exports not yet deleted, by the GLB's path.
+  private readonly models = new Map<string, ExportedModel>();
+  // Documents with an export under way, and the way to stop it.
+  private readonly running = new Map<string, AbortController>();
+  private tabListener: vscode.Disposable | undefined;
+
+  /** Stop what is running and delete what is left. Called when the extension is deactivated. */
+  dispose(): void {
+    this.tabListener?.dispose();
+    this.tabListener = undefined;
+    for (const controller of this.running.values()) {
+      controller.abort();
+    }
+    for (const path of this.models.keys()) {
+      void removeExport(path);
+    }
+    this.models.clear();
+  }
+
+  protected override createSession(
+    document: vscode.CustomDocument,
+    redraw: () => Promise<void>,
+  ): OoxmlSession {
+    const session = super.createSession(document, redraw);
+    const key = document.uri.toString();
+    // Found once per value of the setting. Only a success sticks: "no Blender" is
+    // the answer most likely to stop being true while the page is open.
+    let found: { configured: string; blender: string } | undefined;
+    const locate = async (): Promise<string | undefined> => {
+      const configured = vscode.workspace
+        .getConfiguration('markcopy', document.uri)
+        .get<string>('blend.blenderPath', '');
+      if (found && found.configured === configured) {
+        return found.blender;
+      }
+      const blender = await findBlender(configured);
+      found = blender === undefined ? undefined : { configured, blender };
+      return blender;
+    };
+    return {
+      ...session,
+      render: async () => {
+        // Looked up before the read, so the synchronous `renderInfo` can use it.
+        this.offers.set(
+          key,
+          !this.canExport(document.uri) ? undefined : (await locate()) ? 'ready' : 'no-blender',
+        );
+        return session.render();
+      },
+      handleMessage: async (msg, redrawPage) => {
+        if (msg.type === 'viewIn3d') {
+          await this.viewIn3d(document, locate);
+        } else {
+          await session.handleMessage?.(msg, redrawPage);
+        }
+      },
+      dispose: () => {
+        session.dispose?.();
+        this.offers.delete(key);
+        this.running.get(key)?.abort();
+        // An export whose tab is still open stays until that tab closes.
+        void this.collect(key);
+      },
+    };
+  }
+
+  /** Exporting runs a program, so only a file on this machine in a trusted workspace may. */
+  private canExport(uri: vscode.Uri): boolean {
+    return uri.scheme === 'file' && vscode.workspace.isTrusted;
+  }
+
+  private async viewIn3d(
+    document: vscode.CustomDocument,
+    locate: () => Promise<string | undefined>,
+  ): Promise<void> {
+    const key = document.uri.toString();
+    // One export per document: a second click while one runs is ignored.
+    if (!this.canExport(document.uri) || this.running.has(key)) {
+      return;
+    }
+    const controller = new AbortController();
+    this.running.set(key, controller);
+    let failure: string | undefined;
+    try {
+      failure = await this.exportAndOpen(document, locate, controller);
+    } finally {
+      this.running.delete(key);
+    }
+    // Not awaited, and after the lock is released: the notice stays up until it
+    // is answered, and Try Again starts a new export.
+    if (failure !== undefined) {
+      void vscode.window.showErrorMessage(failure, 'Try Again').then((choice) => {
+        if (choice === 'Try Again') {
+          void this.viewIn3d(document, locate);
+        }
+      });
+    }
+  }
+
+  /** Export (or reuse an export) and open it; the failure to show, if there is one. */
+  private async exportAndOpen(
+    document: vscode.CustomDocument,
+    locate: () => Promise<string | undefined>,
+    controller: AbortController,
+  ): Promise<string | undefined> {
+    const key = document.uri.toString();
+    const name = posix.basename(document.uri.path);
+    const sourcePath = document.uri.fsPath;
+    let source;
+    try {
+      source = await stat(sourcePath);
+    } catch (err) {
+      return `Could not read ${name}: ${err instanceof Error ? err.message : String(err)}`;
+    }
+
+    // An unchanged file whose export is still on disk is shown again, not exported again.
+    for (const model of this.models.values()) {
+      if (
+        model.source === key &&
+        model.opened &&
+        model.sourceSize === source.size &&
+        model.sourceMtimeMs === source.mtimeMs &&
+        (await stat(model.glb.fsPath).then(
+          (s) => s.size > 0,
+          () => false,
+        ))
+      ) {
+        await this.open(model.glb);
+        return undefined;
+      }
+    }
+
+    const blender = await locate();
+    if (blender === undefined) {
+      void vscode.window
+        .showWarningMessage(
+          'MarkCopy could not find Blender. Install Blender, or set markcopy.blend.blenderPath to the full path of blender.',
+          'Open Settings',
+        )
+        .then((choice) => {
+          if (choice === 'Open Settings') {
+            void vscode.commands.executeCommand(
+              'workbench.action.openSettings',
+              'markcopy.blend.blenderPath',
+            );
+          }
+        });
+      return undefined;
+    }
+
+    return vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: `Blender is exporting ${name} for the 3D view`,
+        cancellable: true,
+      },
+      async (_progress, token) => {
+        token.onCancellationRequested(() => controller.abort());
+        let output: string | undefined;
+        try {
+          output = await prepareExport(name);
+          await exportGlb({ blender, input: sourcePath, output, signal: controller.signal });
+          const model: ExportedModel = {
+            source: key,
+            glb: vscode.Uri.file(output),
+            sourceSize: source.size,
+            sourceMtimeMs: source.mtimeMs,
+            opened: false,
+          };
+          this.track(model);
+          await this.open(model.glb);
+          model.opened = true;
+          return undefined;
+        } catch (err) {
+          if (output !== undefined) {
+            this.models.delete(output);
+            await removeExport(output);
+          }
+          if (err instanceof ExportCancelled) {
+            return undefined;
+          }
+          return err instanceof Error ? err.message : String(err);
+        }
+      },
+    );
+  }
+
+  private open(glb: vscode.Uri): Thenable<unknown> {
+    return vscode.commands.executeCommand('vscode.openWith', glb, StlEditorProvider.viewType, {
+      viewColumn: vscode.ViewColumn.Beside,
+      preview: false,
+    });
+  }
+
+  private track(model: ExportedModel): void {
+    this.models.set(model.glb.fsPath, model);
+    // Listening starts with the first export and ends with the provider, so a
+    // page that is never exported from costs nothing.
+    this.tabListener ??= vscode.window.tabGroups.onDidChangeTabs(() => void this.collect());
+  }
+
+  /**
+   * Delete the exports no tab shows any more: all of them, or those of one document.
+   *
+   * An export is not judged before it has been asked to open, because until
+   * then there is no tab that could be showing it.
+   */
+  private async collect(source?: string): Promise<void> {
+    if (this.models.size === 0) {
+      return;
+    }
+    const shown = new Set<string>();
+    for (const group of vscode.window.tabGroups.all) {
+      for (const tab of group.tabs) {
+        if (tab.input instanceof vscode.TabInputCustom) {
+          shown.add(tab.input.uri.toString());
+        }
+      }
+    }
+    for (const [path, model] of [...this.models]) {
+      const mine = source === undefined || model.source === source;
+      if (model.opened && mine && !shown.has(model.glb.toString())) {
+        this.models.delete(path);
+        await removeExport(path);
+      }
+    }
+  }
 
   protected renderInfo(
     result: Extract<FileInfoResult, { ok: true }>,
     fileName: string,
     digest: Digest,
+    uri: vscode.Uri,
   ): RenderResult {
     if (result.kind !== 'blend') {
       throw new Error('the reader answered for a different kind of file.');
     }
     const { info } = result;
+    // Offered only for a read that reached the end of the file and found objects:
+    // a page that shows a partial list may be of a file Blender cannot export either.
+    const hasObjects = info.kinds.some((kind) => kind.code === 'OB' && kind.count > 0);
     return {
       html: renderBlendHtml(info, {
         fileName,
         fileSize: digest.size,
         sha256: digest.sha256,
         hashNote: digest.hashNote,
+        view3d: info.complete && hasObjects ? this.offers.get(uri.toString()) : undefined,
       }),
       // The thumbnail rides the same channel a Word document's pictures do.
       media: info.thumbnail
