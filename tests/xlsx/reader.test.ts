@@ -167,6 +167,33 @@ describe('number formats', () => {
     expect(in1904('yyyy-mm-dd h:mm', '0.25')).toEqual(['1904-01-01 6:00']);
   });
 
+  // The fixture writes a code straight into an XML attribute, hence the entities.
+  it('goes by the section of the format the value lands in, in a 1904 workbook', () => {
+    const in1904 = (code: string, value: string): string[] =>
+      cells(
+        render(sheetData([row(1, `<c r="A1" s="0"><v>${value}</v></c>`)]), {
+          numFmts: [{ id: 164, code }],
+          cellXfs: [164],
+          date1904: true,
+        }),
+      )[0];
+    // Under a day shows as a time, anything later as a date.
+    const timeThenDate = '[&lt;1]h:mm;yyyy-mm-dd';
+    expect(in1904(timeThenDate, '1.5')).toEqual(['1904-01-02']);
+    expect(in1904(timeThenDate, '0.25')).toEqual(['6:00']);
+    // The other way round. The shifted serial is no longer under a day, and
+    // must still be shown by the section the stored value chose.
+    const dateThenTime = '[&lt;1]yyyy-mm-dd;h:mm';
+    expect(in1904(dateThenTime, '0.25')).toEqual(['1904-01-01']);
+    expect(in1904(dateThenTime, '1.5')).toEqual(['12:00']);
+    // Sections chosen by sign, with a text section a number never takes.
+    expect(in1904('yyyy-mm-dd;&quot;neg&quot;;&quot;zero&quot;;@', '1')).toEqual(['1904-01-02']);
+    // A semicolon inside a literal does not start a section.
+    expect(in1904('&quot;a;b&quot; yyyy', '1')).toEqual(['a;b 1904']);
+    // A value no section accepts is left to the formatter, unshifted.
+    expect(in1904('[&gt;10]yyyy;[&lt;5]h:mm', '0.25')).toEqual(['6:00']);
+  });
+
   it('falls back to the raw number when a format code is malformed', () => {
     // numfmt throws on these, and workbooks do contain them.
     expect(cells(styled('[[[bogus', '12.5'))[0]).toEqual(['12.5']);

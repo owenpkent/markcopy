@@ -13,7 +13,15 @@
 //    anything from 164 up is custom, meaning whatever that file says it means. So
 //    ids here only ever resolve to a format *code*, and the code decides.
 import { attr, intAttr, walkXml } from '../ooxml/xml';
-import { format as formatNumber, getFormatDateInfo, isDateFormat } from 'numfmt';
+import {
+  format as formatNumber,
+  getFormatDateInfo,
+  isDateFormat,
+  tokenize,
+  TOKEN_BREAK,
+  TOKEN_CONDITION,
+  TOKEN_TEXT,
+} from 'numfmt';
 
 /** The builtin number formats a file may reference without declaring. */
 const BUILTIN_FORMATS: Record<number, string> = {
@@ -127,9 +135,12 @@ export function formatValue(value: number, code: string, date1904: boolean): str
   // 1900-02-29 is real data in a 1900-system file (Excel wrote it, and serial 60
   // means that day to every reader of the file), so a preview reproduces it
   // rather than silently correcting the value by a day.
-  const serial = date1904 && isCalendarCode(code) ? value + DATE_1904_OFFSET : value;
+  const calendar = date1904 ? calendarFormatFor(code, value) : undefined;
   try {
-    const text = formatNumber(code, serial);
+    const text =
+      calendar === undefined
+        ? formatNumber(code, value)
+        : formatNumber(calendar, value + DATE_1904_OFFSET);
     return typeof text === 'string' ? text : generalNumber(value);
   } catch {
     return generalNumber(value);
@@ -153,13 +164,79 @@ export function isDateCode(code: string): boolean {
  * point on a calendar, and the two date systems agree on it. Moving one by the
  * 1904 offset turned a 36 hour duration into 35124 hours. A clock format
  * (`h:mm`) has no calendar part either, and drops whole days anyway.
+ *
+ * Reads one section only: `getFormatDateInfo` looks at the first section of
+ * whatever it is given, so a caller with a multi-section code passes the
+ * section it means.
  */
 function isCalendarCode(code: string): boolean {
+  const info = getFormatDateInfo(code);
+  return info.year || info.month || info.day;
+}
+
+/** One `;`-separated section of a format code, split into its condition and the rest. */
+interface FormatSection {
+  /** `[<1]` and the like, verbatim; empty when the section has none. */
+  condition: string;
+  /** Everything else, verbatim: what the section prints. */
+  body: string;
+  /** True for a text section (`@`), which a number never selects. */
+  text: boolean;
+}
+
+function sectionsOf(code: string): FormatSection[] {
+  const sections: FormatSection[] = [{ condition: '', body: '', text: false }];
+  // Tokenized rather than split on `;`, which also turns up inside a quoted
+  // literal ("a;b") and after a backslash.
+  for (const token of tokenize(code)) {
+    const section = sections[sections.length - 1];
+    if (token.type === TOKEN_BREAK) {
+      sections.push({ condition: '', body: '', text: false });
+    } else if (token.type === TOKEN_CONDITION) {
+      section.condition += token.raw;
+    } else {
+      section.body += token.raw;
+      section.text ||= token.type === TOKEN_TEXT;
+    }
+  }
+  return sections;
+}
+
+/**
+ * The format to show a 1904 serial with once it has been shifted, or undefined
+ * when the value is not shown as a calendar date and must not be shifted.
+ *
+ * A format code can hold several sections and the value picks one, by sign or
+ * by a condition: `[<1]h:mm;yyyy-mm-dd` shows the first six hours of a day as
+ * a time and anything later as a date. So the question is not whether the code
+ * has a calendar part but whether the section this value lands in has one, and
+ * the value that decides is the one stored in the file, before any shift.
+ *
+ * Which section that is gets asked of numfmt rather than worked out here: each
+ * section's body is swapped for its own index as a literal, its condition
+ * kept, and the stored value formatted with the result. A value no section
+ * accepts answers with something other than an index and is left alone.
+ *
+ * The section comes back without its condition. The shifted serial is 1462
+ * days on from the value that chose it, and testing the condition a second
+ * time against that would send it to a different section.
+ */
+function calendarFormatFor(code: string, value: number): string | undefined {
   try {
-    const info = getFormatDateInfo(code);
-    return info.year || info.month || info.day;
+    const sections = sectionsOf(code);
+    if (sections.length === 1) {
+      return isCalendarCode(code) ? code : undefined;
+    }
+    const probe = sections
+      .map((section, i) => (section.text ? '@' : `${section.condition}"${i}"`))
+      .join(';');
+    const answer = formatNumber(probe, value);
+    // A negative value can come back with its sign in front of the index.
+    const index = typeof answer === 'string' ? /^-?(\d)$/.exec(answer)?.[1] : undefined;
+    const active = index === undefined ? undefined : sections[Number(index)];
+    return active !== undefined && isCalendarCode(active.body) ? active.body : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
