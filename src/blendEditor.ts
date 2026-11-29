@@ -61,9 +61,9 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
   private readonly offers = new Map<string, View3dOffer>();
   // Exports not yet deleted, by the GLB's path.
   private readonly models = new Map<string, ExportedModel>();
-  // Open documents whose last read found libraries: their geometry can change
-  // without the file itself changing.
-  private readonly withLibraries = new Set<string>();
+  // Open documents whose last read found a path to another file: what they
+  // export can change without the file itself changing.
+  private readonly dependsOnFiles = new Set<string>();
   // Documents with an export under way, and the way to stop it.
   private readonly running = new Map<string, AbortController>();
   private tabListener: vscode.Disposable | undefined;
@@ -121,7 +121,7 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
       dispose: () => {
         session.dispose?.();
         this.offers.delete(key);
-        this.withLibraries.delete(key);
+        this.dependsOnFiles.delete(key);
         this.running.get(key)?.abort();
         // An export whose tab is still open stays until that tab closes.
         void this.collect(key);
@@ -180,11 +180,17 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
 
     // An unchanged file whose export is still on disk is shown again, not exported again.
     //
-    // Unless it draws on libraries. Its size and date say nothing about them:
-    // a mesh edited in the library file changes what this file exports and
-    // leaves this file exactly as it was, so the old model would be shown as
-    // the current one. Such a file is exported afresh on every click.
-    const reusable = !this.withLibraries.has(key);
+    // Unless it draws on other files. Its size and date say nothing about them:
+    // a mesh edited in a library, or an Alembic cache replaced on disk, changes
+    // what this file exports and leaves this file exactly as it was, so the old
+    // model would be shown as the current one. Such a file is exported afresh
+    // on every click.
+    //
+    // The rule is any path at all, not a list of the kinds that matter. Almost
+    // any of them can reach the geometry once modifiers are applied (a font
+    // shapes text, an image drives a displacement), and each kind left off the
+    // list is a stale model waiting for the file that uses it that way.
+    const reusable = !this.dependsOnFiles.has(key);
     for (const model of this.models.values()) {
       if (
         reusable &&
@@ -321,12 +327,13 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
     // is the one that knows.
     const linked = info.libraries.some((library) => library.linked > 0);
     const hasObjects = linked || info.kinds.some((kind) => kind.code === 'OB' && kind.count > 0);
-    // Remembered for the export: a model made from a file that draws on
-    // libraries is never reused (see exportAndOpen).
-    if (info.libraries.length > 0) {
-      this.withLibraries.add(uri.toString());
+    // Remembered for the export: a model made from a file that names any other
+    // file (a library, a cache, an image, a font) is never reused (see
+    // exportAndOpen).
+    if (info.libraries.length > 0 || info.paths.length > 0) {
+      this.dependsOnFiles.add(uri.toString());
     } else {
-      this.withLibraries.delete(uri.toString());
+      this.dependsOnFiles.delete(uri.toString());
     }
     return {
       html: renderBlendHtml(info, {

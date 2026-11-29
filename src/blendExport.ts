@@ -16,7 +16,7 @@
 // Nothing here imports `vscode`, so it is all unit-testable.
 import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
-import { mkdtemp, readdir, rmdir, stat, lstat } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rmdir, stat, lstat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, posix, resolve, win32 } from 'node:path';
 import { clip, printable } from './binary/text';
@@ -535,21 +535,96 @@ export function exportFileName(sourceName: string): string {
   return `${stem === '' || RESERVED_NAME.test(stem) ? 'model' : stem}.glb`;
 }
 
+// The record `prepareExport` leaves in an export folder: which file in it
+// MarkCopy made, and which extension host made it.
+//
+// Cleanup used to work these out. "Made by MarkCopy" was any `.glb`, which took
+// a model the reader had saved beside the export; "abandoned" was any folder a
+// day old, which took the model out from under a tab left open overnight in
+// another window. Both are now read off the record instead of guessed.
+const RECORD_NAME = '.markcopy-export.json';
+const RECORD_MAX_BYTES = 1024;
+
+interface ExportRecord {
+  /** The export's file name, within the folder the record is in. */
+  file: string;
+  /** The process id of the extension host that made it. */
+  pid: number;
+}
+
+/**
+ * The record in `folder`, or undefined when there is none that can be trusted.
+ *
+ * Whatever it says is held to what `prepareExport` could have written: a bare
+ * `.glb` file name, never a path, and a process id that could be one.
+ */
+async function readRecord(folder: string): Promise<ExportRecord | undefined> {
+  try {
+    const path = join(folder, RECORD_NAME);
+    const info = await lstat(path);
+    if (!info.isFile() || info.size > RECORD_MAX_BYTES) {
+      return undefined;
+    }
+    const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
+    if (typeof parsed !== 'object' || parsed === null) {
+      return undefined;
+    }
+    const { file, pid } = parsed as { file?: unknown; pid?: unknown };
+    if (
+      typeof file !== 'string' ||
+      file !== basename(file) ||
+      file !== win32.basename(file) ||
+      !/\.glb$/i.test(file) ||
+      typeof pid !== 'number' ||
+      !Number.isSafeInteger(pid) ||
+      pid <= 0
+    ) {
+      return undefined;
+    }
+    return { file, pid };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether a process with this id is running.
+ *
+ * Signal 0 delivers nothing and fails when there is nobody to deliver to. A
+ * refusal for lack of permission still means somebody is there. An id can be
+ * reissued to an unrelated program once its first owner has gone, and that
+ * reads as running too: the cost is an abandoned export kept until that program
+ * ends, which is the right way round for a check that guards a delete.
+ */
+export function processIsAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 /**
  * Make a folder for one export, and return the path its GLB is to be written to.
  *
  * Each export has a folder of its own so two files with the same name never
  * collide, and so the 3D viewer's list of neighbouring models finds nothing.
  * The folder under the temp directory is made with the checks the video proxy
- * folder gets: not a symlink, not another user's.
+ * folder gets: not a symlink, not another user's. A record of what is about to
+ * be written there, and by which extension host, goes in first.
  */
 export async function prepareExport(
   sourceName: string,
   root: string = exportDir(),
+  owner: number = process.pid,
 ): Promise<string> {
   await ensureProxyDir(root);
   const folder = await mkdtemp(join(root, 'export-'));
-  return join(folder, exportFileName(sourceName));
+  const file = exportFileName(sourceName);
+  const record: ExportRecord = { file, pid: owner };
+  await writeFile(join(folder, RECORD_NAME), JSON.stringify(record), { flag: 'wx', mode: 0o600 });
+  return join(folder, file);
 }
 
 /**
@@ -558,10 +633,11 @@ export async function prepareExport(
  * Refuses a path that is not an export folder's file, so a mistake elsewhere
  * cannot turn this into a way to delete something else.
  *
- * Only the export itself is deleted. The folder is removed with `rmdir`, which
- * fails on one that still holds something, and that is the intent: anything
- * else in there was put there by the reader (a picture saved from the 3D view
- * lands beside the model it was taken of), and it is theirs to keep.
+ * Only the export and its record are deleted. The folder is removed with
+ * `rmdir`, which fails on one that still holds something, and that is the
+ * intent: anything else in there was put there by the reader (a picture saved
+ * from the 3D view lands beside the model it was taken of), and it is theirs to
+ * keep.
  */
 export async function removeExport(file: string, root: string = exportDir()): Promise<void> {
   const folder = dirname(file);
@@ -570,6 +646,7 @@ export async function removeExport(file: string, root: string = exportDir()): Pr
   }
   exportSources.delete(sourceKey(file));
   await removeQuietly(file);
+  await removeQuietly(join(folder, RECORD_NAME));
   await removeIfEmpty(folder);
 }
 
@@ -581,9 +658,9 @@ async function removeIfEmpty(folder: string): Promise<void> {
   }
 }
 
-// How old an export folder has to be before a sweep will take it. Long enough
-// that a model left open overnight keeps its file, short enough that a crashed
-// window's leftovers do not live on the disk for ever.
+// How old an export folder has to be before a sweep will take it. An export
+// whose host has gone is not reclaimed at once: a window that was reloaded has a
+// new host, and may still have the tab that shows the old one's model.
 const STALE_EXPORT_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -594,19 +671,26 @@ const STALE_EXPORT_MS = 24 * 60 * 60 * 1000;
  * was killed or a machine that lost power.
  *
  * It runs at every activation, whether or not a Blender file was ever opened,
- * so it is written to be unable to delete anything but an export:
+ * so it is written to be unable to delete anything but an abandoned export:
  *
  * - The root has to be a real directory of this user's own. `readdir` follows
  *   a symlink or a junction, and a root that is one would have had this walking
  *   and deleting from whatever it pointed at. A linked root ends the sweep.
  * - Only folders named the way `prepareExport` names them are looked at, and
  *   only real ones: a link in that place is left alone, not followed.
- * - From a stale folder, only the models go (`*.glb`), and the folder itself
- *   only if that empties it. Nothing is removed recursively.
+ * - A folder whose record names a host that is still running is left alone
+ *   whatever its age. Looking at a model does not touch its folder, so a tab
+ *   left open for days in another window is exactly as old as an orphan.
+ * - From an abandoned folder a day old, the one file its record names goes,
+ *   then the record, and the folder itself only if that empties it. A second
+ *   model the reader saved beside the first is not named, and stays. Nothing is
+ *   removed recursively, and a folder with no record is not touched beyond
+ *   removing it when it is empty.
  */
 export async function sweepExportDir(
   dir: string = exportDir(),
   now: number = Date.now(),
+  alive: (pid: number) => boolean = processIsAlive,
 ): Promise<void> {
   if (!(await isOwnDirectory(dir))) {
     return; // no folder yet, which is the common case; or not one to touch
@@ -625,28 +709,33 @@ export async function sweepExportDir(
       const full = join(dir, name);
       try {
         const info = await lstat(full);
-        if (info.isDirectory() && now - info.mtimeMs > STALE_EXPORT_MS) {
-          await clearExportFolder(full);
+        if (!info.isDirectory() || now - info.mtimeMs <= STALE_EXPORT_MS) {
+          return;
         }
+        const record = await readRecord(full);
+        if (record === undefined) {
+          // Made, and then nothing: the host died before it wrote the record.
+          await removeIfEmpty(full);
+          return;
+        }
+        if (alive(record.pid)) {
+          return;
+        }
+        const model = join(full, record.file);
+        // A file, and not a link to one that happens to carry the name.
+        if (
+          await lstat(model).then(
+            (found) => found.isFile(),
+            () => false,
+          )
+        ) {
+          await removeQuietly(model);
+        }
+        await removeQuietly(join(full, RECORD_NAME));
+        await removeIfEmpty(full);
       } catch {
         /* raced with another window's own cleanup; it can have it */
       }
     }),
   );
-}
-
-/** Delete the models in a stale export folder, then the folder if nothing else is in it. */
-async function clearExportFolder(folder: string): Promise<void> {
-  for (const name of await readdir(folder)) {
-    if (!name.toLowerCase().endsWith('.glb')) {
-      continue;
-    }
-    const full = join(folder, name);
-    // A file, and not a link to one: unlinking a link is harmless, but there is
-    // no reason for anything but the export itself to be here under that name.
-    if ((await lstat(full)).isFile()) {
-      await removeQuietly(full);
-    }
-  }
-  await removeIfEmpty(folder);
 }

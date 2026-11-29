@@ -320,8 +320,11 @@ start Blender by posting `viewIn3d` in a workspace that has not been trusted.
 - **Cleanup deletes exports and nothing else.** A delete refuses a path that is not directly inside a
   folder `prepareExport` named. The startup sweep runs whether or not a Blender file was ever opened,
   so it makes the same checks on the root before listing it (a root that is a symlink, a junction or
-  another user's ends the sweep), looks only at real folders named like an export, and removes from a
-  stale one only its `.glb` files. No folder is removed recursively: one is removed only once it is
+  another user's ends the sweep) and looks only at real folders named like an export. Each export folder
+  holds a small record of the one file MarkCopy made in it and of the extension host that made it. The
+  sweep leaves a folder alone while that host is still running, whatever its age, and from an abandoned
+  one a day old removes only the file the record names, which must be a bare `.glb` name and never a
+  path. No folder is removed recursively: one is removed only once it is
   empty, so a picture saved beside the model from the 3D view is left where it was put.
 - **Blender is not sandboxed.** MarkCopy does not limit what Blender does while it loads the file. It
   parses the file with its own code (the scene, linked libraries, packed data), which is a larger

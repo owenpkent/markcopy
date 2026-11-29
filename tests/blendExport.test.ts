@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
   blenderCandidates,
   EXPORT_EXPR,
@@ -17,6 +17,7 @@ import {
   findBlender,
   noteExportSource,
   prepareExport,
+  processIsAlive,
   removeExport,
   samePath,
   sweepExportDir,
@@ -569,11 +570,15 @@ describe('export folder', () => {
     await writeFile(file, 'glTF');
     const picture = join(dirname(file), 'a-view.png');
     await writeFile(picture, 'PNG');
+    // A second model saved beside the export is the reader's too.
+    const variant = join(dirname(file), 'my-variant.glb');
+    await writeFile(variant, 'glTF');
 
     await removeExport(file, root);
     await expect(stat(file)).rejects.toThrow();
     expect((await stat(picture)).isFile()).toBe(true);
-    expect(await readdir(dirname(file))).toEqual(['a-view.png']);
+    expect((await stat(variant)).isFile()).toBe(true);
+    expect((await readdir(dirname(file))).sort()).toEqual(['a-view.png', 'my-variant.glb']);
   });
 
   it('is quiet about an export that is already gone', async () => {
@@ -658,6 +663,10 @@ describe('export folder', () => {
 
 describe('sweepExportDir', () => {
   const DAY = 24 * 60 * 60 * 1000;
+  /** The extension host that made an export, for the sweep to find running or gone. */
+  const HOST = 4242;
+  const gone = (): boolean => false;
+  const running = (): boolean => true;
   let root: string;
   let outside: string;
   beforeEach(async () => {
@@ -669,47 +678,127 @@ describe('sweepExportDir', () => {
     await rm(outside, { recursive: true, force: true });
   });
 
-  /** A folder holding a model, dated `ageMs` ago. Named like an export unless told otherwise. */
-  async function folderIn(dir: string, name: string, ageMs: number, now: number): Promise<string> {
-    const folder = join(dir, name);
-    await mkdir(folder);
-    await writeFile(join(folder, 'a.glb'), 'glTF');
-    const when = new Date(now - ageMs);
-    await utimes(folder, when, when);
-    return folder;
-  }
-  /** Date a folder again, after something written into it moved its time. */
+  /** Date a folder, after whatever was written into it moved its time. */
   async function age(folder: string, ageMs: number, now: number): Promise<void> {
     const when = new Date(now - ageMs);
     await utimes(folder, when, when);
   }
+  /** A real export, made the way the provider makes one, dated `ageMs` ago. */
+  async function exported(ageMs: number, now: number, dir: string = root): Promise<string> {
+    const file = await prepareExport('a.blend', dir, HOST);
+    await writeFile(file, 'glTF');
+    await age(dirname(file), ageMs, now);
+    return file;
+  }
+  /** A folder with a model in it and no record of who made it. */
+  async function folderIn(dir: string, name: string, ageMs: number, now: number): Promise<string> {
+    const folder = join(dir, name);
+    await mkdir(folder);
+    await writeFile(join(folder, 'a.glb'), 'glTF');
+    await age(folder, ageMs, now);
+    return folder;
+  }
 
-  it('removes export folders older than a day and keeps newer ones', async () => {
+  it('removes an abandoned export older than a day and keeps a newer one', async () => {
     const now = Date.now();
-    await folderIn(root, 'export-old001', 2 * DAY, now);
-    await folderIn(root, 'export-new001', 60_000, now);
-    await sweepExportDir(root, now);
-    expect(await readdir(root)).toEqual(['export-new001']);
+    const old = await exported(2 * DAY, now);
+    const recent = await exported(60_000, now);
+    await sweepExportDir(root, now, gone);
+    await expect(stat(dirname(old))).rejects.toThrow();
+    expect((await stat(recent)).isFile()).toBe(true);
   });
 
-  it('takes only the model from a stale folder that also holds something the reader saved', async () => {
+  // Looking at a model does not touch its folder. A tab left open for two days
+  // in another window is as old as an orphan, and must not be taken for one.
+  it('keeps an export whose host is still running, however old, and takes an orphan of the same age', async () => {
     const now = Date.now();
-    const old = await folderIn(root, 'export-old002', 3 * DAY, now);
-    await writeFile(join(old, 'a-view.png'), 'PNG');
-    await mkdir(join(old, 'renders'));
-    await writeFile(join(old, 'renders', 'final.png'), 'PNG');
-    await age(old, 3 * DAY, now);
+    const live = await exported(3 * DAY, now);
+    const orphanFile = await prepareExport('b.blend', root, HOST + 1);
+    await writeFile(orphanFile, 'glTF');
+    await age(dirname(orphanFile), 3 * DAY, now);
 
+    await sweepExportDir(root, now, (pid) => pid === HOST);
+    expect((await stat(live)).isFile()).toBe(true);
+    await expect(stat(dirname(orphanFile))).rejects.toThrow();
+  });
+
+  it('asks about the host by its real process id when told nothing else', async () => {
+    const now = Date.now();
+    // This test process is certainly running.
+    const mine = await prepareExport('a.blend', root, process.pid);
+    await writeFile(mine, 'glTF');
+    await age(dirname(mine), 3 * DAY, now);
     await sweepExportDir(root, now);
-    expect((await readdir(old)).sort()).toEqual(['a-view.png', 'renders']);
-    expect(await readdir(join(old, 'renders'))).toEqual(['final.png']);
+    expect((await stat(mine)).isFile()).toBe(true);
+    expect(processIsAlive(process.pid)).toBe(true);
+  });
+
+  // Only the file the record names was made by MarkCopy. A second model saved
+  // beside it is the reader's, whatever its extension.
+  it('takes only the export from an abandoned folder, and leaves what the reader saved there', async () => {
+    const now = Date.now();
+    const file = await exported(3 * DAY, now);
+    const folder = dirname(file);
+    await writeFile(join(folder, 'my-variant.glb'), 'glTF');
+    await writeFile(join(folder, 'a-view.png'), 'PNG');
+    await mkdir(join(folder, 'renders'));
+    await writeFile(join(folder, 'renders', 'final.png'), 'PNG');
+    await age(folder, 3 * DAY, now);
+
+    await sweepExportDir(root, now, gone);
+    expect((await readdir(folder)).sort()).toEqual(['a-view.png', 'my-variant.glb', 'renders']);
+    expect(await readdir(join(folder, 'renders'))).toEqual(['final.png']);
+  });
+
+  it('deletes nothing from a folder that has no record of what MarkCopy made in it', async () => {
+    const now = Date.now();
+    const unknown = await folderIn(root, 'export-norecord', 3 * DAY, now);
+    await mkdir(join(root, 'export-empty001'));
+    await age(join(root, 'export-empty001'), 3 * DAY, now);
+
+    await sweepExportDir(root, now, gone);
+    expect(await readdir(unknown)).toEqual(['a.glb']);
+    // An empty one is a folder made just before its host died: that goes.
+    expect(await readdir(root)).toEqual(['export-norecord']);
+  });
+
+  it('does not act on a record that names a path, another kind of file, or no host', async () => {
+    const now = Date.now();
+    const victim = join(outside, 'precious.glb');
+    await writeFile(victim, 'keep me');
+    const records = [
+      { file: join('..', '..', basename(outside), 'precious.glb'), pid: HOST },
+      { file: '..\\precious.glb', pid: HOST },
+      { file: 'notes.txt', pid: HOST },
+      { file: 'a.glb', pid: 0 },
+      { file: 'a.glb', pid: '4242' },
+      'not an object',
+    ];
+    const folders: string[] = [];
+    for (const [i, record] of records.entries()) {
+      const folder = await folderIn(root, `export-bad${i}`, 0, now);
+      await writeFile(join(folder, 'notes.txt'), 'notes');
+      await writeFile(join(folder, '.markcopy-export.json'), JSON.stringify(record));
+      await age(folder, 3 * DAY, now);
+      folders.push(folder);
+    }
+
+    await sweepExportDir(root, now, gone);
+    expect((await stat(victim)).isFile()).toBe(true);
+    for (const folder of folders) {
+      expect((await readdir(folder)).sort()).toEqual([
+        '.markcopy-export.json',
+        'a.glb',
+        'notes.txt',
+      ]);
+    }
   });
 
   it('leaves alone anything in the root that is not named like an export', async () => {
     const now = Date.now();
     const notes = await folderIn(root, 'notes', 3 * DAY, now);
     await writeFile(join(root, 'export-file01'), 'a file, not a folder');
-    await sweepExportDir(root, now);
+    await sweepExportDir(root, now, gone);
     expect(await readdir(notes)).toEqual(['a.glb']);
     expect((await readdir(root)).sort()).toEqual(['export-file01', 'notes']);
   });
@@ -720,26 +809,28 @@ describe('sweepExportDir', () => {
     const now = Date.now();
     const target = join(outside, 'documents');
     await mkdir(target);
-    const kept = await folderIn(target, 'export-old003', 3 * DAY, now);
+    const kept = await exported(3 * DAY, now, target);
     await rm(root, { recursive: true, force: true });
     // A junction on Windows, which needs no privilege; a symlink elsewhere.
     await symlink(target, root, 'junction');
 
-    await sweepExportDir(root, now);
-    expect(await readdir(kept)).toEqual(['a.glb']);
+    await sweepExportDir(root, now, gone);
+    expect((await stat(kept)).isFile()).toBe(true);
   });
 
   it('does not follow a link that sits where an export folder would', async () => {
     const now = Date.now();
-    const target = await folderIn(outside, 'export-real01', 3 * DAY, now);
-    await symlink(target, join(root, 'export-link01'), 'junction');
+    const kept = await exported(3 * DAY, now, outside);
+    await symlink(dirname(kept), join(root, 'export-link01'), 'junction');
 
-    await sweepExportDir(root, now);
-    expect(await readdir(target)).toEqual(['a.glb']);
+    await sweepExportDir(root, now, gone);
+    expect((await stat(kept)).isFile()).toBe(true);
     expect(await readdir(root)).toEqual(['export-link01']);
   });
 
   it('does nothing when there is no folder yet', async () => {
-    await expect(sweepExportDir(join(root, 'absent'))).resolves.toBeUndefined();
+    await expect(
+      sweepExportDir(join(root, 'absent'), Date.now(), running),
+    ).resolves.toBeUndefined();
   });
 });

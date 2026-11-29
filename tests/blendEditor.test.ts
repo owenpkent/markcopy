@@ -691,6 +691,24 @@ describe('View in 3D', () => {
       expect(second[1]).not.toBe(first[1]);
     });
 
+    // A cache file (an Alembic mesh, say) is named by path and has no library.
+    // Replacing it on disk changes the export just the same.
+    it('exports a file that names any other file afresh every time, not only one with a library', async () => {
+      const page = await openPage(
+        'click-cache.blend',
+        buildBlend({
+          blocks: [
+            { code: 'OB', name: 'Cube' },
+            { code: 'IM', name: 'Driver', path: '//textures/height.png' },
+          ],
+        }),
+      );
+      expect(page.html()).toContain('height.png');
+      await page.post({ type: 'viewIn3d' });
+      await page.post({ type: 'viewIn3d' });
+      expect(blender.exportGlb).toHaveBeenCalledTimes(2);
+    });
+
     it('exports again when the file has changed', async () => {
       const page = await openPage('click-changed.blend');
       await page.post({ type: 'viewIn3d' });
