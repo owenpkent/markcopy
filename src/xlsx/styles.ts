@@ -13,7 +13,7 @@
 //    anything from 164 up is custom, meaning whatever that file says it means. So
 //    ids here only ever resolve to a format *code*, and the code decides.
 import { attr, intAttr, walkXml } from '../ooxml/xml';
-import { format as formatNumber, isDateFormat } from 'numfmt';
+import { format as formatNumber, getFormatDateInfo, isDateFormat } from 'numfmt';
 
 /** The builtin number formats a file may reference without declaring. */
 const BUILTIN_FORMATS: Record<number, string> = {
@@ -127,7 +127,7 @@ export function formatValue(value: number, code: string, date1904: boolean): str
   // 1900-02-29 is real data in a 1900-system file (Excel wrote it, and serial 60
   // means that day to every reader of the file), so a preview reproduces it
   // rather than silently correcting the value by a day.
-  const serial = date1904 && isDateCode(code) ? value + DATE_1904_OFFSET : value;
+  const serial = date1904 && isCalendarCode(code) ? value + DATE_1904_OFFSET : value;
   try {
     const text = formatNumber(code, serial);
     return typeof text === 'string' ? text : generalNumber(value);
@@ -140,6 +140,24 @@ export function formatValue(value: number, code: string, date1904: boolean): str
 export function isDateCode(code: string): boolean {
   try {
     return isDateFormat(code);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a format code shows a calendar date: a year, a month or a day.
+ *
+ * Narrower than `isDateCode` on purpose. numfmt counts an elapsed format such
+ * as `[h]:mm:ss` as a date format, but its value is a length of time, not a
+ * point on a calendar, and the two date systems agree on it. Moving one by the
+ * 1904 offset turned a 36 hour duration into 35124 hours. A clock format
+ * (`h:mm`) has no calendar part either, and drops whole days anyway.
+ */
+function isCalendarCode(code: string): boolean {
+  try {
+    const info = getFormatDateInfo(code);
+    return info.year || info.month || info.day;
   } catch {
     return false;
   }

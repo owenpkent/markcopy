@@ -4,6 +4,11 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- **A spreadsheet whose cells leave out their position no longer drifts to the right.** A `<c>` with no `r` attribute sits one past the cell before it, and the sheet reader kept that count running across rows, so the second row began where the first ended and each later row moved further right. The count now starts again with every row. (#307)
+- **A duration in a 1904-date workbook is no longer shifted by four years.** The 1904 offset was added to every value under a format numfmt calls a date format, and that includes elapsed formats, so 36 hours under `[h]:mm:ss` displayed as `35124:00:00`. The offset now applies only to a format that shows a year, a month or a day. (#311)
+
 ### Planned
 
 - PlantUML support.

@@ -69,6 +69,22 @@ describe('cell values', () => {
     expect(cells(html)[0]).toEqual(['1', '2', '3']);
   });
 
+  it('starts each row of cells with no r attribute back at the first column', () => {
+    const html = render(
+      sheetData([
+        row(1, '<c><v>1</v></c><c><v>2</v></c><c><v>3</v></c>'),
+        row(2, '<c><v>4</v></c><c><v>5</v></c>'),
+        // A row that names its first cell and leaves the next one implicit.
+        row(3, '<c r="B3"><v>6</v></c><c><v>7</v></c>'),
+      ]),
+    );
+    expect(cells(html)).toEqual([
+      ['1', '2', '3'],
+      ['4', '5', ''],
+      ['', '6', '7'],
+    ]);
+  });
+
   it('escapes cell text rather than letting it become markup', () => {
     const html = render(
       sheetData([
@@ -133,6 +149,22 @@ describe('number formats', () => {
       date1904: true,
     });
     expect(cells(money)[0]).toEqual(['100.00']);
+  });
+
+  it('leaves a duration alone in a 1904 workbook: it is a length of time, not a date', () => {
+    const in1904 = (code: string, value: string): string[] =>
+      cells(
+        render(sheetData([row(1, `<c r="A1" s="0"><v>${value}</v></c>`)]), {
+          numFmts: [{ id: 164, code }],
+          cellXfs: [164],
+          date1904: true,
+        }),
+      )[0];
+    expect(in1904('[h]:mm:ss', '1.5')).toEqual(['36:00:00']);
+    expect(in1904('[m]:ss', '0.5')).toEqual(['720:00']);
+    expect(in1904('h:mm', '0.25')).toEqual(['6:00']);
+    // A format with a calendar part still shifts, time of day and all.
+    expect(in1904('yyyy-mm-dd h:mm', '0.25')).toEqual(['1904-01-01 6:00']);
   });
 
   it('falls back to the raw number when a format code is malformed', () => {
