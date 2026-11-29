@@ -200,6 +200,18 @@ describe('a table whose columns do not match its cells', () => {
     expect(String(warn.mock.calls[0][0])).toContain('3 <col>');
   });
 
+  it('skips a copied fragment with no <col> elements, silently', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    document.body.innerHTML = renderCsvHtml('a,b,c\n1,2,3').html;
+    // A selection copied as Markdown keeps the table markup, not its colgroup.
+    document.querySelector('colgroup')?.remove();
+    enhanceCsvTables(document.body);
+    const table = document.querySelector('table.mc-csv') as HTMLTableElement;
+    expect(table.querySelectorAll('.mc-csv-grip').length).toBe(0);
+    expect(table.dataset.mcResize).toBeUndefined();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('says nothing for a table that matches', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const { table } = grid();

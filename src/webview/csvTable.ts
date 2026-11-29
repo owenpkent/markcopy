@@ -44,9 +44,14 @@ function gripRow(table: HTMLTableElement): HTMLTableRowElement | undefined {
 function setupColumnResize(table: HTMLTableElement): void {
   const cols = columnsOf(table);
   const row = gripRow(table);
+  if (cols.length === 0) {
+    // A table with no <col> at all is a fragment (a selection copied as Markdown
+    // keeps the table markup but not its <colgroup>), not a renderer fault.
+    return;
+  }
   if (!row || cols.length !== row.cells.length) {
     // The renderer emits one <col> per cell including the row-number gutter. If
-    // they ever disagree, the width math below would shear, so leave the table
+    // a colgroup is there and they disagree, the width math below would shear, so leave the table
     // unresizable. That is a renderer bug, not something the reader did, so say
     // so where a bug report can find it: a console warning (the webview's
     // developer tools) and an attribute on the table, rather than a popup.
