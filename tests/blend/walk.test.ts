@@ -8,12 +8,15 @@ import {
   BlockWalker,
   KEEP_ID,
   MAX_KEPT,
+  KEEP_SCENE,
   MAX_KEPT_PER_CODE,
+  MAX_LIBRARY_REFS,
   MAX_SCENES,
   NEWER_LAYOUT,
   NOT_BLEND,
 } from '../../src/blend/walk';
-import { buildBlend, filler, type BlendLayout, type BlendSpec } from './fixture';
+import { TOO_BIG } from '../../src/pkg/decompress';
+import { buildBlend, filler, zstdBlend, type BlendLayout, type BlendSpec } from './fixture';
 
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
 
@@ -406,5 +409,106 @@ describe('BlockWalker: caps', () => {
     expect(walker.thumbnail?.length).toBe(8 + 16);
     expect(walker.global?.length).toBeGreaterThan(10);
     expect(walker.ended).toBe(true);
+  });
+});
+
+describe('BlockWalker: the end of the bytes', () => {
+  const blocks = [{ code: 'OB', name: 'First' }];
+
+  it('takes a bare eight-byte ENDB as the end only once told the bytes are over', () => {
+    const walker = walkWhole(buildBlend({ blocks, shortEnd: true }));
+    expect(walker.ended).toBe(false);
+    walker.finish();
+    expect(walker.ended).toBe(true);
+    expect(walker.blocks).toBe(3);
+  });
+
+  it('finds it however the bytes arrive', () => {
+    const next = random(11);
+    const walker = walkPieces(buildBlend({ blocks, shortEnd: true }), next);
+    walker.finish();
+    expect(walker.ended).toBe(true);
+  });
+
+  it('does not take a header that is merely cut short for the end', () => {
+    const whole = buildBlend({ blocks, end: false });
+    const walker = walkWhole(whole);
+    walker.finish();
+    expect(walker.ended).toBe(false);
+    const half = walkWhole(buildBlend({ blocks, shortEnd: true }).subarray(0, -4));
+    half.finish();
+    expect(half.ended).toBe(false);
+  });
+
+  it('ignores finish once the walk is over', () => {
+    const walker = walkWhole(buildBlend({ blocks }));
+    const before = summary(walker);
+    walker.finish();
+    expect(summary(walker)).toEqual(before);
+  });
+});
+
+describe('BlockWalker: saved-from-library blocks and scenes', () => {
+  it('keeps the library address and counts the blocks that name it', () => {
+    const walker = walkWhole(
+      buildBlend({
+        blocks: [
+          { code: 'LI', path: '//a.blend', address: 0xabc0n },
+          { code: 'OB', name: 'One', lib: 0xabc0n },
+          { code: 'OB', name: 'Two', lib: 0xabc0n },
+        ],
+      }),
+    );
+    expect(walker.ids[0].address).toBe(0xabc0n);
+    expect(walker.libraryRefs.get(0xabc0n)).toBe(2);
+  });
+
+  it('follows no more than MAX_LIBRARY_REFS distinct libraries', () => {
+    const blocks = Array.from({ length: MAX_LIBRARY_REFS + 10 }, (_, i) => ({
+      code: 'MA',
+      lib: BigInt(i + 1),
+    }));
+    const walker = walkWhole(buildBlend({ blocks }));
+    expect(walker.libraryRefs.size).toBe(MAX_LIBRARY_REFS);
+  });
+
+  it('keeps more of the first MAX_SCENES scenes than of any other block', () => {
+    const blocks = Array.from({ length: MAX_SCENES + 2 }, () => ({ code: 'SC', padding: 6000 }));
+    const walker = walkWhole(buildBlend({ blocks }));
+    const scenes = walker.ids.filter((k) => k.code === 'SC');
+    expect(scenes).toHaveLength(MAX_SCENES + 2);
+    expect(scenes[0].data.length).toBe(KEEP_SCENE);
+    expect(scenes[MAX_SCENES].data.length).toBe(KEEP_ID);
+  });
+});
+
+describe('unpackBlend: a Zstandard file over its budget', () => {
+  // Two frames of 64 unpacked bytes, each saying so in its header, and a budget of 96.
+  const bytes = buildBlend({ blocks: [{ code: 'OB', name: 'Cube' }], end: false }).subarray(0, 128);
+  const packed = zstdBlend(bytes, { frameSize: 64, declareSize: true });
+
+  it('hands over the frames that fit, and stops before the one that does not', async () => {
+    const walker = new BlockWalker();
+    const result = await unpackBlend(bytesSource(packed), walker, 96);
+    expect(result.compression).toBe('zstd');
+    expect(result.unpacked).toBe(64);
+    expect(result.problem).toBe(TOO_BIG);
+    expect(walker.header?.fileVersion).toBe(405);
+    expect(walker.blocks).toBe(1);
+  });
+
+  it('reads the whole file when the budget allows', async () => {
+    const walker = new BlockWalker();
+    const result = await unpackBlend(bytesSource(packed), walker, 128);
+    expect(result.unpacked).toBe(128);
+    expect(result.problem).toBeUndefined();
+  });
+
+  it('stops at the budget when the frames do not say how big they are', async () => {
+    const walker = new BlockWalker();
+    const plainFrames = zstdBlend(bytes, { frameSize: 64 });
+    const result = await unpackBlend(bytesSource(plainFrames), walker, 96);
+    expect(result.problem).toBe(TOO_BIG);
+    expect(walker.header).toBeDefined();
   });
 });

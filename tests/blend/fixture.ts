@@ -74,6 +74,12 @@ export interface BlockSpec {
   padding?: number;
   /** The length the block header states, when it should not be the payload's. */
   declaredLength?: number;
+  /** The address the block header says it was written from, which a linked block's `lib` names. */
+  address?: bigint;
+  /** The address of the library this data-block came from, written into its ID. */
+  lib?: bigint;
+  /** For a scene: its frame range, written into its render settings. */
+  frames?: [start: number, end: number];
 }
 
 export interface ThumbnailSpec {
@@ -112,6 +118,8 @@ export interface BlendSpec {
   dnaPadding?: number;
   /** False leaves ENDB out. */
   end?: boolean;
+  /** Write the end marker as old files do: "ENDB" and a four-byte length, eight bytes in all. */
+  shortEnd?: boolean;
   /** Keep only this many bytes of the file. */
   truncateAt?: number;
   /** Change the finished bytes. */
@@ -176,6 +184,19 @@ export function defaultStructs(layout: BlendLayout, names: FieldNames): StructDe
         ['void', '(*func)()'],
       ],
     },
+    // The render settings sit well past the start of a scene, as they do in a real one.
+    {
+      type: 'Scene',
+      fields: [id, ['char', '_pad[2200]'], ['RenderData', 'r']],
+    },
+    {
+      type: 'RenderData',
+      fields: [
+        ['int', 'cfra'],
+        ['int', 'sfra'],
+        ['int', 'efra'],
+      ],
+    },
     { type: 'Object', fields: [id, ['void', '*data']] },
     { type: 'Material', fields: [id] },
     { type: 'Library', fields: libraryFields },
@@ -185,6 +206,7 @@ export function defaultStructs(layout: BlendLayout, names: FieldNames): StructDe
 
 const STRUCT_FOR_CODE = new Map<string, string>([
   ['OB', 'Object'],
+  ['SC', 'Scene'],
   ['ME', 'Mesh'],
   ['LI', 'Library'],
   ['IM', 'Image'],
@@ -423,16 +445,18 @@ export function buildBlend(spec: BlendSpec = {}): Uint8Array {
     sdna: number,
     payload: Uint8Array,
     declared: number = payload.length,
+    address?: bigint,
   ): void => {
     const head = new Uint8Array(4);
     head.set(encoder.encode(code).subarray(0, 4));
     old += 0x40;
+    const at = address ?? BigInt(old);
     if (layout === 'large') {
-      out.raw(head).i32(sdna).u64(BigInt(old)).i64(BigInt(declared)).i64(1n);
+      out.raw(head).i32(sdna).u64(at).i64(BigInt(declared)).i64(1n);
     } else if (layout === 'legacy64') {
-      out.raw(head).i32(declared).u64(BigInt(old)).i32(sdna).i32(1);
+      out.raw(head).i32(declared).u64(at).i32(sdna).i32(1);
     } else {
-      out.raw(head).i32(declared).u32(old).i32(sdna).i32(1);
+      out.raw(head).i32(declared).u32(Number(at)).i32(sdna).i32(1);
     }
     out.raw(payload);
   };
@@ -513,10 +537,28 @@ export function buildBlend(spec: BlendSpec = {}): Uint8Array {
       for (const [key, value] of Object.entries(spec1.values ?? {})) {
         setField(payload, struct, key, value);
       }
+      if (spec1.lib !== undefined) {
+        const lib = laid.get('ID')!.fields.find((f) => f.name === 'lib')!;
+        const view = new DataView(payload.buffer);
+        if (pointerSize === 8) {
+          view.setBigUint64(lib.offset, spec1.lib, true);
+        } else {
+          view.setUint32(lib.offset, Number(spec1.lib), true);
+        }
+      }
+      if (spec1.frames) {
+        const render = struct.fields.find((f) => f.name === 'r')!;
+        const inner = laid.get(render.type)!;
+        const at = (name: string): number =>
+          render.offset + inner.fields.find((f) => f.name === name)!.offset;
+        const view = new DataView(payload.buffer);
+        view.setInt32(at('sfra'), spec1.frames[0], true);
+        view.setInt32(at('efra'), spec1.frames[1], true);
+      }
     }
     const sdna = struct ? indexOf(structName) : 0;
     if (isData) {
-      block(`${spec1.code}\0\0`, sdna, payload, spec1.declaredLength);
+      block(`${spec1.code}\0\0`, sdna, payload, spec1.declaredLength, spec1.address);
       for (let i = 0; i < (spec1.linked ?? 0); i++) {
         dataBlock('ID', 0, new Uint8Array(8));
       }
@@ -531,7 +573,11 @@ export function buildBlend(spec: BlendSpec = {}): Uint8Array {
     block('DNA1', 0, padded);
   }
   if (spec.end !== false) {
-    block('ENDB', 0, new Uint8Array(0));
+    if (spec.shortEnd) {
+      out.text('ENDB').i32(0);
+    } else {
+      block('ENDB', 0, new Uint8Array(0));
+    }
   }
   let bytes = out.bytes();
   if (spec.truncateAt !== undefined) {
@@ -559,6 +605,8 @@ export interface ZstdOptions {
   frameSize?: number;
   /** Append a skippable frame at the end, as Blender does so it can seek in the file. */
   seekTable?: boolean;
+  /** Write each frame's unpacked size in its header, as a single-segment frame does. */
+  declareSize?: boolean;
 }
 
 const MAX_RAW_BLOCK = 128 * 1024;
@@ -576,7 +624,11 @@ export function zstdBlend(bytes: Uint8Array, options: ZstdOptions = {}): Uint8Ar
   do {
     const piece = bytes.subarray(from, from + frameSize);
     const before = out.length;
-    out.raw(Uint8Array.of(0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x58));
+    if (options.declareSize) {
+      out.raw(Uint8Array.of(0x28, 0xb5, 0x2f, 0xfd, 0xa0)).u32(piece.length);
+    } else {
+      out.raw(Uint8Array.of(0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x58));
+    }
     let at = 0;
     do {
       const take = piece.subarray(at, at + MAX_RAW_BLOCK);

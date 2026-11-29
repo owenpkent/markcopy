@@ -78,3 +78,12 @@ kw59="__proto__\x00"
 kw60="constructor\x00"
 kw61="toString\x00"
 kw62="hasOwnProperty\x00"
+
+# the scene a render-info block summarizes, the pointer to the library a block came from,
+# and the bare eight-byte end marker of old files
+kw63="Scene\x00"
+kw64="r\x00"
+kw65="sfra\x00"
+kw66="efra\x00"
+kw67="*lib\x00"
+kw68="ENDB\x00\x00\x00\x00"
