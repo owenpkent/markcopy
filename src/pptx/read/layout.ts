@@ -28,7 +28,7 @@ export interface PlaceholderRef {
   type?: string;
 }
 
-/** title/ctrTitle placeholders use the master's titleStyle; any other placeholder uses bodyStyle; a non-placeholder shape uses otherStyle. */
+/** title/ctrTitle placeholders use the master's titleStyle; a content placeholder uses bodyStyle; a non-placeholder shape, and the footer, date, header and slide number placeholders, use otherStyle. */
 export type TextStyleKind = 'title' | 'body' | 'other';
 
 interface PlaceholderShape {

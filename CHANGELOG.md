@@ -4,6 +4,10 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- **A deck's footer, date, slide number and subtitle no longer render as bulleted lists.** The PowerPoint reader gave every placeholder that was not a title the body default, bullets on, and looked for `<a:buNone/>` only on the paragraph itself. A subtitle's `<a:buNone/>` sits on its layout, and a footer never states one at all. Whether a paragraph is a list item is now resolved through the same chain as its size and colour (the shape, the layout and master placeholders, the master's text styles), and the footer, date, header and slide number placeholders take the master's other-text style and do not bullet by default. A body paragraph in a template whose master turns bullets off is no longer bulleted either. (#310)
+
 ### Planned
 
 - PlantUML support.

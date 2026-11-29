@@ -276,6 +276,87 @@ describe('bullets', () => {
     expect(html).toContain('<li>One</li>');
     expect(html).toContain('<p>Plain line</p>');
   });
+
+  // What a real master says: body text bullets at every level.
+  const BULLETED_BODY =
+    '<p:bodyStyle><a:lvl1pPr><a:buChar char="&#8226;"/></a:lvl1pPr></p:bodyStyle>';
+  const plain = (ph: { type?: string; idx?: number }, text: string, y: number): string =>
+    spShape({
+      ph,
+      xfrm: xfrmXml(0, y, 6000000, 400000),
+      txBody: txBodyXml(paraXml({ runs: runXml(text) })), // says nothing about bullets
+    });
+
+  it('does not bullet the footer, date or slide number: they are furniture, not body text', () => {
+    const spTree =
+      plain({ type: 'ftr', idx: 11 }, 'Footer text', 0) +
+      plain({ type: 'dt', idx: 10 }, '1 June', 500000) +
+      plain({ type: 'sldNum', idx: 12 }, '7', 1000000);
+    const html = renderDeckHtml(
+      buildPptx({ slides: [{ spTree }], masterTxStyles: BULLETED_BODY }),
+    ).html;
+    expect(html).toContain('Footer text');
+    expect(html).toContain('1 June');
+    expect(html).not.toContain('<li>');
+  });
+
+  it("takes a subtitle's <a:buNone/> from its layout placeholder", () => {
+    const layoutSubtitle = spShape({
+      ph: { type: 'subTitle', idx: 1 },
+      xfrm: xfrmXml(0, 0, 6000000, 1000000),
+      txBody: txBodyXml(paraXml({}), '<a:lvl1pPr><a:buNone/></a:lvl1pPr>'),
+    });
+    const html = renderDeckHtml(
+      buildPptx({
+        slides: [{ spTree: plain({ type: 'subTitle', idx: 1 }, 'A subtitle', 0) }],
+        layoutPlaceholders: layoutSubtitle,
+        masterTxStyles: BULLETED_BODY,
+      }),
+    ).html;
+    expect(html).toContain('A subtitle');
+    expect(html).not.toContain('<li>');
+  });
+
+  it('does not bullet a subtitle when nothing in the deck says either way', () => {
+    const html = renderDeckHtml(
+      buildPptx({ slides: [{ spTree: plain({ type: 'subTitle', idx: 1 }, 'A subtitle', 0) }] }),
+    ).html;
+    expect(html).toContain('A subtitle');
+    expect(html).not.toContain('<li>');
+  });
+
+  it('follows the master for a body paragraph that does not say: bulleted, numbered or neither', () => {
+    const body = plain({ type: 'body', idx: 1 }, 'Body line', 0);
+    const withMaster = (lvl1: string): string =>
+      renderDeckHtml(
+        buildPptx({
+          slides: [{ spTree: body }],
+          masterTxStyles: `<p:bodyStyle><a:lvl1pPr>${lvl1}</a:lvl1pPr></p:bodyStyle>`,
+        }),
+      ).html;
+    expect(withMaster('<a:buChar char="&#8226;"/>')).toContain('<li>Body line</li>');
+    expect(withMaster('<a:buAutoNum type="arabicPeriod"/>')).toContain('<ol class=');
+    expect(withMaster('<a:buNone/>')).not.toContain('<li>');
+    // And still bullets by default when the master is silent too.
+    expect(renderDeckHtml(buildPptx({ slides: [{ spTree: body }] })).html).toContain(
+      '<li>Body line</li>',
+    );
+  });
+
+  it("lets a paragraph's own <a:pPr> outrank the master", () => {
+    const body = spShape({
+      ph: { type: 'body', idx: 1 },
+      xfrm: xfrmXml(0, 0, 6000000, 3000000),
+      txBody: txBodyXml(paraXml({ bullet: 'char', runs: runXml('Own bullet') })),
+    });
+    const html = renderDeckHtml(
+      buildPptx({
+        slides: [{ spTree: body }],
+        masterTxStyles: '<p:bodyStyle><a:lvl1pPr><a:buNone/></a:lvl1pPr></p:bodyStyle>',
+      }),
+    ).html;
+    expect(html).toContain('<li>Own bullet</li>');
+  });
 });
 
 describe('tables', () => {
