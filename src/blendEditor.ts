@@ -367,7 +367,7 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
         let pending: PendingExport | undefined;
         const published = new Set<string>();
         try {
-          pending = await prepareExport(sourcePath, await this.scope());
+          pending = await prepareExport(sourcePath, await this.scope(), exportDir());
           published.add(pending.model);
           this.publishing.add(pending.model);
           await exportGlb({
@@ -382,12 +382,12 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
           const { size } = await stat(pending.incoming);
           const problem = modelSizeProblem(basename(pending.model), size, 'GLB');
           if (problem !== undefined) {
-            await discardExport(pending);
+            await discardExport(pending, exportDir());
             return problem;
           }
           // Not while the delete command runs: it could not know of this model.
           await this.cleaning;
-          const model = await acceptExport(pending, undefined, controller.signal);
+          const model = await acceptExport(pending, exportDir(), controller.signal);
           pending = undefined;
           // It may be a different name, when a file of the reader's was in the way.
           if (!published.has(model)) {
@@ -398,7 +398,7 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
           return undefined;
         } catch (err) {
           if (pending !== undefined) {
-            await discardExport(pending);
+            await discardExport(pending, exportDir());
           }
           if (err instanceof ExportCancelled) {
             return undefined;

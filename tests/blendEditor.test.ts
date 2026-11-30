@@ -1185,9 +1185,9 @@ describe('deleteBlenderExports', () => {
 
   /** An export made the way the page makes one. */
   async function exported(name: string): Promise<string> {
-    const pending = await prepareExport(join(dir, name), SCOPE);
+    const pending = await prepareExport(join(dir, name), SCOPE, blender.root);
     writeFileSync(pending.incoming, 'glTF');
-    await acceptExport(pending);
+    await acceptExport(pending, blender.root);
     return pending.model;
   }
   const tabFor = async (path: string, viewType = 'markcopy.stlPreview') => {

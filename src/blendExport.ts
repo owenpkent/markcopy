@@ -621,7 +621,9 @@ function parsePrint(value: { size?: unknown; mtimeMs?: unknown; ino?: unknown })
  * more than `max` bytes is refused however large the file was when last seen.
  */
 async function readBoundedFile(path: string, max: number): Promise<string> {
-  const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  // The mode is ignored without O_CREAT (nothing is created here); it states
+  // that any file this call could ever make would be owner-only.
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0), 0o600);
   try {
     const info = await handle.stat();
     if (!info.isFile() || info.size > max) {
@@ -719,7 +721,7 @@ export interface PendingExport {
 export async function prepareExport(
   source: string,
   scope: string,
-  root: string = exportDir(),
+  root: string,
 ): Promise<PendingExport> {
   if (!SCOPE.test(scope)) {
     throw new Error('MarkCopy has no name for this window to keep its exports under.');
@@ -860,7 +862,7 @@ async function publishTarget(folder: string, model: string, base: string): Promi
  */
 export async function acceptExport(
   pending: PendingExport,
-  root: string = exportDir(),
+  root: string,
   signal?: AbortSignal,
 ): Promise<string> {
   const folder = exportFolderOf(pending.incoming, root);
@@ -1011,10 +1013,7 @@ async function pointRecord(
  * touched, since a tab may be showing it, and neither is the record, which
  * `exportSource` still reads.
  */
-export async function discardExport(
-  pending: PendingExport,
-  root: string = exportDir(),
-): Promise<void> {
+export async function discardExport(pending: PendingExport, root: string): Promise<void> {
   if (isPending(pending, root)) {
     await removeModel(pending.incoming);
   }
@@ -1030,10 +1029,7 @@ export async function discardExport(
  * Read from the export's record on disk, so the answer is the same in a window
  * that has been reloaded since the export, and in one that never made it.
  */
-export async function exportSource(
-  file: string,
-  root: string = exportDir(),
-): Promise<string | undefined> {
+export async function exportSource(file: string, root: string): Promise<string | undefined> {
   const folder = exportFolderOf(file, root);
   if (folder === undefined) {
     return undefined;
@@ -1048,7 +1044,7 @@ export async function exportSource(
  * Whether `file` is inside a folder MarkCopy keeps exports in: the root's scope
  * folders and what is in them. A path comparison only; nothing is read.
  */
-export function isExportFolder(folder: string, root: string = exportDir()): boolean {
+export function isExportFolder(folder: string, root: string): boolean {
   return exportFolderOf(join(folder, 'x'), root) !== undefined;
 }
 
@@ -1188,7 +1184,7 @@ async function deleteExportFolder(
  *   at its path. Nothing is removed recursively.
  */
 export async function deleteExports(
-  root: string = exportDir(),
+  root: string,
   keep: (file: string) => boolean = () => false,
 ): Promise<DeleteResult> {
   const result: DeleteResult = { deleted: 0, bytes: 0, kept: 0, changed: 0, unrecorded: 0 };

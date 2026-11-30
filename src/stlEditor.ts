@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { openInDefaultApp, revealInOs } from './revealInOs';
 import { getNonce } from './previewShell';
 import { applyMarkcopySetting } from './settingsScope';
-import { exportSource, isExportFolder, isIncomingExport } from './blendExport';
+import { exportDir, exportSource, isExportFolder, isIncomingExport } from './blendExport';
 import { basename, saveFrame } from './videoEditor';
 import { parseStlMessage } from './messages/stl';
 import { isStlSetting } from './messages/settings';
@@ -139,7 +139,9 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
           // exported from a Blender file: that one sits in a temporary folder,
           // so the place offered is beside the .blend it came from.
           const source =
-            document.uri.scheme === 'file' ? await exportSource(document.uri.fsPath) : undefined;
+            document.uri.scheme === 'file'
+              ? await exportSource(document.uri.fsPath, exportDir())
+              : undefined;
           await saveFrame(
             source === undefined ? document.uri : vscode.Uri.file(source),
             msg.name,
@@ -745,7 +747,7 @@ async function findSiblings(uri: vscode.Uri): Promise<Array<[string, vscode.Uri]
     }
     // Only in a folder MarkCopy exports into: a reader's own file with such a
     // name, anywhere else, is a model like any other.
-    const exporting = folder.scheme === 'file' && isExportFolder(folder.fsPath);
+    const exporting = folder.scheme === 'file' && isExportFolder(folder.fsPath, exportDir());
     for (const [entry, type] of entries.slice(0, MAX_SIBLING_ENTRIES)) {
       const isFile = (type & vscode.FileType.File) !== 0;
       // Not a file MarkCopy is still exporting to (src/blendExport.ts): it is
