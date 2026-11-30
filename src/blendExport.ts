@@ -778,7 +778,11 @@ async function publishTarget(folder: string, model: string): Promise<PublishTarg
   ) {
     return { path: model, replace: true };
   }
-  const stem = basename(model).replace(/\.glb$/i, '');
+  // From the base name, so a model at `gush-2.glb` is followed by `gush-3.glb`,
+  // not `gush-2-2.glb`.
+  const stem = basename(model)
+    .replace(/\.glb$/i, '')
+    .replace(/-\d+$/, '');
   for (let n = 2; n < 2 + MODEL_NAME_ATTEMPTS; n++) {
     const candidate = join(folder, `${stem}-${n}.glb`);
     if (await isFree(candidate)) {

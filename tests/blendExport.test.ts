@@ -1546,7 +1546,7 @@ describe('deleteExports', () => {
       const again = await prepareExport(source, SCOPE, root);
       await writeFile(again.incoming, 'again');
       const next = await acceptExport(again, root);
-      expect(next).toBe(out.replace(/\.glb$/, '-2.glb'));
+      expect(next).toBe(first.model.replace(/\.glb$/, '-3.glb'));
       expect(await readFile(out, 'utf8')).toBe('new');
       expect(await exportSource(next, root)).toBe(source);
       expect(await deleteExports(root)).toMatchObject({ deleted: 1, unrecorded: 0 });
