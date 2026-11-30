@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { openInDefaultApp, revealInOs } from './revealInOs';
 import { getNonce } from './previewShell';
 import { applyMarkcopySetting } from './settingsScope';
-import { exportSource } from './blendExport';
+import { exportSource, renewExport, RENEW_EXPORT_MS } from './blendExport';
 import { basename, saveFrame } from './videoEditor';
 import { parseStlMessage } from './messages/stl';
 import { isStlSetting } from './messages/settings';
@@ -134,7 +134,27 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
         .get<string>('theme', 'auto');
       void webview.postMessage({ type: 'setTheme', value });
     });
-    panel.onDidDispose(() => themeListener.dispose());
+    // A model MarkCopy exported from a Blender file lives in a temporary folder
+    // that a startup sweep empties once nothing has shown it for a day. Showing
+    // it is what keeps it: the lease is renewed now and then while this panel
+    // is open. A tab restored after a reload or a crash is shown by a host that
+    // did not make the export, and this is how that host claims it.
+    let lease: NodeJS.Timeout | undefined;
+    if (document.uri.scheme === 'file') {
+      const file = document.uri.fsPath;
+      void renewExport(file).then((isExport) => {
+        if (isExport && !disposed) {
+          lease = setInterval(() => void renewExport(file), RENEW_EXPORT_MS);
+          lease.unref?.();
+        }
+      });
+    }
+    let disposed = false;
+    panel.onDidDispose(() => {
+      disposed = true;
+      clearInterval(lease);
+      themeListener.dispose();
+    });
   }
 
   private async sendLoad(

@@ -19,14 +19,24 @@ import { StlEditorProvider } from './stlEditor';
 /** What a Blender lookup came to: a button, a note on installing Blender, or neither. */
 type View3dOffer = 'ready' | 'no-blender' | undefined;
 
+/** The URIs every tab in every group of this window shows in a custom editor. */
+function shownTabUris(): Set<string> {
+  const shown = new Set<string>();
+  for (const group of vscode.window.tabGroups.all) {
+    for (const tab of group.tabs) {
+      if (tab.input instanceof vscode.TabInputCustom) {
+        shown.add(tab.input.uri.toString());
+      }
+    }
+  }
+  return shown;
+}
+
 /** A GLB this provider exported and has not yet deleted. */
 interface ExportedModel {
   /** The .blend it came from, as a URI string. */
   source: string;
   glb: vscode.Uri;
-  /** The .blend as it was when exported, so an unchanged file reuses the export. */
-  sourceSize: number;
-  sourceMtimeMs: number;
   /** Set once the 3D preview has been asked to open it; before that no tab can show it. */
   opened: boolean;
 }
@@ -61,22 +71,31 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
   private readonly offers = new Map<string, View3dOffer>();
   // Exports not yet deleted, by the GLB's path.
   private readonly models = new Map<string, ExportedModel>();
-  // Open documents whose last read found a path to another file: what they
-  // export can change without the file itself changing.
-  private readonly dependsOnFiles = new Set<string>();
   // Documents with an export under way, and the way to stop it.
   private readonly running = new Map<string, AbortController>();
   private tabListener: vscode.Disposable | undefined;
 
-  /** Stop what is running and delete what is left. Called when the extension is deactivated. */
+  /**
+   * Stop what is running and delete the exports no tab shows. Called when the
+   * extension is deactivated.
+   *
+   * A model a tab still shows is kept. Deactivating is also what a window
+   * reload does, and the reloaded window restores that tab; its 3D preview
+   * then renews the export's lease (see `renewExport`), and the next host
+   * deletes it when the tab closes. One whose window has really gone is left
+   * to the startup sweep, once its lease has run out.
+   */
   dispose(): void {
     this.tabListener?.dispose();
     this.tabListener = undefined;
     for (const controller of this.running.values()) {
       controller.abort();
     }
-    for (const path of this.models.keys()) {
-      void removeExport(path);
+    const shown = shownTabUris();
+    for (const [path, model] of this.models) {
+      if (!shown.has(model.glb.toString())) {
+        void removeExport(path);
+      }
     }
     this.models.clear();
   }
@@ -121,7 +140,6 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
       dispose: () => {
         session.dispose?.();
         this.offers.delete(key);
-        this.dependsOnFiles.delete(key);
         this.running.get(key)?.abort();
         // An export whose tab is still open stays until that tab closes.
         void this.collect(key);
@@ -171,43 +189,19 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
     const key = document.uri.toString();
     const name = posix.basename(document.uri.path);
     const sourcePath = document.uri.fsPath;
-    let source;
     try {
-      source = await stat(sourcePath);
+      await stat(sourcePath);
     } catch (err) {
       return `Could not read ${name}: ${err instanceof Error ? err.message : String(err)}`;
     }
 
-    // An unchanged file whose export is still on disk is shown again, not exported again.
-    //
-    // Unless it draws on other files. Its size and date say nothing about them:
-    // a mesh edited in a library, or an Alembic cache replaced on disk, changes
-    // what this file exports and leaves this file exactly as it was, so the old
-    // model would be shown as the current one. Such a file is exported afresh
-    // on every click.
-    //
-    // The rule is any path at all, not a list of the kinds that matter. Almost
-    // any of them can reach the geometry once modifiers are applied (a font
-    // shapes text, an image drives a displacement), and each kind left off the
-    // list is a stale model waiting for the file that uses it that way.
-    const reusable = !this.dependsOnFiles.has(key);
-    for (const model of this.models.values()) {
-      if (
-        reusable &&
-        model.source === key &&
-        model.opened &&
-        model.sourceSize === source.size &&
-        model.sourceMtimeMs === source.mtimeMs &&
-        (await stat(model.glb.fsPath).then(
-          (s) => s.size > 0,
-          () => false,
-        ))
-      ) {
-        await this.open(model.glb);
-        return undefined;
-      }
-    }
-
+    // Every click exports afresh. An earlier export of an unchanged file used
+    // to be shown again instead, and each round of review found another way
+    // for "unchanged" to be wrong: a library edited, an Alembic cache
+    // replaced, an OBJ read by a Geometry Nodes import, none of which moves
+    // this file's size or date and only some of which the file's bytes name.
+    // Whether a model is still current cannot be told from here, and the cost
+    // of not guessing is a second or two of Blender per click.
     const blender = await locate();
     if (blender === undefined) {
       void vscode.window
@@ -241,16 +235,12 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
           // file and not beside the temporary model. `removeExport` forgets it.
           noteExportSource(output, sourcePath);
           await exportGlb({ blender, input: sourcePath, output, signal: controller.signal });
-          const model: ExportedModel = {
-            source: key,
-            glb: vscode.Uri.file(output),
-            sourceSize: source.size,
-            sourceMtimeMs: source.mtimeMs,
-            opened: false,
-          };
+          const model: ExportedModel = { source: key, glb: vscode.Uri.file(output), opened: false };
+          const earlier = [...this.models.values()].filter((one) => one.source === key);
           this.track(model);
           await this.open(model.glb);
           model.opened = true;
+          await this.closeTabsOf(earlier);
           return undefined;
         } catch (err) {
           if (output !== undefined) {
@@ -273,6 +263,36 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
     });
   }
 
+  /**
+   * Close the tabs that show earlier exports of a file, once a newer one is open.
+   *
+   * A second click is a request for the scene as it is now, and the model it
+   * replaces is out of date by definition. Leaving it open beside the new one
+   * would put two tabs of the same name side by side, one of them stale. Then
+   * the earlier models are deleted, those of them only that no tab shows any
+   * more (a tab that would not close keeps its model). Only these: the new
+   * model is left to the tab listener like any other.
+   */
+  private async closeTabsOf(models: ExportedModel[]): Promise<void> {
+    const stale = new Set(models.map((model) => model.glb.toString()));
+    const tabs = vscode.window.tabGroups.all
+      .flatMap((group) => group.tabs)
+      .filter(
+        (tab) => tab.input instanceof vscode.TabInputCustom && stale.has(tab.input.uri.toString()),
+      );
+    if (tabs.length > 0) {
+      await vscode.window.tabGroups.close(tabs);
+    }
+    const shown = shownTabUris();
+    for (const model of models) {
+      const path = model.glb.fsPath;
+      if (this.models.get(path) === model && !shown.has(model.glb.toString())) {
+        this.models.delete(path);
+        await removeExport(path);
+      }
+    }
+  }
+
   private track(model: ExportedModel): void {
     this.models.set(model.glb.fsPath, model);
     // Listening starts with the first export and ends with the provider, so a
@@ -290,14 +310,7 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
     if (this.models.size === 0) {
       return;
     }
-    const shown = new Set<string>();
-    for (const group of vscode.window.tabGroups.all) {
-      for (const tab of group.tabs) {
-        if (tab.input instanceof vscode.TabInputCustom) {
-          shown.add(tab.input.uri.toString());
-        }
-      }
-    }
+    const shown = shownTabUris();
     for (const [path, model] of [...this.models]) {
       const mine = source === undefined || model.source === source;
       if (model.opened && mine && !shown.has(model.glb.toString())) {
@@ -327,14 +340,6 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
     // is the one that knows.
     const linked = info.libraries.some((library) => library.linked > 0);
     const hasObjects = linked || info.kinds.some((kind) => kind.code === 'OB' && kind.count > 0);
-    // Remembered for the export: a model made from a file that names any other
-    // file (a library, a cache, an image, a font) is never reused (see
-    // exportAndOpen).
-    if (info.libraries.length > 0 || info.paths.length > 0) {
-      this.dependsOnFiles.add(uri.toString());
-    } else {
-      this.dependsOnFiles.delete(uri.toString());
-    }
     return {
       html: renderBlendHtml(info, {
         fileName,

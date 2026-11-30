@@ -16,7 +16,17 @@
 // Nothing here imports `vscode`, so it is all unit-testable.
 import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, rmdir, stat, lstat, writeFile } from 'node:fs/promises';
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  rmdir,
+  stat,
+  lstat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, posix, resolve, win32 } from 'node:path';
 import { clip, printable } from './binary/text';
@@ -497,8 +507,10 @@ async function isOwnDirectory(root: string): Promise<boolean> {
 // viewer opens the GLB as a file like any other and knows nothing of the
 // .blend; this is how it finds out where "beside the model" really is.
 const exportSources = new Map<string, string>();
-const sourceKey = (glb: string): string =>
+/** One spelling for a path, so the same file compares equal however it arrived (see `samePath`). */
+export const exportPathKey = (glb: string): string =>
   process.platform === 'win32' ? resolve(glb).toLowerCase() : resolve(glb);
+const sourceKey = exportPathKey;
 
 /** Record the .blend an export was made from. Forgotten when the export is removed. */
 export function noteExportSource(glb: string, source: string): void {
@@ -535,28 +547,38 @@ export function exportFileName(sourceName: string): string {
   return `${stem === '' || RESERVED_NAME.test(stem) ? 'model' : stem}.glb`;
 }
 
-// The record `prepareExport` leaves in an export folder: which file in it
-// MarkCopy made, and which extension host made it.
+// The record `prepareExport` leaves in an export folder names the one file in
+// it that MarkCopy made, and its modification time is the export's lease.
 //
-// Cleanup used to work these out. "Made by MarkCopy" was any `.glb`, which took
-// a model the reader had saved beside the export; "abandoned" was any folder a
-// day old, which took the model out from under a tab left open overnight in
-// another window. Both are now read off the record instead of guessed.
+// Cleanup used to work both out. "Made by MarkCopy" was any `.glb`, which took
+// a model the reader had saved beside the export. "Abandoned" was first any
+// folder a day old, which took a model out from under a tab left open overnight,
+// and then any folder whose maker's process had gone, which took the model of a
+// tab restored after the extension host restarted. A lease answers the question
+// that matters, whether anything has shown the model lately: the 3D preview
+// renews it when it opens an export and every RENEW_EXPORT_MS while it shows
+// one, whichever host it runs in, and the sweep takes only exports whose lease
+// has run out.
 const RECORD_NAME = '.markcopy-export.json';
 const RECORD_MAX_BYTES = 1024;
+
+/** How long an export is kept after its lease was last renewed. */
+const EXPORT_LEASE_MS = 24 * 60 * 60 * 1000;
+/** How often the 3D preview renews the lease of an export it shows. Far inside the lease. */
+export const RENEW_EXPORT_MS = 60 * 60 * 1000;
 
 interface ExportRecord {
   /** The export's file name, within the folder the record is in. */
   file: string;
-  /** The process id of the extension host that made it. */
-  pid: number;
+  /** When the lease was last renewed: the record's own modification time. */
+  renewedMs: number;
 }
 
 /**
  * The record in `folder`, or undefined when there is none that can be trusted.
  *
  * Whatever it says is held to what `prepareExport` could have written: a bare
- * `.glb` file name, never a path, and a process id that could be one.
+ * `.glb` file name, never a path.
  */
 async function readRecord(folder: string): Promise<ExportRecord | undefined> {
   try {
@@ -569,40 +591,27 @@ async function readRecord(folder: string): Promise<ExportRecord | undefined> {
     if (typeof parsed !== 'object' || parsed === null) {
       return undefined;
     }
-    const { file, pid } = parsed as { file?: unknown; pid?: unknown };
+    const { file } = parsed as { file?: unknown };
     if (
       typeof file !== 'string' ||
       file !== basename(file) ||
       file !== win32.basename(file) ||
-      !/\.glb$/i.test(file) ||
-      typeof pid !== 'number' ||
-      !Number.isSafeInteger(pid) ||
-      pid <= 0
+      !/\.glb$/i.test(file)
     ) {
       return undefined;
     }
-    return { file, pid };
+    return { file, renewedMs: info.mtimeMs };
   } catch {
     return undefined;
   }
 }
 
-/**
- * Whether a process with this id is running.
- *
- * Signal 0 delivers nothing and fails when there is nobody to deliver to. A
- * refusal for lack of permission still means somebody is there. An id can be
- * reissued to an unrelated program once its first owner has gone, and that
- * reads as running too: the cost is an abandoned export kept until that program
- * ends, which is the right way round for a check that guards a delete.
- */
-export function processIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
+/** The export folder `file` sits directly in, or undefined when it is not an export's file. */
+function exportFolderOf(file: string, root: string): string | undefined {
+  const folder = dirname(file);
+  return samePath(dirname(folder), root) && EXPORT_FOLDER.test(basename(folder))
+    ? folder
+    : undefined;
 }
 
 /**
@@ -611,20 +620,48 @@ export function processIsAlive(pid: number): boolean {
  * Each export has a folder of its own so two files with the same name never
  * collide, and so the 3D viewer's list of neighbouring models finds nothing.
  * The folder under the temp directory is made with the checks the video proxy
- * folder gets: not a symlink, not another user's. A record of what is about to
- * be written there, and by which extension host, goes in first.
+ * folder gets: not a symlink, not another user's. The record naming what is
+ * about to be written there goes in first, which also starts its lease.
  */
 export async function prepareExport(
   sourceName: string,
   root: string = exportDir(),
-  owner: number = process.pid,
 ): Promise<string> {
   await ensureProxyDir(root);
   const folder = await mkdtemp(join(root, 'export-'));
   const file = exportFileName(sourceName);
-  const record: ExportRecord = { file, pid: owner };
-  await writeFile(join(folder, RECORD_NAME), JSON.stringify(record), { flag: 'wx', mode: 0o600 });
+  await writeFile(join(folder, RECORD_NAME), JSON.stringify({ file }), { flag: 'wx', mode: 0o600 });
   return join(folder, file);
+}
+
+/**
+ * Renew the lease of the export at `file`. True when `file` is an export
+ * MarkCopy made, so the caller knows to keep renewing it while it is shown.
+ *
+ * Called by the 3D preview for any model it opens, in whatever extension host
+ * it runs: a tab restored after a crash or a reload is shown by a host that did
+ * not make the export, and renewing is how it lays claim to it.
+ */
+export async function renewExport(
+  file: string,
+  root: string = exportDir(),
+  now: number = Date.now(),
+): Promise<boolean> {
+  const folder = exportFolderOf(file, root);
+  if (folder === undefined) {
+    return false;
+  }
+  const record = await readRecord(folder);
+  if (record === undefined || record.file.toLowerCase() !== basename(file).toLowerCase()) {
+    return false;
+  }
+  try {
+    const when = new Date(now);
+    await utimes(join(folder, RECORD_NAME), when, when);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -633,21 +670,47 @@ export async function prepareExport(
  * Refuses a path that is not an export folder's file, so a mistake elsewhere
  * cannot turn this into a way to delete something else.
  *
- * Only the export and its record are deleted. The folder is removed with
- * `rmdir`, which fails on one that still holds something, and that is the
- * intent: anything else in there was put there by the reader (a picture saved
- * from the 3D view lands beside the model it was taken of), and it is theirs to
- * keep.
+ * Only the export and its record are deleted, and the record only once the
+ * export is gone: a model Windows would not let go of (a viewer still reading
+ * it) keeps the record that lets a later sweep finish the job. The folder is
+ * removed with `rmdir`, which fails on one that still holds something, and that
+ * is the intent: anything else in there was put there by the reader (a picture
+ * saved from the 3D view lands beside the model it was taken of), and it is
+ * theirs to keep.
  */
 export async function removeExport(file: string, root: string = exportDir()): Promise<void> {
-  const folder = dirname(file);
-  if (!samePath(dirname(folder), root) || !EXPORT_FOLDER.test(basename(folder))) {
+  const folder = exportFolderOf(file, root);
+  if (folder === undefined) {
     return;
   }
   exportSources.delete(sourceKey(file));
-  await removeQuietly(file);
-  await removeQuietly(join(folder, RECORD_NAME));
-  await removeIfEmpty(folder);
+  if (await removeModel(file)) {
+    await removeQuietly(join(folder, RECORD_NAME));
+    await removeIfEmpty(folder);
+  }
+}
+
+/**
+ * Delete the model file at `path`. True once it is gone, whether this removed it
+ * or it was never there; false when it is still there, or is not a plain file.
+ */
+async function removeModel(path: string): Promise<boolean> {
+  let info;
+  try {
+    info = await lstat(path);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+  // A file, and not a link or a folder that happens to carry the name.
+  if (!info.isFile()) {
+    return false;
+  }
+  try {
+    await rm(path, { force: true, maxRetries: 5, retryDelay: 100 });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function removeIfEmpty(folder: string): Promise<void> {
@@ -658,17 +721,12 @@ async function removeIfEmpty(folder: string): Promise<void> {
   }
 }
 
-// How old an export folder has to be before a sweep will take it. An export
-// whose host has gone is not reclaimed at once: a window that was reloaded has a
-// new host, and may still have the tab that shows the old one's model.
-const STALE_EXPORT_MS = 24 * 60 * 60 * 1000;
-
 /**
- * Delete exports left behind by a window that never got the chance to clean up.
+ * Delete exports nothing has shown for a day.
  *
  * Every export is removed when its tab closes and every failed or cancelled one
  * when it ends, so normally this finds nothing. It is for an extension host that
- * was killed or a machine that lost power.
+ * was killed, a machine that lost power, or a window closed with a model open.
  *
  * It runs at every activation, whether or not a Blender file was ever opened,
  * so it is written to be unable to delete anything but an abandoned export:
@@ -678,19 +736,18 @@ const STALE_EXPORT_MS = 24 * 60 * 60 * 1000;
  *   and deleting from whatever it pointed at. A linked root ends the sweep.
  * - Only folders named the way `prepareExport` names them are looked at, and
  *   only real ones: a link in that place is left alone, not followed.
- * - A folder whose record names a host that is still running is left alone
- *   whatever its age. Looking at a model does not touch its folder, so a tab
- *   left open for days in another window is exactly as old as an orphan.
- * - From an abandoned folder a day old, the one file its record names goes,
- *   then the record, and the folder itself only if that empties it. A second
- *   model the reader saved beside the first is not named, and stays. Nothing is
- *   removed recursively, and a folder with no record is not touched beyond
- *   removing it when it is empty.
+ * - An export whose lease was renewed within the day is left alone, and so is
+ *   one `shown` says a tab in this window has open (the sweep runs before a
+ *   restored tab's preview has had the chance to renew it).
+ * - From an export past its lease, the one file its record names goes, then
+ *   the record, and the folder only if that empties it. A second model the
+ *   reader saved beside the first is not named, and stays. Nothing is removed
+ *   recursively, and a folder with no record has nothing deleted from it.
  */
 export async function sweepExportDir(
   dir: string = exportDir(),
   now: number = Date.now(),
-  alive: (pid: number) => boolean = processIsAlive,
+  shown: (file: string) => boolean = () => false,
 ): Promise<void> {
   if (!(await isOwnDirectory(dir))) {
     return; // no folder yet, which is the common case; or not one to touch
@@ -709,30 +766,25 @@ export async function sweepExportDir(
       const full = join(dir, name);
       try {
         const info = await lstat(full);
-        if (!info.isDirectory() || now - info.mtimeMs <= STALE_EXPORT_MS) {
+        if (!info.isDirectory()) {
           return;
         }
         const record = await readRecord(full);
         if (record === undefined) {
           // Made, and then nothing: the host died before it wrote the record.
-          await removeIfEmpty(full);
-          return;
-        }
-        if (alive(record.pid)) {
+          if (now - info.mtimeMs > EXPORT_LEASE_MS) {
+            await removeIfEmpty(full);
+          }
           return;
         }
         const model = join(full, record.file);
-        // A file, and not a link to one that happens to carry the name.
-        if (
-          await lstat(model).then(
-            (found) => found.isFile(),
-            () => false,
-          )
-        ) {
-          await removeQuietly(model);
+        if (now - record.renewedMs <= EXPORT_LEASE_MS || shown(model)) {
+          return;
         }
-        await removeQuietly(join(full, RECORD_NAME));
-        await removeIfEmpty(full);
+        if (await removeModel(model)) {
+          await removeQuietly(join(full, RECORD_NAME));
+          await removeIfEmpty(full);
+        }
       } catch {
         /* raced with another window's own cleanup; it can have it */
       }

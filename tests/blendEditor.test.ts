@@ -6,7 +6,7 @@
 // reason, as in tests/ooxmlEditor.test.ts (read its header for why this file
 // needs the node environment).
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +18,8 @@ const host = vi.hoisted(() => ({
   trusted: true,
   blenderPath: '',
   tabs: [] as { input: unknown }[],
+  /** Tabs the provider closed, in order. */
+  closed: [] as { input: unknown }[],
   tabsChanged: undefined as undefined | (() => void),
   cancel: undefined as undefined | (() => void),
 }));
@@ -93,6 +95,14 @@ vi.mock('vscode', () => ({
       get all() {
         return [{ tabs: host.tabs }];
       },
+      // Closing takes the tabs away. The tab listener is left out of it: no tab
+      // appears here for a model the provider opens, and a listener run would
+      // see the new model as shown by nothing.
+      close: vi.fn(async (tabs: { input: unknown }[]) => {
+        host.closed.push(...tabs);
+        host.tabs = host.tabs.filter((tab) => !tabs.includes(tab));
+        return true;
+      }),
       onDidChangeTabs: vi.fn((listener: () => void) => {
         host.tabsChanged = listener;
         return {
@@ -122,6 +132,7 @@ beforeEach(async () => {
   host.trusted = true;
   host.blenderPath = '';
   host.tabs = [];
+  host.closed = [];
   host.tabsChanged = undefined;
   host.cancel = undefined;
   const vs = await import('vscode');
@@ -481,6 +492,11 @@ describe('View in 3D', () => {
   }
   const opened = async () =>
     (await commands()).mock.calls.filter(([command]) => command === 'vscode.openWith');
+  /** A tab showing a model in the 3D preview. */
+  const modelTab = async (glb: string) => {
+    const vs = await import('vscode');
+    return { input: new vs.TabInputCustom(vs.Uri.file(glb), 'markcopy.stlPreview') };
+  };
 
   describe('the button on the page', () => {
     it('is offered when a Blender is found', async () => {
@@ -660,72 +676,37 @@ describe('View in 3D', () => {
       expect(await opened()).toHaveLength(1);
     });
 
-    it('shows an unchanged file its export again instead of exporting twice', async () => {
-      const page = await openPage('click-reuse.blend');
+    // Whether an earlier model is still current cannot be told from the file:
+    // a library, a cache or a Geometry Nodes import can change it while the
+    // .blend stays byte for byte the same. So every click exports.
+    it('exports afresh on every click, and replaces the tab of the earlier model', async () => {
+      const page = await openPage('click-again.blend');
       await page.post({ type: 'viewIn3d' });
-      await page.post({ type: 'viewIn3d' });
+      const first = blender.exportGlb.mock.calls[0][0].output;
+      host.tabs = [await modelTab(first)];
 
-      expect(blender.exportGlb).toHaveBeenCalledTimes(1);
-      const [first, second] = await opened();
-      expect(second[1]).toBe(first[1]);
-    });
-
-    // What a file with a library exports can change with the library alone.
-    // The file's own size and date do not move, so they cannot vouch for the
-    // model made last time.
-    it('exports a file that draws on a library afresh every time, changed or not', async () => {
-      const page = await openPage(
-        'click-library.blend',
-        buildBlend({
-          blocks: [
-            { code: 'OB', name: 'Cube' },
-            { code: 'LI', path: '//assets/cube.blend', linked: 1 },
-          ],
-        }),
-      );
       await page.post({ type: 'viewIn3d' });
-      await page.post({ type: 'viewIn3d' });
-
+      const second = blender.exportGlb.mock.calls[1][0].output;
       expect(blender.exportGlb).toHaveBeenCalledTimes(2);
-      const [first, second] = await opened();
-      expect(second[1]).not.toBe(first[1]);
+      expect(second).not.toBe(first);
+      const [opening1, opening2] = await opened();
+      expect(opening2[1]).not.toBe(opening1[1]);
+
+      // The tab showing the earlier model is closed, and that model deleted.
+      expect(
+        host.closed.map((tab) => (tab.input as { uri: { fsPath: string } }).uri.fsPath),
+      ).toEqual([first]);
+      expect(blender.removeExport).toHaveBeenCalledWith(first);
+      expect(blender.removeExport).not.toHaveBeenCalledWith(second);
     });
 
-    // A cache file (an Alembic mesh, say) is named by path and has no library.
-    // Replacing it on disk changes the export just the same.
-    it('exports a file that names any other file afresh every time, not only one with a library', async () => {
-      const page = await openPage(
-        'click-cache.blend',
-        buildBlend({
-          blocks: [
-            { code: 'OB', name: 'Cube' },
-            { code: 'IM', name: 'Driver', path: '//textures/height.png' },
-          ],
-        }),
-      );
-      expect(page.html()).toContain('height.png');
+    it('closes no tab when the earlier model is not open in one', async () => {
+      const page = await openPage('click-again-closed.blend');
       await page.post({ type: 'viewIn3d' });
       await page.post({ type: 'viewIn3d' });
       expect(blender.exportGlb).toHaveBeenCalledTimes(2);
+      expect(host.closed).toEqual([]);
     });
-
-    it('exports again when the file has changed', async () => {
-      const page = await openPage('click-changed.blend');
-      await page.post({ type: 'viewIn3d' });
-      const later = new Date(Date.now() + 60_000);
-      utimesSync(page.path, later, later);
-      await page.post({ type: 'viewIn3d' });
-      expect(blender.exportGlb).toHaveBeenCalledTimes(2);
-    });
-
-    it('exports again when the earlier export is gone from the disk', async () => {
-      const page = await openPage('click-gone.blend');
-      await page.post({ type: 'viewIn3d' });
-      rmSync(blender.exportGlb.mock.calls[0][0].output);
-      await page.post({ type: 'viewIn3d' });
-      expect(blender.exportGlb).toHaveBeenCalledTimes(2);
-    });
-
     it('does nothing but clean up when the reader cancels', async () => {
       blender.exportGlb.mockImplementation(
         ({ output, signal }: { output: string; signal: AbortSignal }) =>
@@ -838,24 +819,6 @@ describe('View in 3D', () => {
       expect(blender.removeExport).toHaveBeenCalledWith(glb);
     });
 
-    it('does not export again for a page that has been closed and opened anew', async () => {
-      const first = await openPage('clean-reopen.blend');
-      await first.post({ type: 'viewIn3d' });
-      const glb = blender.exportGlb.mock.calls[0][0].output;
-      host.tabs = [await tabFor(glb)];
-      first.close();
-      await flush();
-
-      // The provider is shared, so a new page for the same file finds the export.
-      const document = documentAt(first.path);
-      const { panel, post } = createPanel();
-      await first.provider.resolveCustomEditor(document, panel);
-      await post({ type: 'viewIn3d' });
-
-      expect(blender.exportGlb).toHaveBeenCalledTimes(1);
-      expect(await opened()).toHaveLength(2);
-    });
-
     it('stops an export under way when the page closes', async () => {
       let signalSeen: AbortSignal | undefined;
       blender.exportGlb.mockImplementation(
@@ -876,15 +839,24 @@ describe('View in 3D', () => {
       expect(await opened()).toEqual([]);
     });
 
-    it('deletes what is left, and stops listening, when the provider is disposed', async () => {
+    // A window reload deactivates the extension and then restores the tabs.
+    // The model a tab shows has to be there for the restored tab to open.
+    it('on deactivation, deletes the models no tab shows and keeps the ones a tab does', async () => {
       const page = await openPage('clean-dispose.blend');
       await page.post({ type: 'viewIn3d' });
-      const glb = blender.exportGlb.mock.calls[0][0].output;
+      const shown = blender.exportGlb.mock.calls[0][0].output;
+      const other = await openPage('clean-dispose-2.blend');
+      await other.post({ type: 'viewIn3d' });
+      const unshown = blender.exportGlb.mock.calls[1][0].output;
+      host.tabs = [await modelTab(shown)];
 
       page.provider.dispose();
+      other.provider.dispose();
       await flush();
 
-      expect(blender.removeExport).toHaveBeenCalledWith(glb);
+      expect(blender.removeExport).not.toHaveBeenCalledWith(shown);
+      expect(blender.removeExport).toHaveBeenCalledWith(unshown);
+      expect(existsSync(shown)).toBe(true);
       expect(host.tabsChanged).toBeUndefined();
     });
 

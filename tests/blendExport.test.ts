@@ -17,7 +17,7 @@ import {
   findBlender,
   noteExportSource,
   prepareExport,
-  processIsAlive,
+  renewExport,
   removeExport,
   samePath,
   sweepExportDir,
@@ -663,10 +663,7 @@ describe('export folder', () => {
 
 describe('sweepExportDir', () => {
   const DAY = 24 * 60 * 60 * 1000;
-  /** The extension host that made an export, for the sweep to find running or gone. */
-  const HOST = 4242;
-  const gone = (): boolean => false;
-  const running = (): boolean => true;
+  const RECORD = '.markcopy-export.json';
   let root: string;
   let outside: string;
   beforeEach(async () => {
@@ -674,20 +671,23 @@ describe('sweepExportDir', () => {
     outside = await mkdtemp(join(tmpdir(), 'markcopy-blendoutside-'));
   });
   afterEach(async () => {
+    vi.restoreAllMocks();
     await rm(root, { recursive: true, force: true });
     await rm(outside, { recursive: true, force: true });
   });
 
-  /** Date a folder, after whatever was written into it moved its time. */
-  async function age(folder: string, ageMs: number, now: number): Promise<void> {
+  /** Date a file or folder. */
+  async function age(path: string, ageMs: number, now: number): Promise<void> {
     const when = new Date(now - ageMs);
-    await utimes(folder, when, when);
+    await utimes(path, when, when);
   }
-  /** A real export, made the way the provider makes one, dated `ageMs` ago. */
-  async function exported(ageMs: number, now: number, dir: string = root): Promise<string> {
-    const file = await prepareExport('a.blend', dir, HOST);
+  /** A real export, made the way the provider makes one, its lease last renewed `leaseMs` ago. */
+  async function exported(leaseMs: number, now: number, dir: string = root): Promise<string> {
+    const file = await prepareExport('a.blend', dir);
     await writeFile(file, 'glTF');
-    await age(dirname(file), ageMs, now);
+    await age(join(dirname(file), RECORD), leaseMs, now);
+    // The folder's own date is the export's age, which no longer decides anything.
+    await age(dirname(file), 5 * DAY, now);
     return file;
   }
   /** A folder with a model in it and no record of who made it. */
@@ -699,38 +699,48 @@ describe('sweepExportDir', () => {
     return folder;
   }
 
-  it('removes an abandoned export older than a day and keeps a newer one', async () => {
+  it('removes an export whose lease ran out a while ago and keeps one renewed within the day', async () => {
     const now = Date.now();
-    const old = await exported(2 * DAY, now);
-    const recent = await exported(60_000, now);
-    await sweepExportDir(root, now, gone);
-    await expect(stat(dirname(old))).rejects.toThrow();
-    expect((await stat(recent)).isFile()).toBe(true);
-  });
-
-  // Looking at a model does not touch its folder. A tab left open for two days
-  // in another window is as old as an orphan, and must not be taken for one.
-  it('keeps an export whose host is still running, however old, and takes an orphan of the same age', async () => {
-    const now = Date.now();
-    const live = await exported(3 * DAY, now);
-    const orphanFile = await prepareExport('b.blend', root, HOST + 1);
-    await writeFile(orphanFile, 'glTF');
-    await age(dirname(orphanFile), 3 * DAY, now);
-
-    await sweepExportDir(root, now, (pid) => pid === HOST);
-    expect((await stat(live)).isFile()).toBe(true);
-    await expect(stat(dirname(orphanFile))).rejects.toThrow();
-  });
-
-  it('asks about the host by its real process id when told nothing else', async () => {
-    const now = Date.now();
-    // This test process is certainly running.
-    const mine = await prepareExport('a.blend', root, process.pid);
-    await writeFile(mine, 'glTF');
-    await age(dirname(mine), 3 * DAY, now);
+    const lapsed = await exported(2 * DAY, now);
+    const renewed = await exported(60_000, now);
     await sweepExportDir(root, now);
-    expect((await stat(mine)).isFile()).toBe(true);
-    expect(processIsAlive(process.pid)).toBe(true);
+    await expect(stat(dirname(lapsed))).rejects.toThrow();
+    expect((await stat(renewed)).isFile()).toBe(true);
+  });
+
+  // A tab left open, in this window or another, renews the lease every hour, so
+  // an export made days ago is kept as long as it is shown.
+  it('goes by the lease, not by how long ago the export was made', async () => {
+    const now = Date.now();
+    const old = await exported(30 * 60_000, now);
+    await sweepExportDir(root, now);
+    expect((await stat(old)).isFile()).toBe(true);
+  });
+
+  // A host that crashed renewed its lease shortly before. The host that starts
+  // next sweeps first, and the restored tab renews the lease after.
+  it('keeps the model of a tab restored after a crash, and takes a real orphan of the same age', async () => {
+    const now = Date.now();
+    const restored = await exported(3 * DAY, now);
+    const orphan = await exported(3 * DAY, now);
+    await sweepExportDir(root, now, (file) => file === restored);
+    expect((await stat(restored)).isFile()).toBe(true);
+    await expect(stat(dirname(orphan))).rejects.toThrow();
+  });
+
+  it('renews a lease from the 3D preview of the export, and from nothing else', async () => {
+    const now = Date.now();
+    const file = await exported(3 * DAY, now);
+    expect(await renewExport(file, root, now)).toBe(true);
+    await sweepExportDir(root, now);
+    expect((await stat(file)).isFile()).toBe(true);
+
+    // Another file in the folder, a path outside the root, and a folder with no record.
+    await writeFile(join(dirname(file), 'mine.glb'), 'glTF');
+    expect(await renewExport(join(dirname(file), 'mine.glb'), root, now)).toBe(false);
+    expect(await renewExport(join(outside, 'a.glb'), root, now)).toBe(false);
+    const bare = await folderIn(root, 'export-norecord', 0, now);
+    expect(await renewExport(join(bare, 'a.glb'), root, now)).toBe(false);
   });
 
   // Only the file the record names was made by MarkCopy. A second model saved
@@ -743,11 +753,27 @@ describe('sweepExportDir', () => {
     await writeFile(join(folder, 'a-view.png'), 'PNG');
     await mkdir(join(folder, 'renders'));
     await writeFile(join(folder, 'renders', 'final.png'), 'PNG');
-    await age(folder, 3 * DAY, now);
 
-    await sweepExportDir(root, now, gone);
+    await sweepExportDir(root, now);
     expect((await readdir(folder)).sort()).toEqual(['a-view.png', 'my-variant.glb', 'renders']);
     expect(await readdir(join(folder, 'renders'))).toEqual(['final.png']);
+  });
+
+  // Windows will not delete a file another program has open. The record is
+  // what lets a later sweep finish the job, so it stays until the model goes.
+  it('keeps the record of a model it could not delete, and finishes on a later sweep', async () => {
+    const now = Date.now();
+    const file = await exported(3 * DAY, now);
+    // A folder where the model should be can never be removed as a file.
+    await rm(file);
+    await mkdir(file);
+    await sweepExportDir(root, now);
+    expect((await readdir(dirname(file))).sort()).toEqual([RECORD, 'a.glb']);
+
+    await rm(file, { recursive: true });
+    await writeFile(file, 'glTF');
+    await sweepExportDir(root, now);
+    await expect(stat(dirname(file))).rejects.toThrow();
   });
 
   it('deletes nothing from a folder that has no record of what MarkCopy made in it', async () => {
@@ -756,41 +782,37 @@ describe('sweepExportDir', () => {
     await mkdir(join(root, 'export-empty001'));
     await age(join(root, 'export-empty001'), 3 * DAY, now);
 
-    await sweepExportDir(root, now, gone);
+    await sweepExportDir(root, now);
     expect(await readdir(unknown)).toEqual(['a.glb']);
     // An empty one is a folder made just before its host died: that goes.
     expect(await readdir(root)).toEqual(['export-norecord']);
   });
 
-  it('does not act on a record that names a path, another kind of file, or no host', async () => {
+  it('does not act on a record that names a path or another kind of file', async () => {
     const now = Date.now();
     const victim = join(outside, 'precious.glb');
     await writeFile(victim, 'keep me');
     const records = [
-      { file: join('..', '..', basename(outside), 'precious.glb'), pid: HOST },
-      { file: '..\\precious.glb', pid: HOST },
-      { file: 'notes.txt', pid: HOST },
-      { file: 'a.glb', pid: 0 },
-      { file: 'a.glb', pid: '4242' },
+      { file: join('..', '..', basename(outside), 'precious.glb') },
+      { file: '..\\precious.glb' },
+      { file: 'notes.txt' },
+      { file: 42 },
       'not an object',
     ];
     const folders: string[] = [];
     for (const [i, record] of records.entries()) {
       const folder = await folderIn(root, `export-bad${i}`, 0, now);
       await writeFile(join(folder, 'notes.txt'), 'notes');
-      await writeFile(join(folder, '.markcopy-export.json'), JSON.stringify(record));
+      await writeFile(join(folder, RECORD), JSON.stringify(record));
+      await age(join(folder, RECORD), 3 * DAY, now);
       await age(folder, 3 * DAY, now);
       folders.push(folder);
     }
 
-    await sweepExportDir(root, now, gone);
+    await sweepExportDir(root, now);
     expect((await stat(victim)).isFile()).toBe(true);
     for (const folder of folders) {
-      expect((await readdir(folder)).sort()).toEqual([
-        '.markcopy-export.json',
-        'a.glb',
-        'notes.txt',
-      ]);
+      expect((await readdir(folder)).sort()).toEqual([RECORD, 'a.glb', 'notes.txt']);
     }
   });
 
@@ -798,7 +820,7 @@ describe('sweepExportDir', () => {
     const now = Date.now();
     const notes = await folderIn(root, 'notes', 3 * DAY, now);
     await writeFile(join(root, 'export-file01'), 'a file, not a folder');
-    await sweepExportDir(root, now, gone);
+    await sweepExportDir(root, now);
     expect(await readdir(notes)).toEqual(['a.glb']);
     expect((await readdir(root)).sort()).toEqual(['export-file01', 'notes']);
   });
@@ -814,7 +836,7 @@ describe('sweepExportDir', () => {
     // A junction on Windows, which needs no privilege; a symlink elsewhere.
     await symlink(target, root, 'junction');
 
-    await sweepExportDir(root, now, gone);
+    await sweepExportDir(root, now);
     expect((await stat(kept)).isFile()).toBe(true);
   });
 
@@ -823,14 +845,12 @@ describe('sweepExportDir', () => {
     const kept = await exported(3 * DAY, now, outside);
     await symlink(dirname(kept), join(root, 'export-link01'), 'junction');
 
-    await sweepExportDir(root, now, gone);
+    await sweepExportDir(root, now);
     expect((await stat(kept)).isFile()).toBe(true);
     expect(await readdir(root)).toEqual(['export-link01']);
   });
 
   it('does nothing when there is no folder yet', async () => {
-    await expect(
-      sweepExportDir(join(root, 'absent'), Date.now(), running),
-    ).resolves.toBeUndefined();
+    await expect(sweepExportDir(join(root, 'absent'))).resolves.toBeUndefined();
   });
 });

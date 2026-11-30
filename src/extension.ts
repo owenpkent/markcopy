@@ -54,7 +54,7 @@ import { VideoEditorProvider } from './videoEditor';
 import { GifEditorProvider } from './gifEditor';
 import { ImageEditorProvider } from './imageEditor';
 import { AudioEditorProvider } from './audioEditor';
-import { sweepExportDir } from './blendExport';
+import { exportPathKey, sweepExportDir } from './blendExport';
 import { sweepProxyDir } from './videoProxy';
 import {
   disposeTexPreviews,
@@ -133,7 +133,17 @@ export function activate(context: vscode.ExtensionContext): void {
   // It is here for the window that was killed rather than closed, which never got
   // to run that cleanup. Fire and forget: nothing downstream waits on a sweep.
   void sweepProxyDir();
-  void sweepExportDir();
+  // A model a tab in this window shows is kept whatever its lease says: the
+  // sweep runs before a tab restored with the window has renewed it.
+  const shownModels = new Set<string>();
+  for (const group of vscode.window.tabGroups.all) {
+    for (const tab of group.tabs) {
+      if (tab.input instanceof vscode.TabInputCustom && tab.input.uri.scheme === 'file') {
+        shownModels.add(exportPathKey(tab.input.uri.fsPath));
+      }
+    }
+  }
+  void sweepExportDir(undefined, undefined, (file) => shownModels.has(exportPathKey(file)));
   void sweepPrintPreviewDirs(context.globalStorageUri.fsPath);
   void removeLegacyPrintPages(context.globalStorageUri.fsPath);
   // Same story for LaTeX build directories, which are larger and more numerous.
