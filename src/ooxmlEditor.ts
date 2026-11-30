@@ -116,7 +116,7 @@ export function describeReadError(err: unknown, isFormatError: (err: unknown) =>
 // type the shared router does not already know about.
 export abstract class OoxmlEditorProvider implements vscode.CustomReadonlyEditorProvider {
   constructor(
-    private readonly context: vscode.ExtensionContext,
+    protected readonly context: vscode.ExtensionContext,
     private readonly exportPdf: ExportPdf,
     private readonly exportDocx: ExportXhtml,
     private readonly exportPptx: ExportXhtml,

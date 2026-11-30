@@ -315,7 +315,8 @@ start Blender by posting `viewIn3d` in a workspace that has not been trusted.
   (`markcopy-blend-<uid>` where accounts have a numeric id, so two accounts sharing `/tmp` each have
   their own), made with mode 0700 and refused if it is not a directory, is a symlink or is owned by
   another user (the checks of the video proxy folder). A `.blend` has one export folder, named for a
-  hash of the `.blend`'s path, and one model in it at a fixed path. Blender writes to a hidden
+  hash of the window's scope (a random name kept in the window's workspace state) and the `.blend`'s
+  path, and one model in it at a fixed path, so two windows never write to each other's model. Blender writes to a hidden
   `.incoming-<random>.glb` file beside it, and a finished export is renamed over the model, so a
   failed or refused one never replaces what a tab is showing. A failed or cancelled export deletes
   only the file it was writing. Nothing is deleted when a tab closes; see the next item.
@@ -329,9 +330,12 @@ start Blender by posting `viewIn3d` in a workspace that has not been trusted.
   a day old or a tab in the window shows it, and from one past its lease removes only the file the
   record names, which must be a bare `.glb` name and never a path, and the record only once that
   file is gone. It also removes `.incoming-*.glb` files an hour old, which only a killed host can
-  have left. The record's `source` is the `.blend`'s absolute path, in the user's private temp
-  folder, and is believed only when that path hashes to the folder's name, so a record edited to
-  name another file is ignored. No folder is removed recursively: one is removed only once it is
+  have left. The sweep renames the record to `.markcopy-export.evicting` before it deletes
+  anything and reads the lease again, so a renewal or an export that lands first is not deleted
+  from under it. The record holds `file`, `source` (the `.blend`'s absolute path) and `scope`, in
+  the user's private temp folder; `source` is believed only when the scope and source hash to the
+  folder's name, so a record edited to name another file is ignored. That is a consistency check,
+  not a secret. No folder is removed recursively: one is removed only once it is
   empty, so a picture saved beside the model from the 3D view is left where it was put.
 - **Blender is not sandboxed.** MarkCopy does not limit what Blender does while it loads the file. It
   parses the file with its own code (the scene, linked libraries, packed data), which is a larger

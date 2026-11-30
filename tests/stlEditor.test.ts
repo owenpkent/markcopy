@@ -37,6 +37,7 @@ const readDirectory = vi.hoisted(() =>
 );
 const showOpenDialog = vi.hoisted(() => vi.fn());
 const executeCommand = vi.hoisted(() => vi.fn(async () => undefined));
+const showErrorMessage = vi.hoisted(() => vi.fn());
 
 vi.mock('vscode', () => {
   const asUri = (fsPath: string) => ({
@@ -65,7 +66,7 @@ vi.mock('vscode', () => {
       fs: { stat, readFile, writeFile, readDirectory },
       onDidChangeConfiguration: vi.fn(() => ({ dispose: () => undefined })),
     },
-    window: { showSaveDialog, showOpenDialog, showErrorMessage: vi.fn() },
+    window: { showSaveDialog, showOpenDialog, showErrorMessage },
   };
 });
 
@@ -167,6 +168,74 @@ describe('modelSizeProblem', () => {
     expect(modelSizeProblem('a.glb', 300 * 1024 * 1024, 'GLB')).toBe(
       "a.glb is 300 MiB, above MarkCopy's 256 MiB limit for GLB previews.",
     );
+  });
+});
+
+describe('an older read that finishes after a refresh', () => {
+  const uri = (path: string) => ({ toString: () => path }) as vscode.Uri;
+  const OLD = TRIANGLE.replace('vertex 1 0 0', 'vertex 2 0 0');
+  const b64 = (text: string) => Buffer.from(text).toString('base64');
+
+  it('is ignored: the page gets one load, with the newer bytes', async () => {
+    const { send, posted } = await open('/models/race.stl');
+    let releaseFirst: (bytes: Uint8Array) => void = () => undefined;
+    readFile.mockImplementationOnce(
+      () => new Promise<Uint8Array>((resolve) => (releaseFirst = resolve)),
+    );
+    const first = send({ type: 'ready' });
+    await vi.waitFor(() => expect(readFile).toHaveBeenCalledTimes(1));
+
+    readFile.mockResolvedValueOnce(new Uint8Array(Buffer.from(TRIANGLE)));
+    expect(StlEditorProvider.reload(uri('/models/race.stl'))).toBe(true);
+    await vi.waitFor(() => expect(posted.filter((m) => m.type === 'load')).toHaveLength(1));
+
+    releaseFirst(new Uint8Array(Buffer.from(OLD)));
+    await first;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const loads = posted.filter((m) => m.type === 'load');
+    expect(loads).toHaveLength(1);
+    expect(loads[0].bytes).toBe(b64(TRIANGLE));
+  });
+
+  it('posts no error when the older read is the one that fails', async () => {
+    const { send, posted } = await open('/models/race-fail.stl');
+    let failFirst: (reason: Error) => void = () => undefined;
+    readFile.mockImplementationOnce(
+      () => new Promise<Uint8Array>((_resolve, reject) => (failFirst = reject)),
+    );
+    const first = send({ type: 'ready' });
+    await vi.waitFor(() => expect(readFile).toHaveBeenCalledTimes(1));
+
+    readFile.mockResolvedValueOnce(new Uint8Array(Buffer.from(TRIANGLE)));
+    StlEditorProvider.reload(uri('/models/race-fail.stl'));
+    await vi.waitFor(() => expect(posted.filter((m) => m.type === 'load')).toHaveLength(1));
+
+    failFirst(new Error('the file was in the middle of being replaced'));
+    await first;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(posted.filter((m) => m.type === 'error')).toEqual([]);
+    expect(showErrorMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('the Compare with list', () => {
+  it('leaves out a file an export is still being written to', async () => {
+    readDirectory.mockResolvedValue([
+      ['.incoming-0123456789abcdef.glb', 1],
+      ['other.stl', 1],
+      ['part.stl', 1],
+    ]);
+    try {
+      const { send, posted } = await open('/models/part.stl');
+      await send({ type: 'ready' });
+      const listed = posted.find((m) => m.type === 'load')?.siblings as string[];
+      expect(listed).toContain('other.stl');
+      expect(listed.filter((name) => name.includes('.incoming-'))).toEqual([]);
+    } finally {
+      readDirectory.mockResolvedValue([]);
+    }
   });
 });
 
@@ -478,7 +547,7 @@ describe('StlEditorProvider', () => {
   it('offers a place beside the .blend for a model exported from one, from the record on disk', async () => {
     showSaveDialog.mockResolvedValue(undefined);
     const blend = resolve(tmpdir(), 'blend-src-dir', 'part.blend');
-    const pending = await prepareExport(blend, exportsRoot.path);
+    const pending = await prepareExport(blend, '0123456789abcdef01234567', exportsRoot.path);
     writeFileSync(pending.incoming, 'glTF');
     await acceptExport(pending, exportsRoot.path);
 

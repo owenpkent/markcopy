@@ -29,6 +29,8 @@ const host = vi.hoisted(() => ({
   /** The tabs of the window, each in a view column. */
   tabs: [] as { input: unknown; group: { viewColumn: number } }[],
   cancel: undefined as undefined | (() => void),
+  /** What this window keeps in its workspace state. */
+  state: new Map<string, unknown>(),
 }));
 
 // Blender is never started by a test: the lookup and the export are replaced.
@@ -47,14 +49,24 @@ vi.mock('../src/blendExport', async (importOriginal) => {
     ...real,
     findBlender: blender.findBlender,
     exportGlb: blender.exportGlb,
-    prepareExport: (source: string) => real.prepareExport(source, blender.root),
-    acceptExport: (pending: BlendExport.PendingExport) => real.acceptExport(pending, blender.root),
+    prepareExport: (source: string, scope: string) =>
+      real.prepareExport(source, scope, blender.root),
+    acceptExport: (pending: BlendExport.PendingExport, _root: unknown, signal?: AbortSignal) =>
+      real.acceptExport(pending, blender.root, signal),
     discardExport: (pending: BlendExport.PendingExport) =>
       real.discardExport(pending, blender.root),
     renewExport: (file: string) => real.renewExport(file, blender.root),
     sweepExportDir: (_dir: unknown, now: number | undefined, shown: (file: string) => boolean) =>
       real.sweepExportDir(blender.root, now, shown),
   };
+});
+
+// Windows refuses a rename over a file another program has open, which a test
+// cannot arrange with a real file. `rename` runs the real one unless a test says so.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof FsPromises>();
+  const renameMock = vi.fn((...args: Parameters<typeof actual.rename>) => actual.rename(...args));
+  return { ...actual, rename: renameMock, default: { ...actual, rename: renameMock } };
 });
 
 // The 3D preview pulls in the video editor and more; only what the page uses of
@@ -133,10 +145,12 @@ import { DocxEditorProvider } from '../src/docxEditor';
 import { BlendEditorProvider, tendExports } from '../src/blendEditor';
 import { ExeEditorProvider } from '../src/exeEditor';
 import { ExportCancelled, acceptExport, prepareExport } from '../src/blendExport';
+import { rename } from 'node:fs/promises';
 import { runFileInfoTask } from '../src/fileInfoTask';
 import { buildBlend } from './blend/fixture';
 import type * as vscode from 'vscode';
 import type * as BlendExport from '../src/blendExport';
+import type * as FsPromises from 'node:fs/promises';
 
 const dir = mkdtempSync(join(tmpdir(), 'markcopy-blend-test-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -147,6 +161,7 @@ beforeEach(async () => {
   host.blenderPath = '';
   host.tabs = [];
   host.cancel = undefined;
+  host.state = new Map();
   // Every test has an export folder of its own, so no test sees another's models.
   blender.root = join(mkdtempSync(join(dir, 'root-')), 'markcopy-blend');
   stl.reload.mockReset().mockReturnValue(true);
@@ -169,6 +184,8 @@ beforeEach(async () => {
           },
         },
       )) as unknown as typeof vs.window.withProgress);
+  const realFs = await vi.importActual<typeof FsPromises>('node:fs/promises');
+  vi.mocked(rename).mockReset().mockImplementation(realFs.rename);
   blender.findBlender.mockReset().mockResolvedValue('/b/blender');
   // Blender's part: the file it writes is the one the export says to write to.
   let exports = 0;
@@ -177,9 +194,18 @@ beforeEach(async () => {
   });
 });
 
-const fakeContext = {
-  extensionUri: { path: '/ext', fsPath: '/ext' },
-} as unknown as vscode.ExtensionContext;
+/** A window's context: its workspace state is a store of its own, the test's own unless given. */
+function contextFor(store?: Map<string, unknown>): vscode.ExtensionContext {
+  const kept = (): Map<string, unknown> => store ?? host.state;
+  return {
+    extensionUri: { path: '/ext', fsPath: '/ext' },
+    workspaceState: {
+      get: (key: string) => kept().get(key),
+      update: async (key: string, value: unknown) => void kept().set(key, value),
+    },
+  } as unknown as vscode.ExtensionContext;
+}
+const fakeContext = contextFor();
 
 function documentAt(fsPath: string, scheme = 'file'): vscode.CustomDocument {
   const path = fsPath.replace(/\\/g, '/');
@@ -468,11 +494,18 @@ describe('View in 3D', () => {
   async function openPage(
     name: string,
     bytes: Uint8Array = OBJECTS(),
-    options: { scheme?: string } = {},
+    options: { scheme?: string; state?: Map<string, unknown>; provider?: BlendEditorProvider } = {},
   ) {
     const path = join(dir, name);
     writeFileSync(path, bytes);
-    const provider = new BlendEditorProvider(fakeContext, vi.fn(), vi.fn(), vi.fn());
+    const provider =
+      options.provider ??
+      new BlendEditorProvider(
+        options.state ? contextFor(options.state) : fakeContext,
+        vi.fn(),
+        vi.fn(),
+        vi.fn(),
+      );
     provider.reader = (request) => runFileInfoTask(request);
     const { panel, post, posted, close } = createPanel();
     const document = documentAt(path, options.scheme);
@@ -731,6 +764,23 @@ describe('View in 3D', () => {
         expect((await windowApi()).tabGroups.close).not.toHaveBeenCalled();
       });
 
+      // The window keeps its scope in the workspace state, which VS Code gives
+      // back after a reload: the same model path, not a new one.
+      it('gets the same model path back from a new provider with the same workspace state', async () => {
+        const before = await openPage('click-reload-scope.blend');
+        await before.post({ type: 'viewIn3d' });
+        const model = (await opened())[0][1].fsPath;
+        expect(host.state.get('markcopy.blend.exportScope')).toMatch(/^[a-f0-9]{8,64}$/);
+
+        const kept = new Map(host.state);
+        const after = await openPage('click-reload-scope.blend', OBJECTS(), { state: kept });
+        await after.post({ type: 'viewIn3d' });
+        expect((await opened())[1][1].fsPath).toBe(model);
+        expect(kept.get('markcopy.blend.exportScope')).toBe(
+          host.state.get('markcopy.blend.exportScope'),
+        );
+      });
+
       it('opens beside the page when no tab shows the model', async () => {
         const before = await openPage('click-reload-none.blend');
         await before.post({ type: 'viewIn3d' });
@@ -741,6 +791,80 @@ describe('View in 3D', () => {
         await after.post({ type: 'viewIn3d' });
         expect((await opened())[1][3]).toEqual({ viewColumn: -2, preview: false });
       });
+    });
+
+    describe('two windows', () => {
+      // Each window has a model of its own, so a slower export from one can
+      // never land on top of a newer one from the other.
+      it('gives each window its own model, and neither overwrites the other, in whatever order they finish', async () => {
+        let releaseFirst: () => void = () => undefined;
+        let started = 0;
+        blender.exportGlb.mockImplementation(({ output }: { output: string }) => {
+          const mine = ++started;
+          if (mine === 1) {
+            return new Promise<void>((resolve) => {
+              releaseFirst = () => {
+                writeFileSync(output, 'from the first window');
+                resolve();
+              };
+            });
+          }
+          writeFileSync(output, 'from the second window');
+          return Promise.resolve();
+        });
+        const first = await openPage('two-windows.blend', OBJECTS(), { state: new Map() });
+        const second = await openPage('two-windows.blend', OBJECTS(), { state: new Map() });
+
+        const slow = first.post({ type: 'viewIn3d' });
+        await flush();
+        await second.post({ type: 'viewIn3d' });
+        releaseFirst();
+        await slow;
+
+        const opens = await opened();
+        expect(opens).toHaveLength(2);
+        const [secondModel, firstModel] = [opens[0][1].fsPath, opens[1][1].fsPath];
+        expect(firstModel).not.toBe(secondModel);
+        expect(readFileSync(secondModel, 'utf8')).toBe('from the second window');
+        expect(readFileSync(firstModel, 'utf8')).toBe('from the first window');
+      });
+
+      it('makes one scope when two first exports start at once in one window', async () => {
+        const state = new Map<string, unknown>();
+        const writes = vi.spyOn(state, 'set');
+        const provider = new BlendEditorProvider(contextFor(state), vi.fn(), vi.fn(), vi.fn());
+        const a = await openPage('scope-once-a.blend', OBJECTS(), { provider });
+        const b = await openPage('scope-once-b.blend', OBJECTS(), { provider });
+
+        await Promise.all([a.post({ type: 'viewIn3d' }), b.post({ type: 'viewIn3d' })]);
+
+        expect(writes).toHaveBeenCalledTimes(1);
+        expect(writes.mock.calls[0][0]).toBe('markcopy.blend.exportScope');
+        const [one, two] = await opened();
+        expect(dirname(dirname(one[1].fsPath))).toBe(dirname(dirname(two[1].fsPath)));
+      });
+    });
+
+    it('stops quietly, with the earlier model intact, when cancelled while the model is being put in place', async () => {
+      const page = await openPage('click-cancel-rename.blend');
+      await page.post({ type: 'viewIn3d' });
+      const model = (await opened())[0][1].fsPath;
+      vi.mocked(rename).mockImplementationOnce(async () => {
+        host.cancel?.();
+        throw Object.assign(new Error('EBUSY: busy'), { code: 'EBUSY' });
+      });
+
+      await page.post({ type: 'viewIn3d' });
+      await flush();
+
+      expect(readFileSync(model, 'utf8')).toBe('glTF-1');
+      expect(readdirSync(dirname(model)).sort()).toEqual([
+        '.markcopy-export.json',
+        'click-cancel-rename.glb',
+      ]);
+      expect(await opened()).toHaveLength(1);
+      expect(stl.reload).toHaveBeenCalledTimes(1);
+      expect((await windowApi()).showErrorMessage).not.toHaveBeenCalled();
     });
 
     // Another window may be showing the model, and this one cannot know.
@@ -941,7 +1065,7 @@ describe('tendExports', () => {
 
   /** An export made the way the page makes one, its lease last renewed `leaseMs` ago. */
   async function exported(name: string, leaseMs = 0): Promise<{ model: string; record: string }> {
-    const pending = await prepareExport(join(dir, name));
+    const pending = await prepareExport(join(dir, name), '0123456789abcdef01234567');
     writeFileSync(pending.incoming, 'glTF');
     await acceptExport(pending);
     const record = join(dirname(pending.model), '.markcopy-export.json');

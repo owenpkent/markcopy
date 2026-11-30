@@ -9,6 +9,7 @@ import {
   exportGlb,
   exportPathKey,
   findBlender,
+  newExportScope,
   prepareExport,
   renewExport,
   sweepExportDir,
@@ -19,6 +20,9 @@ import type { Digest } from './fileInspect';
 import type { FileInfoResult } from './fileInfoTask';
 import type { OoxmlSession, RenderResult } from './ooxmlEditor';
 import { StlEditorProvider, modelSizeProblem } from './stlEditor';
+
+/** Where a window's export scope is kept in its workspace state. */
+const EXPORT_SCOPE_KEY = 'markcopy.blend.exportScope';
 
 /** What a Blender lookup came to: a button, a note on installing Blender, or neither. */
 type View3dOffer = 'ready' | 'no-blender' | undefined;
@@ -88,6 +92,27 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
   private readonly offers = new Map<string, View3dOffer>();
   // Documents with an export under way, and the way to stop it.
   private readonly running = new Map<string, AbortController>();
+
+  /**
+   * The name this window keeps its exports under (see `exportFolderName` in
+   * src/blendExport.ts): made once and kept in the workspace state, which a
+   * reload gives back and no other window shares.
+   */
+  private scope(): Promise<string> {
+    // Asked for once: two first exports at the same moment must not each make one.
+    this.scopeOnce ??= (async () => {
+      const state = this.context.workspaceState;
+      const kept = state.get<unknown>(EXPORT_SCOPE_KEY);
+      if (typeof kept === 'string' && /^[a-f0-9]{8,64}$/.test(kept)) {
+        return kept;
+      }
+      const made = newExportScope();
+      await state.update(EXPORT_SCOPE_KEY, made);
+      return made;
+    })();
+    return this.scopeOnce;
+  }
+  private scopeOnce: Promise<string> | undefined;
 
   /**
    * Stop the exports that are running. Called when the extension is deactivated.
@@ -229,7 +254,7 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
         token.onCancellationRequested(() => controller.abort());
         let pending: PendingExport | undefined;
         try {
-          pending = await prepareExport(sourcePath);
+          pending = await prepareExport(sourcePath, await this.scope());
           await exportGlb({
             blender,
             input: sourcePath,
@@ -245,7 +270,7 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
             await discardExport(pending);
             return problem;
           }
-          await acceptExport(pending);
+          await acceptExport(pending, undefined, controller.signal);
           const { model } = pending;
           pending = undefined;
           await this.show(model);

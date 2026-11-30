@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { openInDefaultApp, revealInOs } from './revealInOs';
 import { getNonce } from './previewShell';
 import { applyMarkcopySetting } from './settingsScope';
-import { exportSource } from './blendExport';
+import { exportSource, isIncomingExport } from './blendExport';
 import { basename, saveFrame } from './videoEditor';
 import { parseStlMessage } from './messages/stl';
 import { isStlSetting } from './messages/settings';
@@ -93,6 +93,18 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
     // page cannot name a path of its own for the host to read.
     const siblings = new Map<string, vscode.Uri>();
 
+    // The model is read when the page says it is ready, and again when it is
+    // replaced on disk (`reload`). Two reads can be under way at once and
+    // finish in either order, and the one that started first may have read the
+    // file as it was before. Only the read started last is allowed to say
+    // anything to the page; what an earlier one found, a model or an error, is
+    // dropped.
+    let latest = 0;
+    const load = (): Promise<void> => {
+      const mine = ++latest;
+      return this.sendLoad(webview, document.uri, siblings, () => mine === latest);
+    };
+
     webview.onDidReceiveMessage(async (raw) => {
       const msg = parseStlMessage(raw);
       if (!msg) {
@@ -100,7 +112,7 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
       }
       switch (msg.type) {
         case 'ready':
-          await this.sendLoad(webview, document.uri, siblings);
+          await load();
           break;
         case 'compare': {
           const sibling = siblings.get(msg.name);
@@ -155,7 +167,7 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
       void webview.postMessage({ type: 'setTheme', value });
     });
     const key = document.uri.toString();
-    const reload = (): void => void this.sendLoad(webview, document.uri, siblings);
+    const reload = (): void => void load();
     const reloaders = StlEditorProvider.reloaders.get(key) ?? new Set();
     StlEditorProvider.reloaders.set(key, reloaders.add(reload));
     panel.onDidDispose(() => {
@@ -171,6 +183,7 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
     webview: vscode.Webview,
     uri: vscode.Uri,
     siblings: Map<string, vscode.Uri>,
+    current: () => boolean = () => true,
   ): Promise<void> {
     // The name and full path ride on every reply, errors included, so the menu's
     // Copy as > File Name and Full Path still work for a file that failed to load.
@@ -178,6 +191,9 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
     const path = uri.fsPath;
     try {
       const model = await readModel(uri);
+      if (!current()) {
+        return;
+      }
       if ('error' in model) {
         void webview.postMessage({
           type: 'error',
@@ -191,8 +207,12 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
       // The folder listing is a convenience for the Compare with menu; a folder
       // that cannot be listed (a virtual file system, a permission) just means
       // an empty menu with Browse in it.
+      const found = await findSiblings(uri).catch(() => []);
+      if (!current()) {
+        return;
+      }
       siblings.clear();
-      for (const [label, sibling] of await findSiblings(uri).catch(() => [])) {
+      for (const [label, sibling] of found) {
         siblings.set(label, sibling);
       }
       const cfg = vscode.workspace.getConfiguration('markcopy', uri);
@@ -211,6 +231,9 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
         siblings: [...siblings.keys()],
       });
     } catch (err) {
+      if (!current()) {
+        return;
+      }
       // Into the viewport as well as the toast: a blank 3D canvas with the
       // explanation in a notification that has already faded is how someone
       // concludes the preview is broken rather than the file.
@@ -694,7 +717,10 @@ async function findSiblings(uri: vscode.Uri): Promise<Array<[string, vscode.Uri]
     }
     for (const [entry, type] of entries.slice(0, MAX_SIBLING_ENTRIES)) {
       const isFile = (type & vscode.FileType.File) !== 0;
-      if (isFile && isModelFile(entry) && !(prefix === '' && entry === own)) {
+      // Not a file MarkCopy is still exporting to (src/blendExport.ts): it is
+      // not a model yet, and its name is gone the moment it is one.
+      const staged = isIncomingExport(entry);
+      if (isFile && !staged && isModelFile(entry) && !(prefix === '' && entry === own)) {
         found.set(prefix + entry, vscode.Uri.joinPath(folder, entry));
       }
     }

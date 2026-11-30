@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type * as FsPromises from 'node:fs/promises';
+import { utimesSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -27,6 +28,7 @@ import {
   exportGlb,
   exportFolderName,
   exportSource,
+  isIncomingExport,
   findBlender,
   acceptExport,
   discardExport,
@@ -45,7 +47,13 @@ import {
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>();
   const renameMock = vi.fn((...args: Parameters<typeof actual.rename>) => actual.rename(...args));
-  return { ...actual, rename: renameMock, default: { ...actual, rename: renameMock } };
+  const utimesMock = vi.fn((...args: Parameters<typeof actual.utimes>) => actual.utimes(...args));
+  return {
+    ...actual,
+    rename: renameMock,
+    utimes: utimesMock,
+    default: { ...actual, rename: renameMock, utimes: utimesMock },
+  };
 });
 
 vi.mock('node:child_process', () => {
@@ -525,6 +533,8 @@ describe('exportFileName', () => {
 
 const RECORD = '.markcopy-export.json';
 const SOURCE = resolve(tmpdir(), 'proj', 'a.blend');
+const SCOPE = '0123456789abcdef01234567';
+const OTHER_SCOPE = 'fedcba9876543210fedcba98';
 
 describe('export folder', () => {
   let root: string;
@@ -568,63 +578,67 @@ describe('export folder', () => {
   it('refuses a folder that is really a file', async () => {
     await mkdir(dirname(root), { recursive: true });
     await writeFile(root, 'not a folder');
-    await expect(prepareExport(SOURCE, root)).rejects.toThrow('is not a directory');
+    await expect(prepareExport(SOURCE, SCOPE, root)).rejects.toThrow('is not a directory');
   });
 
   describe('exportFolderName', () => {
     it('gives the same name for the same path and another for another', () => {
-      expect(exportFolderName(SOURCE)).toBe(exportFolderName(SOURCE));
-      expect(exportFolderName(SOURCE)).not.toBe(
-        exportFolderName(resolve(tmpdir(), 'proj', 'b.blend')),
+      expect(exportFolderName(SOURCE, SCOPE)).toBe(exportFolderName(SOURCE, SCOPE));
+      expect(exportFolderName(SOURCE, SCOPE)).not.toBe(
+        exportFolderName(resolve(tmpdir(), 'proj', 'b.blend'), SCOPE),
       );
     });
 
     it('is a prefix and the first 24 hex digits of a hash', () => {
-      expect(exportFolderName(SOURCE)).toMatch(/^export-[a-f0-9]{24}$/);
+      expect(exportFolderName(SOURCE, SCOPE)).toMatch(/^export-[a-f0-9]{24}$/);
     });
 
-    it('gives two spellings of a path the same name on Windows, where one file has both', () => {
-      const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
-      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
-      try {
-        expect(exportFolderName(resolve('/Proj/Scene.blend'))).toBe(
-          exportFolderName(resolve('/proj/scene.blend')),
-        );
-      } finally {
-        if (realPlatform) {
-          Object.defineProperty(process, 'platform', realPlatform);
-        }
-      }
+    it('gives a window of its own scope another name for the same path', () => {
+      expect(exportFolderName(SOURCE, SCOPE)).not.toBe(exportFolderName(SOURCE, OTHER_SCOPE));
     });
+
+    it.runIf(process.platform === 'win32')(
+      'keeps two files whose names differ only in case apart, and a drive letter in either case together',
+      () => {
+        const layer = resolve('C:\\x\\Layer.blend');
+        expect(exportFolderName(layer, SCOPE)).not.toBe(
+          exportFolderName(resolve('C:\\x\\layer.blend'), SCOPE),
+        );
+        expect(exportFolderName(resolve('C:\\x\\a.blend'), SCOPE)).toBe(
+          exportFolderName(resolve('c:\\x\\a.blend'), SCOPE),
+        );
+      },
+    );
   });
 
   describe('prepareExport', () => {
     it('writes a record naming the model and the .blend, in a folder named for the .blend', async () => {
-      const pending = await prepareExport(SOURCE, root);
+      const pending = await prepareExport(SOURCE, SCOPE, root);
       const folder = dirname(pending.model);
       expect(dirname(folder)).toBe(root);
-      expect(basename(folder)).toBe(exportFolderName(SOURCE));
+      expect(basename(folder)).toBe(exportFolderName(SOURCE, SCOPE));
       expect(basename(pending.model)).toBe('a.glb');
       expect(JSON.parse(await readFile(join(folder, RECORD), 'utf8'))).toEqual({
         file: 'a.glb',
         source: SOURCE,
+        scope: SCOPE,
       });
     });
 
     it('has Blender write to a hidden file beside the model, never to the model', async () => {
-      const pending = await prepareExport(SOURCE, root);
+      const pending = await prepareExport(SOURCE, SCOPE, root);
       expect(basename(pending.incoming)).toMatch(/^\.incoming-[a-f0-9]{16}\.glb$/);
       expect(dirname(pending.incoming)).toBe(dirname(pending.model));
       expect(pending.incoming).not.toBe(pending.model);
     });
 
     it('gives the same model and another incoming file the second time, and renews the lease', async () => {
-      const first = await prepareExport(SOURCE, root);
+      const first = await prepareExport(SOURCE, SCOPE, root);
       const record = join(dirname(first.model), RECORD);
       const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
       await utimes(record, old, old);
 
-      const second = await prepareExport(SOURCE, root);
+      const second = await prepareExport(SOURCE, SCOPE, root);
       expect(second.model).toBe(first.model);
       expect(second.incoming).not.toBe(first.incoming);
       expect(Date.now() - (await stat(record)).mtimeMs).toBeLessThan(60_000);
@@ -632,23 +646,75 @@ describe('export folder', () => {
     });
 
     it('replaces a record it cannot believe', async () => {
-      const first = await prepareExport(SOURCE, root);
+      const first = await prepareExport(SOURCE, SCOPE, root);
       const record = join(dirname(first.model), RECORD);
       const bad = ['not json', JSON.stringify({ file: join('..', 'x.glb'), source: SOURCE })];
       for (const text of bad) {
         await writeFile(record, text);
-        const again = await prepareExport(SOURCE, root);
+        const again = await prepareExport(SOURCE, SCOPE, root);
         expect(again.model).toBe(first.model);
         expect(JSON.parse(await readFile(record, 'utf8'))).toEqual({
           file: 'a.glb',
           source: SOURCE,
+          scope: SCOPE,
         });
       }
     });
 
+    it('refuses a window scope that is not one MarkCopy made', async () => {
+      await expect(prepareExport(SOURCE, 'not hex', root)).rejects.toThrow(
+        'no name for this window',
+      );
+      await expect(prepareExport(SOURCE, '', root)).rejects.toThrow('no name for this window');
+    });
+
+    it('gives two windows two folders for the same .blend', async () => {
+      const mine = await prepareExport(SOURCE, SCOPE, root);
+      const theirs = await prepareExport(SOURCE, OTHER_SCOPE, root);
+      expect(dirname(theirs.model)).not.toBe(dirname(mine.model));
+      expect(await readdir(root)).toHaveLength(2);
+    });
+
+    // A sweep in another window takes the record before it deletes the export,
+    // so a claim that finds it gone has lost to the sweep and starts over.
+    it('starts over from an empty folder when a sweep takes the record in the moment of the claim', async () => {
+      const first = await prepareExport(SOURCE, SCOPE, root);
+      const folder = dirname(first.model);
+      const record = join(folder, RECORD);
+      const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
+      vi.mocked(utimes).mockImplementationOnce(async () => {
+        await real.rm(record);
+        throw Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' });
+      });
+
+      const second = await prepareExport(SOURCE, SCOPE, root);
+
+      expect(second.model).toBe(first.model);
+      expect(JSON.parse(await readFile(record, 'utf8'))).toEqual({
+        file: 'a.glb',
+        source: SOURCE,
+        scope: SCOPE,
+      });
+      await writeFile(second.model, 'glTF');
+      expect(await exportSource(second.model, root)).toBe(SOURCE);
+    });
+
+    it('starts over when the sweep took the folder itself', async () => {
+      const first = await prepareExport(SOURCE, SCOPE, root);
+      const folder = dirname(first.model);
+      const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
+      vi.mocked(utimes).mockImplementationOnce(async () => {
+        await real.rm(folder, { recursive: true });
+        throw Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' });
+      });
+
+      const second = await prepareExport(SOURCE, SCOPE, root);
+      expect((await stat(join(dirname(second.model), RECORD))).isFile()).toBe(true);
+    });
+
     it('leaves a path too long for the record out of it', async () => {
       const long = resolve(tmpdir(), 'proj', `${'n'.repeat(17_000)}.blend`);
-      const pending = await prepareExport(long, root);
+      const pending = await prepareExport(long, SCOPE, root);
       expect(JSON.parse(await readFile(join(dirname(pending.model), RECORD), 'utf8'))).toEqual({
         file: exportFileName(basename(long)),
       });
@@ -659,10 +725,10 @@ describe('export folder', () => {
 
   describe('acceptExport', () => {
     it('puts the new file in the place of the model, whole', async () => {
-      const first = await prepareExport(SOURCE, root);
+      const first = await prepareExport(SOURCE, SCOPE, root);
       await writeFile(first.incoming, 'first');
       await acceptExport(first, root);
-      const second = await prepareExport(SOURCE, root);
+      const second = await prepareExport(SOURCE, SCOPE, root);
       await writeFile(second.incoming, 'second');
       await acceptExport(second, root);
 
@@ -671,7 +737,7 @@ describe('export folder', () => {
     });
 
     it('leaves another file in the folder alone', async () => {
-      const pending = await prepareExport(SOURCE, root);
+      const pending = await prepareExport(SOURCE, SCOPE, root);
       const picture = join(dirname(pending.model), 'a-view.png');
       await writeFile(picture, 'PNG');
       await writeFile(pending.incoming, 'glTF');
@@ -680,7 +746,7 @@ describe('export folder', () => {
     });
 
     it('rejects a pending export that is not inside the root', async () => {
-      const pending = await prepareExport(SOURCE, root);
+      const pending = await prepareExport(SOURCE, SCOPE, root);
       await writeFile(pending.incoming, 'glTF');
       const other = await mkdtemp(join(tmpdir(), 'markcopy-blendother-'));
       const notHere = 'not where MarkCopy keeps';
@@ -711,7 +777,7 @@ describe('export folder', () => {
       const refused = (code: string): Error => Object.assign(new Error(`${code}: busy`), { code });
 
       it('tries again, and succeeds once the other program lets go', async () => {
-        const pending = await prepareExport(SOURCE, root);
+        const pending = await prepareExport(SOURCE, SCOPE, root);
         await writeFile(pending.incoming, 'new');
         vi.mocked(rename)
           .mockRejectedValueOnce(refused('EBUSY'))
@@ -722,9 +788,9 @@ describe('export folder', () => {
       });
 
       it('gives up after repeated refusals, with the earlier model as it was', async () => {
-        const first = await prepareExport(SOURCE, root);
+        const first = await prepareExport(SOURCE, SCOPE, root);
         await writeFile(first.model, 'earlier');
-        const pending = await prepareExport(SOURCE, root);
+        const pending = await prepareExport(SOURCE, SCOPE, root);
         await writeFile(pending.incoming, 'new');
         vi.mocked(rename).mockRejectedValue(refused('EPERM'));
         await expect(acceptExport(pending, root)).rejects.toThrow(
@@ -733,8 +799,41 @@ describe('export folder', () => {
         expect(await readFile(pending.model, 'utf8')).toBe('earlier');
       });
 
+      it('rejects with ExportCancelled for a signal already aborted, with the earlier model intact', async () => {
+        const first = await prepareExport(SOURCE, SCOPE, root);
+        await writeFile(first.model, 'earlier');
+        const pending = await prepareExport(SOURCE, SCOPE, root);
+        await writeFile(pending.incoming, 'new');
+        const controller = new AbortController();
+        controller.abort();
+
+        await expect(acceptExport(pending, root, controller.signal)).rejects.toBeInstanceOf(
+          ExportCancelled,
+        );
+        expect(vi.mocked(rename)).not.toHaveBeenCalled();
+        expect(await readFile(pending.model, 'utf8')).toBe('earlier');
+      });
+
+      it('stops trying when the export is cancelled while it waits to try again', async () => {
+        const first = await prepareExport(SOURCE, SCOPE, root);
+        await writeFile(first.model, 'earlier');
+        const pending = await prepareExport(SOURCE, SCOPE, root);
+        await writeFile(pending.incoming, 'new');
+        const controller = new AbortController();
+        vi.mocked(rename).mockImplementationOnce(async () => {
+          setTimeout(() => controller.abort(), 20);
+          throw refused('EBUSY');
+        });
+
+        await expect(acceptExport(pending, root, controller.signal)).rejects.toBeInstanceOf(
+          ExportCancelled,
+        );
+        expect(vi.mocked(rename)).toHaveBeenCalledTimes(1);
+        expect(await readFile(pending.model, 'utf8')).toBe('earlier');
+      });
+
       it('does not retry an error that waiting will not cure', async () => {
-        const pending = await prepareExport(SOURCE, root);
+        const pending = await prepareExport(SOURCE, SCOPE, root);
         vi.mocked(rename).mockRejectedValue(refused('ENOENT'));
         await expect(acceptExport(pending, root)).rejects.toThrow('could not be put in place');
         expect(vi.mocked(rename)).toHaveBeenCalledTimes(1);
@@ -744,9 +843,9 @@ describe('export folder', () => {
 
   describe('discardExport', () => {
     it('removes only the file that was being written', async () => {
-      const first = await prepareExport(SOURCE, root);
+      const first = await prepareExport(SOURCE, SCOPE, root);
       await writeFile(first.model, 'earlier');
-      const pending = await prepareExport(SOURCE, root);
+      const pending = await prepareExport(SOURCE, SCOPE, root);
       await writeFile(pending.incoming, 'half');
 
       await discardExport(pending, root);
@@ -755,12 +854,12 @@ describe('export folder', () => {
     });
 
     it('is quiet about a file that is already gone', async () => {
-      const pending = await prepareExport(SOURCE, root);
+      const pending = await prepareExport(SOURCE, SCOPE, root);
       await expect(discardExport(pending, root)).resolves.toBeUndefined();
     });
 
     it('touches nothing outside the root, or anything not named like an incoming file', async () => {
-      const pending = await prepareExport(SOURCE, root);
+      const pending = await prepareExport(SOURCE, SCOPE, root);
       const folder = dirname(pending.model);
       await writeFile(pending.model, 'earlier');
       const outside = join(dirname(root), 'precious.glb');
@@ -807,7 +906,7 @@ describe('export folder', () => {
     it.runIf(process.platform === 'win32')(
       'accepts an export whose path arrives with the drive letter lowercased',
       async () => {
-        const pending = await prepareExport(SOURCE, root);
+        const pending = await prepareExport(SOURCE, SCOPE, root);
         await writeFile(pending.incoming, 'glTF');
         const lower = (path: string): string => path[0].toLowerCase() + path.slice(1);
         const raised = root[0].toUpperCase() + root.slice(1);
@@ -825,7 +924,7 @@ describe('export folder', () => {
     // Nothing is remembered in memory: what a window that was reloaded, or that
     // never made the export, has to go on is the files.
     it('gives the .blend a model came from, from the files alone', async () => {
-      const pending = await prepareExport(SOURCE, root);
+      const pending = await prepareExport(SOURCE, SCOPE, root);
       await writeFile(pending.model, 'glTF');
       vi.resetModules();
       const fresh = await import('../src/blendExport');
@@ -833,7 +932,7 @@ describe('export folder', () => {
     });
 
     it('gives nothing for a file outside the root or for another file in the folder', async () => {
-      const pending = await prepareExport(SOURCE, root);
+      const pending = await prepareExport(SOURCE, SCOPE, root);
       await writeFile(pending.model, 'glTF');
       const stray = join(dirname(root), 'a.glb');
       await writeFile(stray, 'glTF');
@@ -842,11 +941,19 @@ describe('export folder', () => {
     });
 
     it('gives nothing for a record whose .blend is not the one the folder is named for', async () => {
-      const pending = await prepareExport(SOURCE, root);
+      const pending = await prepareExport(SOURCE, SCOPE, root);
       await writeFile(pending.model, 'glTF');
       const record = join(dirname(pending.model), RECORD);
       const elsewhere = resolve(tmpdir(), 'elsewhere', 'a.blend');
-      await writeFile(record, JSON.stringify({ file: 'a.glb', source: elsewhere }));
+      await writeFile(record, JSON.stringify({ file: 'a.glb', source: elsewhere, scope: SCOPE }));
+      expect(await exportSource(pending.model, root)).toBeUndefined();
+      // The scope has to be the one the folder is named for as well.
+      await writeFile(
+        record,
+        JSON.stringify({ file: 'a.glb', source: SOURCE, scope: OTHER_SCOPE }),
+      );
+      expect(await exportSource(pending.model, root)).toBeUndefined();
+      await writeFile(record, JSON.stringify({ file: 'a.glb', source: SOURCE }));
       expect(await exportSource(pending.model, root)).toBeUndefined();
       await writeFile(record, JSON.stringify({ file: 'a.glb', source: 'a.blend' }));
       expect(await exportSource(pending.model, root)).toBeUndefined();
@@ -854,8 +961,19 @@ describe('export folder', () => {
   });
 });
 
+describe('isIncomingExport', () => {
+  it('names the file Blender writes to and nothing else', () => {
+    expect(isIncomingExport('.incoming-0123456789abcdef.glb')).toBe(true);
+    expect(isIncomingExport('a.glb')).toBe(false);
+    expect(isIncomingExport('.incoming-xyz.glb')).toBe(false);
+    expect(isIncomingExport('incoming-abc.glb')).toBe(false);
+    expect(isIncomingExport('.incoming-abc.glb.png')).toBe(false);
+  });
+});
+
 describe('sweepExportDir', () => {
   const DAY = 24 * 60 * 60 * 1000;
+  const EVICTING = '.markcopy-export.evicting';
   let sourceCount = 0;
   let root: string;
   let outside: string;
@@ -881,7 +999,7 @@ describe('sweepExportDir', () => {
     dir: string = root,
     source: string = resolve(tmpdir(), `proj${++sourceCount}`, 'a.blend'),
   ): Promise<string> {
-    const file = (await prepareExport(source, dir)).model;
+    const file = (await prepareExport(source, SCOPE, dir)).model;
     await writeFile(file, 'glTF');
     await age(join(dirname(file), RECORD), leaseMs, now);
     // The folder's own date is the export's age, which no longer decides anything.
@@ -966,7 +1084,7 @@ describe('sweepExportDir', () => {
     await rm(file);
     await mkdir(file);
     await sweepExportDir(root, now);
-    expect((await readdir(dirname(file))).sort()).toEqual([RECORD, 'a.glb']);
+    expect((await readdir(dirname(file))).sort()).toEqual([EVICTING, 'a.glb']);
 
     await rm(file, { recursive: true });
     await writeFile(file, 'glTF');
@@ -1069,7 +1187,7 @@ describe('sweepExportDir', () => {
   // The first export of a .blend failed: a record and nothing else.
   it('removes the record and the folder of an export past its lease that never had a model', async () => {
     const now = Date.now();
-    const pending = await prepareExport(resolve(tmpdir(), 'projx', 'a.blend'), root);
+    const pending = await prepareExport(resolve(tmpdir(), 'projx', 'a.blend'), SCOPE, root);
     const folder = dirname(pending.model);
     await age(join(folder, RECORD), 3 * DAY, now);
 
@@ -1086,6 +1204,78 @@ describe('sweepExportDir', () => {
     await sweepExportDir(root, now);
     await expect(stat(model)).rejects.toThrow();
     expect(await readdir(dirname(model))).toEqual(['a-view.png']);
+  });
+
+  describe('a refresh that starts during the sweep', () => {
+    // `shown` is asked after the sweep has read a lease that ran out and before
+    // it takes the record, so it stands in for another window's renewal.
+    it('keeps the model and the record when the lease is renewed in that moment', async () => {
+      const now = Date.now();
+      const model = await exported(3 * DAY, now);
+      const record = join(dirname(model), RECORD);
+
+      await sweepExportDir(root, now, () => {
+        const renewed = new Date(now);
+        utimesSync(record, renewed, renewed);
+        return false;
+      });
+
+      expect((await stat(model)).isFile()).toBe(true);
+      expect(await readdir(dirname(model))).not.toContain(EVICTING);
+      expect(await exportSource(model, root)).toBeDefined();
+    });
+
+    it('removes the whole export when nothing renews it', async () => {
+      const now = Date.now();
+      const model = await exported(3 * DAY, now);
+      await sweepExportDir(root, now, () => false);
+      await expect(stat(dirname(model))).rejects.toThrow();
+    });
+  });
+
+  describe('a record the sweep took', () => {
+    const take = async (model: string): Promise<string> => {
+      const taken = join(dirname(model), EVICTING);
+      await rename(join(dirname(model), RECORD), taken);
+      return taken;
+    };
+
+    it('finishes an export whose taken record is past its lease and has no record beside it', async () => {
+      const now = Date.now();
+      const model = await exported(3 * DAY, now);
+      await take(model);
+      await sweepExportDir(root, now);
+      await expect(stat(dirname(model))).rejects.toThrow();
+    });
+
+    it('leaves an export whose taken record is inside its lease, for the sweep that took it', async () => {
+      const now = Date.now();
+      const model = await exported(60_000, now);
+      const taken = await take(model);
+      await sweepExportDir(root, now);
+      expect((await stat(model)).isFile()).toBe(true);
+      expect((await stat(taken)).isFile()).toBe(true);
+    });
+
+    it('removes a taken record beside a live fresh one and keeps the model', async () => {
+      const now = Date.now();
+      const model = await exported(60_000, now);
+      const folder = dirname(model);
+      await writeFile(join(folder, EVICTING), await readFile(join(folder, RECORD)));
+      await age(join(folder, EVICTING), 3 * DAY, now);
+
+      await sweepExportDir(root, now);
+
+      expect((await stat(model)).isFile()).toBe(true);
+      expect((await readdir(folder)).sort()).toEqual([RECORD, 'a.glb']);
+    });
+
+    it('is not renewed: a lease cannot be renewed once its record is taken', async () => {
+      const now = Date.now();
+      const model = await exported(3 * DAY, now);
+      await take(model);
+      expect(await renewExport(model, root, now)).toBe(false);
+    });
   });
 
   it('does nothing when there is no folder yet', async () => {

@@ -769,6 +769,26 @@ describe('3D viewer GLB and STEP', () => {
     expect(meshes()).toHaveLength(2);
   }, 30000);
 
+  // A model replaced on disk is asked for again while the first read is still
+  // building (a STEP file waits for its engine).
+  it('shows the model asked for last when an earlier one finishes building after it', async () => {
+    await import('../src/webview/stl');
+    let release = () => {};
+    engineGate.hold = new Promise<void>((resolve) => (release = resolve));
+    load({ format: 'step', name: 'older.step', bytes: file('sample.step') });
+    await vi.waitFor(() => expect(engineGate.calls).toBeGreaterThan(0));
+    load({ bytes: boxStl([0, 0, 0], [10, 20, 30]) });
+    const boxStats = '12 triangles\n10.00 × 20.00 × 30.00\nGrid 1';
+    await vi.waitFor(() => expect(stats()).toBe(boxStats));
+
+    release();
+    await vi.waitFor(() => expect(engineGate.answered).toBe(engineGate.calls), { timeout: 20000 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(stats()).toBe(boxStats);
+    expect(meshes()).toHaveLength(1);
+  }, 30000);
+
   it('does not bring an overlay back when Stop Comparing came before a pending STEP one', async () => {
     await import('../src/webview/stl');
     let release = () => {};
