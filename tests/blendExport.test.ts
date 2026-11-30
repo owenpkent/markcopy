@@ -11,6 +11,7 @@ import {
   rm,
   stat,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -19,6 +20,7 @@ import {
   blenderCandidates,
   EXPORT_EXPR,
   EXPORT_TIMEOUT_MS,
+  INCOMING_STALE_MS,
   ExportCancelled,
   exportArgs,
   exportDir,
@@ -982,14 +984,67 @@ describe('deleteExports', () => {
     return file;
   }
 
-  it('deletes the models, records and incoming files of every scope, and the folders', async () => {
+  /** Give a file the age of one a dead export left behind. */
+  const age = async (file: string, ms: number): Promise<void> => {
+    const then = new Date(Date.now() - ms);
+    await utimes(file, then, then);
+  };
+
+  it('deletes the models and the old incoming files of every scope, and nothing else', async () => {
     const one = await exported(root, SCOPE, 10);
     const two = await exported(root, OTHER_SCOPE, 20);
-    await writeFile(join(dirname(one), '.incoming-0123456789abcdef.glb'), 'half');
-    await writeFile(join(dirname(two), '.incoming-fedcba9876543210.glb'), 'half');
+    const halfOne = join(dirname(one), '.incoming-0123456789abcdef.glb');
+    const halfTwo = join(dirname(two), '.incoming-fedcba9876543210.glb');
+    await writeFile(halfOne, 'half');
+    await writeFile(halfTwo, 'half');
+    await age(halfOne, INCOMING_STALE_MS + 60_000);
+    await age(halfTwo, INCOMING_STALE_MS + 60_000);
 
     expect(await deleteExports(root)).toEqual({ deleted: 2, bytes: 30, kept: 0 });
-    expect(await readdir(root)).toEqual([]);
+    // The records and the folders stay: the next export reuses them.
+    expect(await readdir(dirname(one))).toEqual([RECORD]);
+    expect(await readdir(dirname(two))).toEqual([RECORD]);
+    expect((await readdir(root)).sort()).toEqual([SCOPE, OTHER_SCOPE].sort());
+  });
+
+  it('keeps an incoming file under an hour old, which may be an export in another window', async () => {
+    const model = await exported();
+    const live = join(dirname(model), '.incoming-0123456789abcdef.glb');
+    const dead = join(dirname(model), '.incoming-fedcba9876543210.glb');
+    await writeFile(live, 'half');
+    await writeFile(dead, 'half');
+    await age(live, INCOMING_STALE_MS - 60_000);
+    await age(dead, INCOMING_STALE_MS + 60_000);
+
+    await deleteExports(root);
+
+    expect((await readdir(dirname(model))).sort()).toEqual([basename(live), RECORD]);
+  });
+
+  it('does not strand a model published after it found the folder without one', async () => {
+    const source = newSource();
+    const pending = await prepareExport(source, SCOPE, root);
+    await writeFile(pending.incoming, 'glTF');
+
+    // The command runs in the middle of the export: a record, and no model yet.
+    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0 });
+    await acceptExport(pending, root);
+
+    expect(await exportSource(pending.model, root)).toBe(source);
+    expect(await deleteExports(root)).toEqual({ deleted: 1, bytes: 4, kept: 0 });
+    await expect(stat(pending.model)).rejects.toThrow();
+  });
+
+  it('leaves the record and the folders, so the next export reuses them', async () => {
+    const source = newSource();
+    const model = await exported(root, SCOPE, 4, source);
+    await deleteExports(root);
+
+    expect(await readdir(dirname(model))).toEqual([RECORD]);
+    expect(await readdir(root)).toEqual([SCOPE]);
+    expect(await exportSource(model, root)).toBe(source);
+    const again = await prepareExport(source, SCOPE, root);
+    expect(again.model).toBe(model);
   });
 
   it('leaves a picture saved beside a model readable at its path, and the folders it is in', async () => {
@@ -999,7 +1054,7 @@ describe('deleteExports', () => {
 
     expect(await deleteExports(root)).toMatchObject({ deleted: 1, kept: 0 });
     expect(await readFile(picture, 'utf8')).toBe('PNG');
-    expect(await readdir(dirname(model))).toEqual(['mine.png']);
+    expect((await readdir(dirname(model))).sort()).toEqual([RECORD, 'mine.png']);
     expect(await readdir(root)).toEqual([SCOPE]);
   });
 
@@ -1010,7 +1065,7 @@ describe('deleteExports', () => {
 
     expect(result).toEqual({ deleted: 1, bytes: 4, kept: 1 });
     expect((await readdir(dirname(shown))).sort()).toEqual([RECORD, 'a.glb']);
-    await expect(stat(dirname(other))).rejects.toThrow();
+    expect(await readdir(dirname(other))).toEqual([RECORD]);
     expect(await exportSource(shown, root)).toBeDefined();
   });
 
@@ -1028,7 +1083,7 @@ describe('deleteExports', () => {
 
     expect(await deleteExports(root)).toEqual({ deleted: 1, bytes: 4, kept: 1 });
     expect((await readdir(dirname(busy))).sort()).toEqual([RECORD, 'a.glb']);
-    await expect(stat(dirname(free))).rejects.toThrow();
+    expect(await readdir(dirname(free))).toEqual([RECORD]);
   });
 
   it('keeps a folder where the model should be, and its record', async () => {
@@ -1089,7 +1144,11 @@ describe('deleteExports', () => {
     expect(await readdir(notes)).toEqual(['a.glb']);
     expect(await readFile(join(root, 'export-file01'), 'utf8')).toBe('a file');
     expect(await readdir(stray)).toEqual(['a.glb']);
-    expect((await readdir(dirname(model))).sort()).toEqual(['.incoming-xyz.glb', 'my-variant.glb']);
+    expect((await readdir(dirname(model))).sort()).toEqual([
+      '.incoming-xyz.glb',
+      RECORD,
+      'my-variant.glb',
+    ]);
   });
 
   it('does not act on a record that names a path or another kind of file', async () => {

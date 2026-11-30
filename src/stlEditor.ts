@@ -100,6 +100,13 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
     // anything to the page; what an earlier one found, a model or an error, is
     // dropped.
     let latest = 0;
+    // A comparison read that finishes after a newer load of the model has begun
+    // says nothing: that load may have posted an error, which a late `compare`
+    // reply would replace with counts for a model that is no longer there.
+    const startedAt = (): (() => boolean) => {
+      const mine = latest;
+      return () => mine === latest;
+    };
     const load = (): Promise<void> => {
       const mine = ++latest;
       return this.sendLoad(webview, document.uri, siblings, () => mine === latest);
@@ -117,12 +124,12 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
         case 'compare': {
           const sibling = siblings.get(msg.name);
           if (sibling) {
-            await this.sendCompare(webview, sibling, msg.name);
+            await this.sendCompare(webview, sibling, msg.name, startedAt());
           }
           break;
         }
         case 'compareBrowse':
-          await this.browseCompare(webview, document.uri);
+          await this.browseCompare(webview, document.uri, startedAt);
           break;
         case 'revealInOS':
           revealInOs(document.uri);
@@ -250,7 +257,12 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
   // The second model of a comparison. It goes through exactly the checks the
   // first one did; a refusal is a toast, since the first model is still on
   // screen and should stay there.
-  private async sendCompare(webview: vscode.Webview, uri: vscode.Uri, name: string): Promise<void> {
+  private async sendCompare(
+    webview: vscode.Webview,
+    uri: vscode.Uri,
+    name: string,
+    current: () => boolean = () => true,
+  ): Promise<void> {
     if (modelFormat(uri) === 'gcode') {
       // Toolpaths have no model to lay over another; say so without reading it.
       void webview.postMessage({
@@ -261,6 +273,9 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
     }
     try {
       const model = await readModel(uri);
+      if (!current()) {
+        return;
+      }
       if ('error' in model) {
         void webview.postMessage({ type: 'toast', message: model.error });
         return;
@@ -273,6 +288,9 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
         ...model.materials,
       });
     } catch (err) {
+      if (!current()) {
+        return;
+      }
       void webview.postMessage({
         type: 'toast',
         message: `Could not read ${name} (${String(err)}).`,
@@ -280,7 +298,11 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
     }
   }
 
-  private async browseCompare(webview: vscode.Webview, uri: vscode.Uri): Promise<void> {
+  private async browseCompare(
+    webview: vscode.Webview,
+    uri: vscode.Uri,
+    startedAt: () => () => boolean,
+  ): Promise<void> {
     const picked = await vscode.window.showOpenDialog({
       canSelectMany: false,
       defaultUri: vscode.Uri.joinPath(uri, '..'),
@@ -289,7 +311,8 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
       title: `Compare ${basename(uri)} with`,
     });
     if (picked?.[0]) {
-      await this.sendCompare(webview, picked[0], basename(picked[0]));
+      // Taken once a file is picked: a load during the dialog is not a stale read.
+      await this.sendCompare(webview, picked[0], basename(picked[0]), startedAt());
     }
   }
 

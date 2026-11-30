@@ -116,6 +116,24 @@ vi.mock('vscode', () => ({
       public viewType: string,
     ) {}
   },
+  TabInputText: class {
+    constructor(public uri: unknown) {}
+  },
+  TabInputTextDiff: class {
+    constructor(
+      public original: unknown,
+      public modified: unknown,
+    ) {}
+  },
+  TabInputNotebook: class {
+    constructor(public uri: unknown) {}
+  },
+  TabInputNotebookDiff: class {
+    constructor(
+      public original: unknown,
+      public modified: unknown,
+    ) {}
+  },
   commands: { executeCommand: vi.fn() },
   window: {
     setStatusBarMessage: vi.fn(),
@@ -1010,6 +1028,43 @@ describe('View in 3D', () => {
     });
   });
 
+  describe('the delete command during an export', () => {
+    it('keeps the model this window is about to publish', async () => {
+      const page = await openPage('cmd-running.blend');
+      await page.post({ type: 'viewIn3d' });
+      const model = join(
+        blender.root,
+        readdirSync(blender.root)[0],
+        readdirSync(join(blender.root, readdirSync(blender.root)[0]))[0],
+        'cmd-running.glb',
+      );
+      expect(existsSync(model)).toBe(true);
+
+      let release: () => void = () => undefined;
+      blender.exportGlb.mockImplementationOnce(
+        ({ output }: { output: string }) =>
+          new Promise<void>((resolve) => {
+            release = () => {
+              writeFileSync(output, 'glTF-new');
+              resolve();
+            };
+          }),
+      );
+      const click = page.post({ type: 'viewIn3d' });
+      await vi.waitFor(() => expect(page.provider.exportingModels()).toEqual([model]));
+      const vs = await import('vscode');
+      vi.mocked(vs.window.showWarningMessage).mockResolvedValue('Delete' as never);
+      vi.mocked(vs.window.showInformationMessage).mockResolvedValue(undefined);
+
+      await deleteBlenderExports(page.provider);
+
+      expect(existsSync(model)).toBe(true);
+      release();
+      await click;
+      expect(page.provider.exportingModels()).toEqual([]);
+    });
+  });
+
   describe('closing', () => {
     it('stops an export under way when the page closes', async () => {
       let signalSeen: AbortSignal | undefined;
@@ -1109,6 +1164,31 @@ describe('deleteBlenderExports', () => {
     expect(said).toMatch(/Deleted 1 exported 3D model/);
     expect(said).toMatch(/MB/);
     expect(said).toMatch(/1 still shown/);
+  });
+
+  it('keeps a model open in the text editor, in a diff, or in a notebook tab', async () => {
+    const vs = await import('vscode');
+    const text = await exported('cmd-text.blend');
+    const left = await exported('cmd-left.blend');
+    const right = await exported('cmd-right.blend');
+    const note = await exported('cmd-note.blend');
+    const gone = await exported('cmd-gone2.blend');
+    const tab = (input: unknown) => ({ input, group: { viewColumn: 1 } });
+    host.tabs = [
+      tab(new vs.TabInputText(vs.Uri.file(text))),
+      tab(new vs.TabInputTextDiff(vs.Uri.file(left), vs.Uri.file(right))),
+      tab(new vs.TabInputNotebook(vs.Uri.file(note), 'x')),
+      // Not a file on this machine: never matches a path.
+      tab(new vs.TabInputText({ scheme: 'untitled', fsPath: gone })),
+    ];
+    await confirm('Delete');
+
+    await deleteBlenderExports();
+
+    for (const kept of [text, left, right, note]) {
+      expect(existsSync(kept)).toBe(true);
+    }
+    expect(existsSync(gone)).toBe(false);
   });
 
   it('says there is nothing to delete, without asking, when there is no export folder', async () => {

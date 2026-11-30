@@ -16,7 +16,7 @@ Every command and setting, and how to change them without leaving the preview.
 | MarkCopy: Recompile LaTeX                              | `markcopy.recompileTex`           | Recompiles the focused LaTeX preview.                                                                                  |
 | MarkCopy: Read This File                               | `markcopy.fileInfo.read`          | Reads the executable, package or Blender file whose info page is in front, as its **Read this file** button does.      |
 | MarkCopy: Open as Package Info                         | `markcopy.fileInfo.openAsPackage` | Opens the file given, or the active editor's file, in the package info page (for an extensionless Mach-O or ELF file). |
-| MarkCopy: Delete Exported 3D Models from Blender Files | `markcopy.deleteBlenderExports`   | Deletes the models View in 3D exported, in every window, except those a tab of this window shows. Asks first.          |
+| MarkCopy: Delete Exported 3D Models from Blender Files | `markcopy.deleteBlenderExports`   | Deletes the models View in 3D exported, in every window, except those open in a tab of this window. Asks first.        |
 | MarkCopy: Settings                                     | `markcopy.openSettings`           | Opens the MarkCopy settings.                                                                                           |
 
 ## Settings

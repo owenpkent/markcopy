@@ -557,6 +557,63 @@ describe('StlEditorProvider', () => {
         format: 'stl',
       });
     });
+
+    describe('a comparison read that a refresh of the model overtakes', () => {
+      /** Hold the next file read, and release it with the comparison's bytes. */
+      const holdRead = (): { release: () => void } => {
+        let release: () => void = () => undefined;
+        readFile.mockImplementationOnce(
+          () =>
+            new Promise<Uint8Array>((resolve) => {
+              release = () => resolve(new Uint8Array(Buffer.from(TRIANGLE)));
+            }),
+        );
+        return { release: () => release() };
+      };
+      const refreshFails = async (posted: { type: string }[]): Promise<void> => {
+        // Every panel left open by earlier tests reloads too, so the failure is not once-only.
+        readFile.mockRejectedValue(new Error('the file was replaced'));
+        StlEditorProvider.reload({ toString: () => '/models/part.stl' } as vscode.Uri);
+        await vi.waitFor(() => expect(posted.map((m) => m.type)).toContain('error'));
+      };
+
+      it('posts no compare after the error, for a model from the list', async () => {
+        const { send, posted } = await open();
+        await send({ type: 'ready' });
+        readFile.mockClear();
+        const held = holdRead();
+        const compare = send({ type: 'compare', name: 'other.stl' });
+        await vi.waitFor(() => expect(readFile).toHaveBeenCalledTimes(1));
+
+        await refreshFails(posted);
+        held.release();
+        await compare;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        expect(posted.some((m) => m.type === 'compare')).toBe(false);
+        expect(posted.at(-1)?.type).toBe('error');
+      });
+
+      it('posts no compare after the error, for a file picked with Browse', async () => {
+        const { send, posted } = await open();
+        await send({ type: 'ready' });
+        readFile.mockClear();
+        const held = holdRead();
+        showOpenDialog.mockResolvedValueOnce([
+          { path: '/elsewhere/old.stl', fsPath: '/elsewhere/old.stl' },
+        ]);
+        const compare = send({ type: 'compareBrowse' });
+        await vi.waitFor(() => expect(readFile).toHaveBeenCalledTimes(1));
+
+        await refreshFails(posted);
+        held.release();
+        await compare;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        expect(posted.some((m) => m.type === 'compare')).toBe(false);
+        expect(posted.at(-1)?.type).toBe('error');
+      });
+    });
   });
 
   it('names the file in the error when it cannot be read', async () => {

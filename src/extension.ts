@@ -475,7 +475,9 @@ export function activate(context: vscode.ExtensionContext): void {
 
     // Exported Blender models are never deleted automatically; this is how a
     // reader reclaims the space.
-    vscode.commands.registerCommand('markcopy.deleteBlenderExports', () => deleteBlenderExports()),
+    vscode.commands.registerCommand('markcopy.deleteBlenderExports', () =>
+      deleteBlenderExports(blendProvider),
+    ),
 
     vscode.commands.registerCommand('markcopy.openSettings', () => {
       vscode.commands.executeCommand('workbench.action.openSettings', '@ext:OwenPKent.markcopy');

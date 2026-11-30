@@ -41,16 +41,42 @@ function customTabs(): Array<{ tab: vscode.Tab; input: vscode.TabInputCustom }> 
   return tabs;
 }
 
+/** Every file-scheme URI a tab of this window has open, in any kind of editor. */
+function openFileUris(): vscode.Uri[] {
+  const uris: Array<vscode.Uri | undefined> = [];
+  for (const group of vscode.window.tabGroups.all) {
+    for (const { input } of group.tabs) {
+      if (
+        input instanceof vscode.TabInputCustom ||
+        input instanceof vscode.TabInputText ||
+        input instanceof vscode.TabInputNotebook
+      ) {
+        uris.push(input.uri);
+      } else if (
+        input instanceof vscode.TabInputTextDiff ||
+        input instanceof vscode.TabInputNotebookDiff
+      ) {
+        uris.push(input.original, input.modified);
+      }
+    }
+  }
+  return uris.filter((uri): uri is vscode.Uri => uri?.scheme === 'file');
+}
+
 /**
  * The command that reclaims the disk space of exported models: deletes every
  * model MarkCopy exported from a Blender file, in every window's scope, after a
  * warning.
  *
  * Nothing deletes an export on its own, so this is the only way they go. A model
- * a tab of this window shows is kept. A tab in another window that shows one
+ * open in any tab of this window (the 3D preview, a text editor, a diff) is kept,
+ * and so is one an export of this window is about to publish. Records and folders
+ * stay (see `deleteExports`). A tab in another window that shows one
  * loses its file, which the warning says; View in 3D exports it again.
  */
-export async function deleteBlenderExports(): Promise<void> {
+export async function deleteBlenderExports(
+  provider?: Pick<BlendEditorProvider, 'exportingModels'>,
+): Promise<void> {
   const root = exportDir();
   if (!existsSync(root)) {
     void vscode.window.showInformationMessage('There are no exported 3D models to delete.');
@@ -69,11 +95,9 @@ export async function deleteBlenderExports(): Promise<void> {
     return;
   }
   // Read after the answer, not before: a tab may have opened or closed meanwhile.
-  const shown = new Set<string>();
-  for (const { input } of customTabs()) {
-    if (input.uri.scheme === 'file') {
-      shown.add(exportPathKey(input.uri.fsPath));
-    }
+  const shown = new Set<string>(openFileUris().map((uri) => exportPathKey(uri.fsPath)));
+  for (const model of provider?.exportingModels() ?? []) {
+    shown.add(exportPathKey(model));
   }
   const { deleted, bytes, kept } = await deleteExports(root, (file) =>
     shown.has(exportPathKey(file)),
@@ -117,6 +141,13 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
   private readonly offers = new Map<string, View3dOffer>();
   // Documents with an export under way, and the way to stop it.
   private readonly running = new Map<string, AbortController>();
+  // The models those exports will publish, once their paths are known.
+  private readonly publishing = new Set<string>();
+
+  /** The model paths of the exports of this window that are under way. */
+  exportingModels(): string[] {
+    return [...this.publishing];
+  }
 
   /**
    * The name this window keeps its exports under (see `exportFolderName` in
@@ -282,8 +313,11 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
       async (_progress, token) => {
         token.onCancellationRequested(() => controller.abort());
         let pending: PendingExport | undefined;
+        let modelPath: string | undefined;
         try {
           pending = await prepareExport(sourcePath, await this.scope());
+          modelPath = pending.model;
+          this.publishing.add(modelPath);
           await exportGlb({
             blender,
             input: sourcePath,
@@ -312,6 +346,10 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
             return undefined;
           }
           return err instanceof Error ? err.message : String(err);
+        } finally {
+          if (modelPath !== undefined) {
+            this.publishing.delete(modelPath);
+          }
         }
       },
     );

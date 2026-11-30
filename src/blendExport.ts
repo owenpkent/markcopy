@@ -17,7 +17,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { readdirSync } from 'node:fs';
-import { readdir, readFile, rename, rm, rmdir, stat, lstat, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rename, rm, stat, lstat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, posix, resolve, win32 } from 'node:path';
 import { clip, printable } from './binary/text';
@@ -816,14 +816,6 @@ async function removeModel(path: string): Promise<boolean> {
   }
 }
 
-async function removeIfEmpty(folder: string): Promise<void> {
-  try {
-    await rmdir(folder);
-  } catch {
-    /* not empty, so it holds something of the reader's; or already gone */
-  }
-}
-
 /** What `deleteExports` did. */
 export interface DeleteResult {
   /** Models deleted. */
@@ -835,9 +827,17 @@ export interface DeleteResult {
 }
 
 /**
- * Delete one export folder's own files: the model the record names, then the
- * record, and any half-written export. Whatever else is in the folder is the
- * reader's and stays.
+ * How old a half-written export has to be before `deleteExports` removes it. An
+ * export gives up long before this (see the timeout in `exportGlb`), so a file
+ * this old is the leftover of one that died. A younger one may be a live export
+ * in another window, and deleting it would break that export.
+ */
+export const INCOMING_STALE_MS = 60 * 60 * 1000;
+
+/**
+ * Delete one export folder's own files: the model the record names, and any
+ * half-written export old enough to be dead. The record stays, and so does the
+ * folder, and whatever else is in it is the reader's.
  */
 async function deleteExportFolder(
   folder: string,
@@ -864,16 +864,13 @@ async function deleteExportFolder(
     if (size !== undefined) {
       if (keep(model)) {
         result.kept++;
-        return;
-      }
-      if (!(await removeModel(model))) {
+      } else if (await removeModel(model)) {
+        result.deleted++;
+        result.bytes += size;
+      } else {
         result.kept++;
-        return;
       }
-      result.deleted++;
-      result.bytes += size;
     }
-    await removeModel(join(folder, RECORD_NAME));
   }
   let names: string[];
   try {
@@ -882,11 +879,18 @@ async function deleteExportFolder(
     return;
   }
   for (const name of names) {
-    if (INCOMING.test(name)) {
-      await removeModel(join(folder, name));
+    if (!INCOMING.test(name)) {
+      continue;
+    }
+    try {
+      const info = await lstat(join(folder, name));
+      if (info.isFile() && Date.now() - info.mtimeMs > INCOMING_STALE_MS) {
+        await removeModel(join(folder, name));
+      }
+    } catch {
+      /* gone already */
     }
   }
-  await removeIfEmpty(folder);
 }
 
 /**
@@ -898,12 +902,16 @@ async function deleteExportFolder(
  * - The root, each scope folder and each export folder have to be real
  *   directories of this user's own. A link is never followed.
  * - Only names that `newExportScope` and `prepareExport` make are looked at.
- * - In an export folder, the one file its record names goes, then the record,
- *   then any half-written export. A model `keep` names (one a tab of this window
- *   shows) stays, and so does one that will not delete.
- * - A file the reader saved beside a model (a PNG) stays at its path, and so do
- *   its folders: a folder is removed only when it is empty. Nothing is removed
- *   recursively.
+ * - In an export folder, only the one file its record names goes, and any
+ *   half-written export more than `INCOMING_STALE_MS` old. A model `keep` names
+ *   (one a tab of this window shows, or an export of this window under way)
+ *   stays, and so does one that will not delete.
+ * - The record and the folders are never removed. An export may be running in
+ *   another window: if the command removed a record it found without a model,
+ *   the export would publish a model that nothing knows the .blend of. A record
+ *   is under 16 KiB and the next export reuses the folder, so leaving them costs
+ *   nothing worth that race. A file the reader saved beside a model (a PNG) stays
+ *   at its path. Nothing is removed recursively.
  */
 export async function deleteExports(
   root: string = exportDir(),
@@ -941,7 +949,6 @@ export async function deleteExports(
         /* gone already */
       }
     }
-    await removeIfEmpty(scopeDir);
   }
   return result;
 }
