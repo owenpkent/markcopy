@@ -1253,6 +1253,22 @@ describe('deleteBlenderExports', () => {
     expect(said).not.toMatch(/open or busy/);
   });
 
+  it('says so, in its own words, when no fingerprint was ever recorded', async () => {
+    const model = await exported('cmd-unrecorded.blend');
+    const recordPath = join(dirname(model), '.markcopy-export.json');
+    const { size, mtimeMs, ino, ...bare } = JSON.parse(readFileSync(recordPath, 'utf8'));
+    expect([size, mtimeMs, ino]).toHaveLength(3);
+    writeFileSync(recordPath, JSON.stringify(bare));
+    const vs = await confirm('Delete');
+
+    await deleteBlenderExports();
+
+    expect(existsSync(model)).toBe(true);
+    const said = String(vi.mocked(vs.window.showInformationMessage).mock.calls[0][0]);
+    expect(said).toMatch(/1 left alone because MarkCopy could not record which file it exported/);
+    expect(said).not.toMatch(/changed or replaced/);
+  });
+
   it('keeps a model open in the text editor, in a diff, or in a notebook tab', async () => {
     const vs = await import('vscode');
     const text = await exported('cmd-text.blend');

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   mkdir,
   mkdtemp,
+  link,
   readdir,
   readFile,
   rename,
@@ -48,11 +49,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>();
   const renameMock = vi.fn((...args: Parameters<typeof actual.rename>) => actual.rename(...args));
   const rmMock = vi.fn((...args: Parameters<typeof actual.rm>) => actual.rm(...args));
+  const linkMock = vi.fn((...args: Parameters<typeof actual.link>) => actual.link(...args));
   return {
     ...actual,
     rename: renameMock,
     rm: rmMock,
-    default: { ...actual, rename: renameMock, rm: rmMock },
+    link: linkMock,
+    default: { ...actual, rename: renameMock, rm: rmMock, link: linkMock },
   };
 });
 
@@ -831,10 +834,12 @@ describe('export folder', () => {
       beforeEach(async () => {
         const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
         vi.mocked(rename).mockReset().mockImplementation(real.rename);
+        vi.mocked(link).mockReset().mockImplementation(real.link);
       });
       afterEach(async () => {
         const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
         vi.mocked(rename).mockReset().mockImplementation(real.rename);
+        vi.mocked(link).mockReset().mockImplementation(real.link);
       });
 
       const refused = (code: string): Error => Object.assign(new Error(`${code}: busy`), { code });
@@ -842,13 +847,75 @@ describe('export folder', () => {
       it('tries again, and succeeds once the other program lets go', async () => {
         const pending = await prepareExport(SOURCE, SCOPE, root);
         await writeFile(pending.incoming, 'new');
-        vi.mocked(rename)
+        // A free name is taken with a hard link, so that is what is refused.
+        vi.mocked(link)
           .mockRejectedValueOnce(refused('EBUSY'))
-          .mockRejectedValueOnce(refused('EPERM'));
+          .mockRejectedValueOnce(refused('EACCES'));
         await acceptExport(pending, root);
-        // Two refused tries, the one that worked, and the record's fingerprint.
-        expect(vi.mocked(rename)).toHaveBeenCalledTimes(4);
+        expect(vi.mocked(link)).toHaveBeenCalledTimes(3);
         expect(await readFile(pending.model, 'utf8')).toBe('new');
+      });
+
+      it("tries a refused rename again when it replaces MarkCopy's own model", async () => {
+        const first = await prepareExport(SOURCE, SCOPE, root);
+        await writeFile(first.incoming, 'old');
+        await acceptExport(first, root);
+        const pending = await prepareExport(SOURCE, SCOPE, root);
+        await writeFile(pending.incoming, 'new');
+        const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
+        let refusedOnce = false;
+        vi.mocked(rename).mockImplementation(async (from, to) => {
+          if (to === pending.model && !refusedOnce) {
+            refusedOnce = true;
+            throw refused('EBUSY');
+          }
+          return real.rename(from, to);
+        });
+        await acceptExport(pending, root);
+        expect(refusedOnce).toBe(true);
+        expect(await readFile(pending.model, 'utf8')).toBe('new');
+      });
+
+      it('never overwrites a file saved at the target while it waited to try again', async () => {
+        const first = await prepareExport(SOURCE, SCOPE, root);
+        await writeFile(first.incoming, 'old');
+        await acceptExport(first, root);
+        await deleteExports(root);
+        const pending = await prepareExport(SOURCE, SCOPE, root);
+        await writeFile(pending.incoming, 'new');
+        // The first try is refused; while it waits, the reader saves a file at the target.
+        vi.mocked(link).mockImplementationOnce(async () => {
+          await writeFile(pending.model, 'saved meanwhile');
+          throw refused('EBUSY');
+        });
+        const out = await acceptExport(pending, root);
+
+        expect(out).toBe(pending.model.replace(/\.glb$/, '-2.glb'));
+        expect(await readFile(pending.model, 'utf8')).toBe('saved meanwhile');
+        expect(await readFile(out, 'utf8')).toBe('new');
+        const record = JSON.parse(await readFile(join(dirname(out), RECORD), 'utf8'));
+        expect(record.file).toBe(basename(out));
+      });
+
+      it('recomputes the target when a file appears just before the link', async () => {
+        const pending = await prepareExport(SOURCE, SCOPE, root);
+        await writeFile(pending.incoming, 'new');
+        vi.mocked(link).mockImplementationOnce(async () => {
+          await writeFile(pending.model, 'raced');
+          throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' });
+        });
+        const out = await acceptExport(pending, root);
+        expect(out).toBe(pending.model.replace(/\.glb$/, '-2.glb'));
+        expect(await readFile(pending.model, 'utf8')).toBe('raced');
+      });
+
+      it('falls back to a rename where hard links are not supported', async () => {
+        const pending = await prepareExport(SOURCE, SCOPE, root);
+        await writeFile(pending.incoming, 'new');
+        vi.mocked(link).mockRejectedValue(refused('ENOTSUP'));
+        expect(await acceptExport(pending, root)).toBe(pending.model);
+        expect(await readFile(pending.model, 'utf8')).toBe('new');
+        await expect(stat(pending.incoming)).rejects.toThrow();
       });
 
       it('gives up after repeated refusals, with the earlier model as it was', async () => {
@@ -856,11 +923,14 @@ describe('export folder', () => {
         await writeFile(first.model, 'earlier');
         const pending = await prepareExport(SOURCE, SCOPE, root);
         await writeFile(pending.incoming, 'new');
-        vi.mocked(rename).mockRejectedValue(refused('EPERM'));
+        const recordBefore = await readFile(join(dirname(pending.model), RECORD), 'utf8');
+        vi.mocked(link).mockRejectedValue(refused('EBUSY'));
         await expect(acceptExport(pending, root)).rejects.toThrow(
           'The exported model could not be put in place',
         );
         expect(await readFile(pending.model, 'utf8')).toBe('earlier');
+        // The record is as it was, naming no file that does not exist.
+        expect(await readFile(join(dirname(pending.model), RECORD), 'utf8')).toBe(recordBefore);
       });
 
       it('rejects with ExportCancelled for a signal already aborted, with the earlier model intact', async () => {
@@ -884,7 +954,7 @@ describe('export folder', () => {
         const pending = await prepareExport(SOURCE, SCOPE, root);
         await writeFile(pending.incoming, 'new');
         const controller = new AbortController();
-        vi.mocked(rename).mockImplementationOnce(async () => {
+        vi.mocked(link).mockImplementationOnce(async () => {
           setTimeout(() => controller.abort(), 20);
           throw refused('EBUSY');
         });
@@ -892,15 +962,15 @@ describe('export folder', () => {
         await expect(acceptExport(pending, root, controller.signal)).rejects.toBeInstanceOf(
           ExportCancelled,
         );
-        expect(vi.mocked(rename)).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(link)).toHaveBeenCalledTimes(1);
         expect(await readFile(pending.model, 'utf8')).toBe('earlier');
       });
 
       it('does not retry an error that waiting will not cure', async () => {
         const pending = await prepareExport(SOURCE, SCOPE, root);
-        vi.mocked(rename).mockRejectedValue(refused('ENOENT'));
+        vi.mocked(link).mockRejectedValue(refused('ENOENT'));
         await expect(acceptExport(pending, root)).rejects.toThrow('could not be put in place');
-        expect(vi.mocked(rename)).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(link)).toHaveBeenCalledTimes(1);
       });
     });
   });
@@ -1082,7 +1152,13 @@ describe('deleteExports', () => {
     await age(halfOne, INCOMING_STALE_MS + 60_000);
     await age(halfTwo, INCOMING_STALE_MS + 60_000);
 
-    expect(await deleteExports(root)).toEqual({ deleted: 2, bytes: 30, kept: 0, changed: 0 });
+    expect(await deleteExports(root)).toEqual({
+      deleted: 2,
+      bytes: 30,
+      kept: 0,
+      changed: 0,
+      unrecorded: 0,
+    });
     // The records and the folders stay: the next export reuses them.
     expect(await readdir(dirname(one))).toEqual([RECORD]);
     expect(await readdir(dirname(two))).toEqual([RECORD]);
@@ -1109,11 +1185,23 @@ describe('deleteExports', () => {
     await writeFile(pending.incoming, 'glTF');
 
     // The command runs in the middle of the export: a record, and no model yet.
-    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0, changed: 0 });
+    expect(await deleteExports(root)).toEqual({
+      deleted: 0,
+      bytes: 0,
+      kept: 0,
+      changed: 0,
+      unrecorded: 0,
+    });
     await acceptExport(pending, root);
 
     expect(await exportSource(pending.model, root)).toBe(source);
-    expect(await deleteExports(root)).toEqual({ deleted: 1, bytes: 4, kept: 0, changed: 0 });
+    expect(await deleteExports(root)).toEqual({
+      deleted: 1,
+      bytes: 4,
+      kept: 0,
+      changed: 0,
+      unrecorded: 0,
+    });
     await expect(stat(pending.model)).rejects.toThrow();
   });
 
@@ -1145,7 +1233,7 @@ describe('deleteExports', () => {
     const other = await exported();
     const result = await deleteExports(root, (file) => file === shown);
 
-    expect(result).toEqual({ deleted: 1, bytes: 4, kept: 1, changed: 0 });
+    expect(result).toEqual({ deleted: 1, bytes: 4, kept: 1, changed: 0, unrecorded: 0 });
     expect((await readdir(dirname(shown))).sort()).toEqual([RECORD, 'a.glb']);
     expect(await readdir(dirname(other))).toEqual([RECORD]);
     expect(await exportSource(shown, root)).toBeDefined();
@@ -1163,7 +1251,13 @@ describe('deleteExports', () => {
       return real.rm(path, options);
     });
 
-    expect(await deleteExports(root)).toEqual({ deleted: 1, bytes: 4, kept: 1, changed: 0 });
+    expect(await deleteExports(root)).toEqual({
+      deleted: 1,
+      bytes: 4,
+      kept: 1,
+      changed: 0,
+      unrecorded: 0,
+    });
     expect((await readdir(dirname(busy))).sort()).toEqual([RECORD, 'a.glb']);
     expect(await readdir(dirname(free))).toEqual([RECORD]);
   });
@@ -1172,7 +1266,13 @@ describe('deleteExports', () => {
     const file = await exported();
     await rm(file);
     await mkdir(file);
-    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 1, changed: 0 });
+    expect(await deleteExports(root)).toEqual({
+      deleted: 0,
+      bytes: 0,
+      kept: 1,
+      changed: 0,
+      unrecorded: 0,
+    });
     expect((await readdir(dirname(file))).sort()).toEqual([RECORD, 'a.glb']);
   });
 
@@ -1182,6 +1282,7 @@ describe('deleteExports', () => {
       bytes: 0,
       kept: 0,
       changed: 0,
+      unrecorded: 0,
     });
   });
 
@@ -1193,7 +1294,13 @@ describe('deleteExports', () => {
     // A junction on Windows, which needs no privilege; a symlink elsewhere.
     await symlink(target, root, 'junction');
 
-    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0, changed: 0 });
+    expect(await deleteExports(root)).toEqual({
+      deleted: 0,
+      bytes: 0,
+      kept: 0,
+      changed: 0,
+      unrecorded: 0,
+    });
     expect((await stat(kept)).isFile()).toBe(true);
   });
 
@@ -1201,7 +1308,13 @@ describe('deleteExports', () => {
     const kept = await exported(outside);
     await symlink(dirname(dirname(kept)), scopeDir(), 'junction');
 
-    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0, changed: 0 });
+    expect(await deleteExports(root)).toEqual({
+      deleted: 0,
+      bytes: 0,
+      kept: 0,
+      changed: 0,
+      unrecorded: 0,
+    });
     expect((await stat(kept)).isFile()).toBe(true);
   });
 
@@ -1210,7 +1323,13 @@ describe('deleteExports', () => {
     await mkdir(scopeDir());
     await symlink(dirname(kept), join(scopeDir(), 'export-link01'), 'junction');
 
-    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0, changed: 0 });
+    expect(await deleteExports(root)).toEqual({
+      deleted: 0,
+      bytes: 0,
+      kept: 0,
+      changed: 0,
+      unrecorded: 0,
+    });
     expect((await stat(kept)).isFile()).toBe(true);
     expect(await readdir(scopeDir())).toEqual(['export-link01']);
   });
@@ -1258,7 +1377,13 @@ describe('deleteExports', () => {
       folders.push(folder);
     }
 
-    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0, changed: 0 });
+    expect(await deleteExports(root)).toEqual({
+      deleted: 0,
+      bytes: 0,
+      kept: 0,
+      changed: 0,
+      unrecorded: 0,
+    });
     expect((await stat(victim)).isFile()).toBe(true);
     for (const folder of folders) {
       expect((await readdir(folder)).sort()).toEqual([RECORD, 'notes.txt']);
@@ -1273,7 +1398,13 @@ describe('deleteExports', () => {
 
       // The reader makes an unrelated file at the same path.
       await writeFile(model, 'my own notes');
-      expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0, changed: 1 });
+      expect(await deleteExports(root)).toEqual({
+        deleted: 0,
+        bytes: 0,
+        kept: 0,
+        changed: 1,
+        unrecorded: 0,
+      });
       expect(await readFile(model, 'utf8')).toBe('my own notes');
     });
 
@@ -1284,7 +1415,13 @@ describe('deleteExports', () => {
       expect([size, mtimeMs, ino].every((n) => typeof n === 'number')).toBe(true);
       await writeFile(recordPath, JSON.stringify(old));
 
-      expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0, changed: 1 });
+      expect(await deleteExports(root)).toEqual({
+        deleted: 0,
+        bytes: 0,
+        kept: 0,
+        changed: 0,
+        unrecorded: 1,
+      });
       expect(await readFile(model)).toHaveLength(4);
     });
 
@@ -1294,7 +1431,12 @@ describe('deleteExports', () => {
       const record = JSON.parse(await readFile(recordPath, 'utf8'));
       await writeFile(recordPath, JSON.stringify({ ...record, size: -1 }));
 
-      expect(await deleteExports(root)).toMatchObject({ deleted: 0, kept: 0, changed: 1 });
+      expect(await deleteExports(root)).toMatchObject({
+        deleted: 0,
+        kept: 0,
+        changed: 0,
+        unrecorded: 1,
+      });
       expect(await readFile(model)).toHaveLength(4);
     });
 
@@ -1313,21 +1455,101 @@ describe('deleteExports', () => {
       expect(after.scope).toBe(SCOPE);
       expect(await readdir(dirname(model))).toEqual([RECORD, basename(model)].sort());
 
-      expect(await deleteExports(root)).toEqual({ deleted: 1, bytes: 9, kept: 0, changed: 0 });
+      expect(await deleteExports(root)).toEqual({
+        deleted: 1,
+        bytes: 9,
+        kept: 0,
+        changed: 0,
+        unrecorded: 0,
+      });
     });
 
-    it('does not fail the export when the fingerprint cannot be written', async () => {
-      const pending = await prepareExport(newSource(), SCOPE, root);
-      await writeFile(pending.incoming, 'x');
-      // A folder where the record should be: it cannot be read or replaced as a file.
-      await rm(join(dirname(pending.model), RECORD));
-      await mkdir(join(dirname(pending.model), RECORD));
+    // Fail the Nth write of the record (a rename onto its name) and no other.
+    const failRecordWrite = async (nth: number): Promise<void> => {
+      const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
+      let writes = 0;
+      vi.mocked(rename).mockImplementation(async (from, to) => {
+        if (basename(String(to)) === RECORD && ++writes === nth) {
+          throw Object.assign(new Error('ENOSPC: full'), { code: 'ENOSPC' });
+        }
+        return real.rename(from, to);
+      });
+    };
+    const restoreRename = async (): Promise<void> => {
+      const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
+      vi.mocked(rename).mockReset().mockImplementation(real.rename);
+    };
 
-      await expect(acceptExport(pending, root)).resolves.toBe(pending.model);
-      expect(await readFile(pending.model, 'utf8')).toBe('x');
-      expect((await readdir(dirname(pending.model))).sort()).toEqual(
-        [RECORD, basename(pending.model)].sort(),
+    it('fails the export, publishing nothing, when the record cannot be written', async () => {
+      const source = newSource();
+      const first = await prepareExport(source, SCOPE, root);
+      await writeFile(first.incoming, 'old');
+      await acceptExport(first, root);
+      await deleteExports(root);
+      await writeFile(first.model, 'mine');
+      const pending = await prepareExport(source, SCOPE, root);
+      await writeFile(pending.incoming, 'new');
+      const folder = dirname(pending.model);
+      const recordBefore = await readFile(join(folder, RECORD), 'utf8');
+
+      await failRecordWrite(1);
+      try {
+        await expect(acceptExport(pending, root)).rejects.toThrow('could not be recorded');
+      } finally {
+        await restoreRename();
+      }
+      expect(await readFile(join(folder, RECORD), 'utf8')).toBe(recordBefore);
+      expect(await readFile(first.model, 'utf8')).toBe('mine');
+      expect((await readdir(folder)).sort()).toEqual(
+        [RECORD, basename(first.model), basename(pending.incoming)].sort(),
       );
+    });
+
+    it('keeps the -2 name in the record when only the fingerprint cannot be written', async () => {
+      const source = newSource();
+      const first = await prepareExport(source, SCOPE, root);
+      await writeFile(first.incoming, 'old');
+      await acceptExport(first, root);
+      await deleteExports(root);
+      await writeFile(first.model, 'mine');
+      const pending = await prepareExport(source, SCOPE, root);
+      await writeFile(pending.incoming, 'new');
+      const folder = dirname(pending.model);
+
+      await failRecordWrite(2);
+      let out: string;
+      try {
+        out = await acceptExport(pending, root);
+      } finally {
+        await restoreRename();
+      }
+      expect(out).toBe(first.model.replace(/\.glb$/, '-2.glb'));
+      expect(JSON.parse(await readFile(join(folder, RECORD), 'utf8'))).toEqual({
+        file: basename(out),
+        source,
+        scope: SCOPE,
+      });
+      expect(await exportSource(out, root)).toBe(source);
+
+      // The model cannot be proved MarkCopy's, so the command leaves it and says so.
+      expect(await deleteExports(root)).toEqual({
+        deleted: 0,
+        bytes: 0,
+        kept: 0,
+        changed: 0,
+        unrecorded: 1,
+      });
+      expect(await readFile(out, 'utf8')).toBe('new');
+
+      // The next export does not overwrite it either: it goes to the next free name
+      // beside it, the record follows, and that one is deleted by the command.
+      const again = await prepareExport(source, SCOPE, root);
+      await writeFile(again.incoming, 'again');
+      const next = await acceptExport(again, root);
+      expect(next).toBe(out.replace(/\.glb$/, '-2.glb'));
+      expect(await readFile(out, 'utf8')).toBe('new');
+      expect(await exportSource(next, root)).toBe(source);
+      expect(await deleteExports(root)).toMatchObject({ deleted: 1, unrecorded: 0 });
     });
   });
 });

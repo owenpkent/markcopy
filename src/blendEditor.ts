@@ -117,7 +117,7 @@ export async function deleteBlenderExports(
     busy();
     return;
   }
-  const { deleted, bytes, kept, changed } = outcome;
+  const { deleted, bytes, kept, changed, unrecorded } = outcome;
   const mb = (bytes / (1024 * 1024)).toFixed(1);
   const left =
     (kept > 0
@@ -125,9 +125,12 @@ export async function deleteBlenderExports(
       : '') +
     (changed > 0
       ? ` ${changed} left alone because ${changed === 1 ? 'it is' : 'they are'} not the file${changed === 1 ? '' : 's'} MarkCopy exported (changed or replaced since).`
+      : '') +
+    (unrecorded > 0
+      ? ` ${unrecorded} left alone because MarkCopy could not record which file${unrecorded === 1 ? '' : 's'} it exported.`
       : '');
   void vscode.window.showInformationMessage(
-    deleted === 0 && kept === 0 && changed === 0
+    deleted === 0 && kept === 0 && changed === 0 && unrecorded === 0
       ? 'There are no exported 3D models to delete.'
       : `Deleted ${deleted} exported 3D model${deleted === 1 ? '' : 's'} (${mb} MB).${left}`,
   );

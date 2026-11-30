@@ -17,7 +17,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { readdirSync } from 'node:fs';
-import { readdir, readFile, rename, rm, stat, lstat, writeFile } from 'node:fs/promises';
+import { link, readdir, readFile, rename, rm, stat, lstat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, posix, resolve, win32 } from 'node:path';
 import { clip, printable } from './binary/text';
@@ -745,19 +745,26 @@ async function isFree(path: string): Promise<boolean> {
   }
 }
 
+/** Where `acceptExport` publishes, and whether a file of MarkCopy's own is there to be overwritten. */
+interface PublishTarget {
+  path: string;
+  /** True only when the file there is the instance MarkCopy published: the one place a publish may overwrite. */
+  replace: boolean;
+}
+
 /**
  * The path `acceptExport` publishes to: the model's own path while nothing is
  * there or the file there is the instance MarkCopy published (the record's
  * fingerprint matches); otherwise the first free `<stem>-N.glb` beside it, so
  * a file the reader put at a former export path is never overwritten.
  */
-async function publishTarget(folder: string, model: string): Promise<string> {
+async function publishTarget(folder: string, model: string): Promise<PublishTarget> {
   let info;
   try {
     info = await lstat(model);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return model;
+      return { path: model, replace: false };
     }
     throw error;
   }
@@ -769,13 +776,13 @@ async function publishTarget(folder: string, model: string): Promise<string> {
     record.print !== undefined &&
     samePrint(record.print, printOf(info))
   ) {
-    return model;
+    return { path: model, replace: true };
   }
   const stem = basename(model).replace(/\.glb$/i, '');
   for (let n = 2; n < 2 + MODEL_NAME_ATTEMPTS; n++) {
     const candidate = join(folder, `${stem}-${n}.glb`);
     if (await isFree(candidate)) {
-      return candidate;
+      return { path: candidate, replace: false };
     }
   }
   throw new Error(
@@ -799,6 +806,22 @@ async function publishTarget(folder: string, model: string): Promise<string> {
  * instance MarkCopy published is at the model's path (the reader saved one
  * there after a cleanup), the export goes to the first free `<stem>-N.glb`
  * beside it and the record is changed to name that file.
+ *
+ * The target is worked out again before every try, so a file another program
+ * saves while a try waits is never overwritten. A free name is taken with a
+ * hard link (which fails with EEXIST if something appeared there), then the
+ * incoming file is unlinked. Only where the file system has no hard links
+ * (EPERM, ENOTSUP, EOPNOTSUPP, ENOSYS, EXDEV) does it fall back to a rename,
+ * after checking the name is still free; that leaves a very short window.
+ * Replacing MarkCopy's own model is a rename, which has to overwrite.
+ *
+ * A new name is pointed at in the record (without a fingerprint) before the
+ * model is put there, and given the fingerprint after. So a record never
+ * loses the file it names: if it cannot be written the export fails and
+ * nothing is published; if the publish fails the record is put back as it was;
+ * if only the fingerprint cannot be written the export still succeeds, the
+ * record names the model and `exportSource` works, but `deleteExports` leaves
+ * the model alone.
  */
 export async function acceptExport(
   pending: PendingExport,
@@ -809,62 +832,136 @@ export async function acceptExport(
   if (folder === undefined || !isPending(pending, root)) {
     throw new Error('The exported model is not where MarkCopy keeps exports.');
   }
-  let target: string | undefined;
-  for (let attempt = 0; ; attempt++) {
-    if (signal?.aborted) {
-      throw new ExportCancelled();
-    }
-    try {
-      target ??= await publishTarget(folder, pending.model);
-      await rename(pending.incoming, target);
-      await recordPrint(folder, target);
-      return target;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      const busy = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
-      if (!busy || attempt >= RENAME_RETRIES) {
-        if (target === undefined) {
-          throw error;
-        }
-        const why = error instanceof Error ? error.message : String(error);
-        throw new Error(`The exported model could not be put in place: ${why}`, {
-          cause: error,
-        });
+  // The record as this export found it, for putting back if it fails.
+  let original: string | undefined;
+  try {
+    for (let attempt = 0; ; attempt++) {
+      if (signal?.aborted) {
+        throw new ExportCancelled();
       }
-      await new Promise((done) => setTimeout(done, RENAME_RETRY_MS));
+      let target: string | undefined;
+      let recording = false;
+      try {
+        const chosen = await publishTarget(folder, pending.model);
+        target = chosen.path;
+        // Replacing its own model, the record already names the file, and its
+        // fingerprint is what proves the file is ours on a retry: leave it.
+        recording = !chosen.replace;
+        try {
+          if (!chosen.replace) {
+            original ??= await pointRecord(folder, target);
+          }
+        } catch (error) {
+          const why = error instanceof Error ? error.message : String(error);
+          // No code on it, so it is not retried as a busy file.
+          throw new Error(`The exported model could not be recorded: ${why}`, { cause: error });
+        }
+        recording = false;
+        if (chosen.replace) {
+          await rename(pending.incoming, target);
+        } else {
+          await publishFree(pending.incoming, target);
+        }
+        // Quietly: without it the model is only one `deleteExports` leaves alone.
+        await pointRecord(folder, target, true).catch(() => undefined);
+        return target;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        // A name that was taken while this try ran needs a new target, not a wait.
+        const raced = code === 'EEXIST';
+        const busy = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
+        if (!(busy || raced) || attempt >= RENAME_RETRIES) {
+          if (target === undefined || recording) {
+            throw error;
+          }
+          const why = error instanceof Error ? error.message : String(error);
+          throw new Error(`The exported model could not be put in place: ${why}`, {
+            cause: error,
+          });
+        }
+        if (!raced) {
+          await new Promise((done) => setTimeout(done, RENAME_RETRY_MS));
+        }
+      }
     }
+  } catch (error) {
+    if (original !== undefined) {
+      await writeRecordText(folder, original).catch(() => undefined);
+    }
+    throw error;
   }
 }
 
 /**
- * Add the model just put in place (its name and fingerprint) to its folder's
- * record, written to a temporary name and renamed over the record so a reader
- * sees the old record or the new one. Quietly: if it fails the export still
- * succeeds, and the model is one `deleteExports` leaves alone, which is the
- * safe direction.
+ * Move `incoming` to `target` only if nothing is there. Throws EEXIST when
+ * something is, and the other errors a link can give.
  */
-async function recordPrint(folder: string, model: string): Promise<void> {
-  const recordPath = join(folder, RECORD_NAME);
+async function publishFree(incoming: string, target: string): Promise<void> {
+  try {
+    await link(incoming, target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (!['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV'].includes(code ?? '')) {
+      throw error;
+    }
+    // No hard links here: a rename is all there is, once the name is seen free.
+    if (!(await isFree(target))) {
+      throw Object.assign(new Error(`EEXIST: ${target} appeared`), { code: 'EEXIST' });
+    }
+    await rename(incoming, target);
+    return;
+  }
+  await removeQuietly(incoming);
+}
+
+/** Write the record's text to a temporary name and rename it over the record, so a reader sees the old record or the new one. */
+async function writeRecordText(folder: string, text: string): Promise<void> {
   const temp = join(folder, `.record-${randomBytes(8).toString('hex')}.tmp`);
   try {
-    const info = await lstat(model);
-    const old = await lstat(recordPath);
-    if (!info.isFile() || !old.isFile() || old.size > RECORD_MAX_BYTES) {
-      return;
-    }
-    const parsed: unknown = JSON.parse(await readFile(recordPath, 'utf8'));
-    if (typeof parsed !== 'object' || parsed === null) {
-      return;
-    }
-    const text = JSON.stringify({ ...(parsed as object), file: basename(model), ...printOf(info) });
-    if (Buffer.byteLength(text) > RECORD_MAX_BYTES) {
-      return;
-    }
     await writeFile(temp, text, { flag: 'wx', mode: 0o600 });
-    await rename(temp, recordPath);
-  } catch {
+    await rename(temp, join(folder, RECORD_NAME));
+  } catch (error) {
     await removeQuietly(temp);
+    throw error;
   }
+}
+
+/**
+ * Make the folder's record name `model`, with its fingerprint when
+ * `fingerprint` is set and without one otherwise (a fingerprint of another
+ * file is never left beside the name). Returns the record's text as it was.
+ * Throws when the record cannot be read or written.
+ */
+async function pointRecord(
+  folder: string,
+  model: string,
+  fingerprint = false,
+): Promise<string | undefined> {
+  const recordPath = join(folder, RECORD_NAME);
+  const old = await lstat(recordPath);
+  if (!old.isFile() || old.size > RECORD_MAX_BYTES) {
+    throw new Error('The export record is not a file MarkCopy can use.');
+  }
+  const text = await readFile(recordPath, 'utf8');
+  const parsed: unknown = JSON.parse(text);
+  if (typeof parsed !== 'object' || parsed === null) {
+    throw new Error('The export record is not readable.');
+  }
+  // The old fingerprint belongs to the old file: dropped, and set again only when asked.
+  const rest: Record<string, unknown> = { ...(parsed as Record<string, unknown>) };
+  delete rest.size;
+  delete rest.mtimeMs;
+  delete rest.ino;
+  const info = fingerprint ? await lstat(model) : undefined;
+  if (info !== undefined && !info.isFile()) {
+    throw new Error('The exported model is not a file.');
+  }
+  const next = JSON.stringify({ ...rest, file: basename(model), ...(info ? printOf(info) : {}) });
+  if (Buffer.byteLength(next) > RECORD_MAX_BYTES) {
+    throw new Error('The export record would be too large.');
+  }
+  await writeRecordText(folder, next);
+  return text;
 }
 
 /**
@@ -947,8 +1044,10 @@ export interface DeleteResult {
   bytes: number;
   /** Models left because `keep` said so, or because they would not delete (Windows, a viewer reading it). */
   kept: number;
-  /** Models left because the file is not the instance MarkCopy published (changed or replaced), or the record has no fingerprint. */
+  /** Models left because the file is not the instance MarkCopy published (its fingerprint no longer matches: changed or replaced). */
   changed: number;
+  /** Models left because the record has no usable fingerprint, so MarkCopy cannot tell whether the file is its own. */
+  unrecorded: number;
 }
 
 /**
@@ -974,6 +1073,7 @@ async function deleteExportFolder(
     const model = join(folder, record.file);
     let size: number | undefined;
     let matches = false;
+    let unrecorded = false;
     try {
       const info = await lstat(model);
       size = info.isFile() ? info.size : undefined;
@@ -982,6 +1082,7 @@ async function deleteExportFolder(
         return;
       }
       matches = record.print !== undefined && samePrint(record.print, printOf(info));
+      unrecorded = record.print === undefined;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         result.kept++;
@@ -989,8 +1090,10 @@ async function deleteExportFolder(
       }
     }
     if (size !== undefined) {
-      if (!matches) {
-        // No fingerprint, or a file that is not the one MarkCopy published.
+      if (unrecorded) {
+        result.unrecorded++;
+      } else if (!matches) {
+        // A fingerprint that no longer matches: not the file MarkCopy published.
         result.changed++;
       } else if (keep(model)) {
         result.kept++;
@@ -1049,7 +1152,7 @@ export async function deleteExports(
   root: string = exportDir(),
   keep: (file: string) => boolean = () => false,
 ): Promise<DeleteResult> {
-  const result: DeleteResult = { deleted: 0, bytes: 0, kept: 0, changed: 0 };
+  const result: DeleteResult = { deleted: 0, bytes: 0, kept: 0, changed: 0, unrecorded: 0 };
   if (!(await isOwnDirectory(root))) {
     return result;
   }
