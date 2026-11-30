@@ -292,6 +292,37 @@ describe('readBlend: scenes read from their own blocks', () => {
     expect(info.sceneCount).toBe(MAX_SCENES + 1);
   });
 
+  // Two scenes with render summaries at the very end of a file with more
+  // scenes than fit: the saved scene and one set to render in the background.
+  it('keeps every scene with a render summary when the list is full, not only the last', async () => {
+    const others = Array.from({ length: MAX_SCENES - 1 }, (_, i) => scene(`S${i}`, i, i + 1));
+    const info = await read(
+      buildBlend({
+        scenes: [
+          { name: 'Saved', start: 3, end: 4 },
+          { name: 'Background', start: 5, end: 6 },
+        ],
+        blocks: [...others, scene('Saved', 30, 40), scene('Background', 50, 60)],
+      }),
+    );
+    expect(info.scenes).toHaveLength(MAX_SCENES);
+    // The scene's own block wins over its summary for the range...
+    expect(info.scenes).toContainEqual({ name: 'Saved', startFrame: 30, endFrame: 40 });
+    // ...where the walker kept enough of it. Past the first MAX_SCENES blocks it
+    // keeps less of each, short of the range, and the summary stands in.
+    expect(info.scenes).toContainEqual({ name: 'Background', startFrame: 5, endFrame: 6 });
+    expect(info.sceneCount).toBe(MAX_SCENES + 1);
+  });
+
+  it('counts a linked scene that comes after the list has filled as linked, not as one more', async () => {
+    const locals = Array.from({ length: MAX_SCENES }, (_, i) => scene(`S${i}`, i, i + 1));
+    const info = await read(
+      buildBlend({ blocks: [...locals, { ...scene('Packed', 1, 2), lib: 0x5000n }] }),
+    );
+    expect(info.scenes).toHaveLength(MAX_SCENES);
+    expect(info.sceneCount).toBe(MAX_SCENES);
+  });
+
   it('counts only the scenes of the file own, and no more than it lists when all fit', async () => {
     const info = await read(
       buildBlend({
@@ -458,6 +489,27 @@ describe('readBlend: libraries', () => {
       { path: '//library.blend', linked: 1, packed: 2 },
       { path: '//other.blend', linked: 2 },
     ]);
+  });
+
+  // Each source and its archive are two records and one row. The cap is on rows.
+  it('applies the library limit to rows, after each archive is folded into its source', async () => {
+    const pairs = (count: number) =>
+      Array.from({ length: count }, (_, i) => {
+        const source = BigInt(0x10000 + i * 0x100);
+        const archive = source + 0x80n;
+        return [
+          { code: 'LI', path: `//lib${i}.blend`, address: source, linked: 1 },
+          { code: 'LI', path: `//lib${i}.blend`, address: archive, archiveOf: source },
+          { code: 'ME', name: `M${i}`, vertices: 3, lib: archive },
+        ];
+      }).flat();
+    const fits = await read(buildBlend({ blocks: pairs(101) }));
+    expect(fits.libraries).toHaveLength(101);
+    expect(fits.libraries.at(-1)).toEqual({ path: '//lib100.blend', linked: 1, packed: 1 });
+
+    const over = await read(buildBlend({ blocks: pairs(MAX_LIBRARIES + 1) }));
+    expect(over.libraries).toHaveLength(MAX_LIBRARIES);
+    expect(over.libraries.every((library) => library.packed === 1)).toBe(true);
   });
 
   it('gives an archive whose source library is not in the file a row of its own', async () => {
