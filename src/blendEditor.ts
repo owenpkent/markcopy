@@ -75,8 +75,16 @@ function openFileUris(): vscode.Uri[] {
  * loses its file, which the warning says; View in 3D exports it again.
  */
 export async function deleteBlenderExports(
-  provider?: Pick<BlendEditorProvider, 'exportingModels'>,
+  provider?: Pick<BlendEditorProvider, 'exportingModels' | 'duringCleanup' | 'isCleaning'>,
 ): Promise<void> {
+  const busy = () =>
+    void vscode.window.showInformationMessage(
+      'MarkCopy is already deleting exported 3D models in this window.',
+    );
+  if (provider?.isCleaning()) {
+    busy();
+    return;
+  }
   const root = exportDir();
   if (!existsSync(root)) {
     void vscode.window.showInformationMessage('There are no exported 3D models to delete.');
@@ -94,14 +102,22 @@ export async function deleteBlenderExports(
   if (choice !== 'Delete') {
     return;
   }
-  // Read after the answer, not before: a tab may have opened or closed meanwhile.
-  const shown = new Set<string>(openFileUris().map((uri) => exportPathKey(uri.fsPath)));
-  for (const model of provider?.exportingModels() ?? []) {
-    shown.add(exportPathKey(model));
+  const cleanup = () =>
+    // Asked for each model, not once: a tab may open, or an export of this
+    // window start, while the command runs.
+    deleteExports(root, (file) => {
+      const key = exportPathKey(file);
+      return (
+        (provider?.exportingModels() ?? []).some((model) => exportPathKey(model) === key) ||
+        openFileUris().some((uri) => exportPathKey(uri.fsPath) === key)
+      );
+    });
+  const outcome = provider ? await provider.duringCleanup(cleanup) : await cleanup();
+  if (outcome === undefined) {
+    busy();
+    return;
   }
-  const { deleted, bytes, kept } = await deleteExports(root, (file) =>
-    shown.has(exportPathKey(file)),
-  );
+  const { deleted, bytes, kept } = outcome;
   const mb = (bytes / (1024 * 1024)).toFixed(1);
   const left = kept > 0 ? ` ${kept} still shown or in use here, so kept.` : '';
   void vscode.window.showInformationMessage(
@@ -143,6 +159,33 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
   private readonly running = new Map<string, AbortController>();
   // The models those exports will publish, once their paths are known.
   private readonly publishing = new Set<string>();
+
+  // The cleanup of this window that is running, if any (see `duringCleanup`).
+  private cleaning: Promise<unknown> | undefined;
+
+  /** Whether the delete command is running in this window. */
+  isCleaning(): boolean {
+    return this.cleaning !== undefined;
+  }
+
+  /**
+   * Run `fn`, the deletion of exported models, with no export of this window
+   * publishing a model until it is done: `exportAndOpen` waits for it before it
+   * puts a model in place, so the cleanup cannot delete one it did not know of.
+   * Undefined, without running `fn`, when a cleanup is already running.
+   */
+  async duringCleanup<T>(fn: () => Promise<T>): Promise<T | undefined> {
+    if (this.cleaning !== undefined) {
+      return undefined;
+    }
+    const running = fn();
+    this.cleaning = running.catch(() => undefined);
+    try {
+      return await running;
+    } finally {
+      this.cleaning = undefined;
+    }
+  }
 
   /** The model paths of the exports of this window that are under way. */
   exportingModels(): string[] {
@@ -333,6 +376,8 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
             await discardExport(pending);
             return problem;
           }
+          // Not while the delete command runs: it could not know of this model.
+          await this.cleaning;
           await acceptExport(pending, undefined, controller.signal);
           const { model } = pending;
           pending = undefined;

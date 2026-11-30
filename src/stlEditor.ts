@@ -310,6 +310,10 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
       openLabel: 'Compare',
       title: `Compare ${basename(uri)} with`,
     });
+    // A refresh during the dialog replaced this model: read nothing for it.
+    if (!current()) {
+      return;
+    }
     if (picked?.[0]) {
       // Taken when Browse was asked for: a load that began during the dialog may
       // have posted an error, which this model must not draw over.

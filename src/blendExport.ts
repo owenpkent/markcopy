@@ -584,6 +584,35 @@ interface ExportRecord {
   file: string;
   /** The .blend the model was exported from, when the record names one that can be believed. */
   source?: string;
+  /**
+   * What `acceptExport` found when it put the model in place: its size, mtime
+   * and inode. `deleteExports` removes the model only while the file at the path
+   * still matches, so a file the reader made there since is never taken for it.
+   */
+  print?: ModelPrint;
+}
+
+/** The identity of one instance of a model file (see `ExportRecord.print`). */
+interface ModelPrint {
+  size: number;
+  mtimeMs: number;
+  ino: number;
+}
+
+const printOf = (info: { size: number; mtimeMs: number; ino: number }): ModelPrint => ({
+  size: info.size,
+  mtimeMs: info.mtimeMs,
+  ino: info.ino,
+});
+
+const samePrint = (a: ModelPrint, b: ModelPrint): boolean =>
+  a.size === b.size && a.mtimeMs === b.mtimeMs && a.ino === b.ino;
+
+/** The fingerprint fields of a parsed record, or undefined unless all three are sound. */
+function parsePrint(value: { size?: unknown; mtimeMs?: unknown; ino?: unknown }) {
+  const { size, mtimeMs, ino } = value;
+  const sound = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
+  return sound(size) && sound(mtimeMs) && sound(ino) ? { size, mtimeMs, ino } : undefined;
 }
 
 /**
@@ -605,6 +634,7 @@ async function readRecord(folder: string): Promise<ExportRecord | undefined> {
       return undefined;
     }
     const { file, source, scope } = parsed as { file?: unknown; source?: unknown; scope?: unknown };
+    const print = parsePrint(parsed as object);
     if (
       typeof file !== 'string' ||
       file !== basename(file) ||
@@ -619,7 +649,7 @@ async function readRecord(folder: string): Promise<ExportRecord | undefined> {
       SCOPE.test(scope) &&
       isAbsolute(source) &&
       exportFolderName(source, scope) === basename(folder);
-    return { file, ...(believed ? { source } : {}) };
+    return { file, ...(believed ? { source } : {}), ...(print ? { print } : {}) };
   } catch {
     return undefined;
   }
@@ -729,6 +759,7 @@ export async function acceptExport(
     }
     try {
       await rename(pending.incoming, pending.model);
+      await recordPrint(folder, pending.model);
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
@@ -741,6 +772,36 @@ export async function acceptExport(
       }
       await new Promise((done) => setTimeout(done, RENAME_RETRY_MS));
     }
+  }
+}
+
+/**
+ * Add the fingerprint of the model just put in place to its folder's record,
+ * written to a temporary name and renamed over the record so a reader sees the
+ * old record or the new one. Quietly: if it fails the export still succeeds, and
+ * the model is one `deleteExports` leaves alone, which is the safe direction.
+ */
+async function recordPrint(folder: string, model: string): Promise<void> {
+  const recordPath = join(folder, RECORD_NAME);
+  const temp = join(folder, `.record-${randomBytes(8).toString('hex')}.tmp`);
+  try {
+    const info = await lstat(model);
+    const old = await lstat(recordPath);
+    if (!info.isFile() || !old.isFile() || old.size > RECORD_MAX_BYTES) {
+      return;
+    }
+    const parsed: unknown = JSON.parse(await readFile(recordPath, 'utf8'));
+    if (typeof parsed !== 'object' || parsed === null) {
+      return;
+    }
+    const text = JSON.stringify({ ...(parsed as object), ...printOf(info) });
+    if (Buffer.byteLength(text) > RECORD_MAX_BYTES) {
+      return;
+    }
+    await writeFile(temp, text, { flag: 'wx', mode: 0o600 });
+    await rename(temp, recordPath);
+  } catch {
+    await removeQuietly(temp);
   }
 }
 
@@ -848,6 +909,7 @@ async function deleteExportFolder(
   if (record !== undefined) {
     const model = join(folder, record.file);
     let size: number | undefined;
+    let matches = false;
     try {
       const info = await lstat(model);
       size = info.isFile() ? info.size : undefined;
@@ -855,6 +917,7 @@ async function deleteExportFolder(
         result.kept++; // a folder or link wearing the model's name: not ours to remove
         return;
       }
+      matches = record.print !== undefined && samePrint(record.print, printOf(info));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         result.kept++;
@@ -862,7 +925,8 @@ async function deleteExportFolder(
       }
     }
     if (size !== undefined) {
-      if (keep(model)) {
+      if (!matches || keep(model)) {
+        // No fingerprint, or a file that is not the one MarkCopy published.
         result.kept++;
       } else if (await removeModel(model)) {
         result.deleted++;
@@ -902,7 +966,9 @@ async function deleteExportFolder(
  * - The root, each scope folder and each export folder have to be real
  *   directories of this user's own. A link is never followed.
  * - Only names that `newExportScope` and `prepareExport` make are looked at.
- * - In an export folder, only the one file its record names goes, and any
+ * - In an export folder, only the one file its record names goes, and only
+ *   while it is the instance MarkCopy published (the record's size, mtime and
+ *   inode still match; a record without them deletes nothing). Any
  *   half-written export more than `INCOMING_STALE_MS` old. A model `keep` names
  *   (one a tab of this window shows, or an export of this window under way)
  *   stays, and so does one that will not delete.

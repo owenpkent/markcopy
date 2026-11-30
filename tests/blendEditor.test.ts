@@ -1063,6 +1063,79 @@ describe('View in 3D', () => {
       await click;
       expect(page.provider.exportingModels()).toEqual([]);
     });
+
+    it('does not publish a model until a cleanup running in this window is done', async () => {
+      const page = await openPage('cmd-first.blend');
+      const vs = await import('vscode');
+      vi.mocked(vs.window.showWarningMessage).mockResolvedValue('Delete' as never);
+      vi.mocked(vs.window.showInformationMessage).mockResolvedValue(undefined);
+      // A model from an earlier export gives the cleanup something to do.
+      await page.post({ type: 'viewIn3d' });
+      const model = (await opened())[0][1].fsPath;
+      expect(existsSync(model)).toBe(true);
+      host.tabs = [];
+
+      // Hold the cleanup before it deletes anything.
+      let releaseCleanup: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        releaseCleanup = resolve;
+      });
+      let cleanupStarted = false;
+      const original = page.provider.duringCleanup.bind(page.provider);
+      vi.spyOn(page.provider, 'duringCleanup').mockImplementation((fn) =>
+        original(async () => {
+          cleanupStarted = true;
+          await gate;
+          return fn();
+        }),
+      );
+
+      const cleanup = deleteBlenderExports(page.provider);
+      await vi.waitFor(() => expect(cleanupStarted).toBe(true));
+      expect(page.provider.isCleaning()).toBe(true);
+
+      blender.exportGlb.mockImplementationOnce(async ({ output }: { output: string }) => {
+        writeFileSync(output, 'glTF-during');
+      });
+      const openedBefore = (await opened()).length;
+      const click = page.post({ type: 'viewIn3d' });
+      await flush();
+      await flush();
+      // Blender has run, but nothing is in place and nothing is opened.
+      expect(blender.exportGlb).toHaveBeenCalledTimes(2);
+      expect(readFileSync(model, 'utf8')).toBe('glTF-1');
+      expect((await opened()).length).toBe(openedBefore);
+
+      releaseCleanup();
+      await cleanup;
+      await click;
+
+      expect(existsSync(model)).toBe(true);
+      expect(readFileSync(model, 'utf8')).toBe('glTF-during');
+      expect(page.provider.isCleaning()).toBe(false);
+    });
+
+    it('says so, and deletes nothing, when a cleanup is already running', async () => {
+      const page = await openPage('cmd-twice.blend');
+      const vs = await import('vscode');
+      vi.mocked(vs.window.showWarningMessage).mockResolvedValue('Delete' as never);
+      const info = vi.mocked(vs.window.showInformationMessage).mockResolvedValue(undefined);
+      let release: () => void = () => undefined;
+      const first = page.provider.duringCleanup(
+        () =>
+          new Promise<number>((resolve) => {
+            release = () => resolve(1);
+          }),
+      );
+      info.mockClear();
+
+      await deleteBlenderExports(page.provider);
+
+      expect(String(info.mock.calls[0][0])).toMatch(/already deleting/);
+      expect(vi.mocked(vs.window.showWarningMessage)).not.toHaveBeenCalled();
+      release();
+      expect(await first).toBe(1);
+    });
   });
 
   describe('closing', () => {

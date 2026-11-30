@@ -765,7 +765,8 @@ describe('export folder', () => {
           .mockRejectedValueOnce(refused('EBUSY'))
           .mockRejectedValueOnce(refused('EPERM'));
         await acceptExport(pending, root);
-        expect(vi.mocked(rename)).toHaveBeenCalledTimes(3);
+        // Two refused tries, the one that worked, and the record's fingerprint.
+        expect(vi.mocked(rename)).toHaveBeenCalledTimes(4);
         expect(await readFile(pending.model, 'utf8')).toBe('new');
       });
 
@@ -979,9 +980,10 @@ describe('deleteExports', () => {
     size = 4,
     source: string = newSource(),
   ): Promise<string> {
-    const file = (await prepareExport(source, scope, dir)).model;
-    await writeFile(file, Buffer.alloc(size, 1));
-    return file;
+    const pending = await prepareExport(source, scope, dir);
+    await writeFile(pending.incoming, Buffer.alloc(size, 1));
+    await acceptExport(pending, dir);
+    return pending.model;
   }
 
   /** Give a file the age of one a dead export left behind. */
@@ -1176,5 +1178,71 @@ describe('deleteExports', () => {
     for (const folder of folders) {
       expect((await readdir(folder)).sort()).toEqual([RECORD, 'notes.txt']);
     }
+  });
+
+  describe('the model MarkCopy published', () => {
+    it('is the only file at the path the command deletes, on a second run too', async () => {
+      const source = newSource();
+      const model = await exported(root, SCOPE, 4, source);
+      expect(await deleteExports(root)).toMatchObject({ deleted: 1 });
+
+      // The reader makes an unrelated file at the same path.
+      await writeFile(model, 'my own notes');
+      expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 1 });
+      expect(await readFile(model, 'utf8')).toBe('my own notes');
+    });
+
+    it('keeps a model whose record has no fingerprint', async () => {
+      const model = await exported();
+      const recordPath = join(dirname(model), RECORD);
+      const { size, mtimeMs, ino, ...old } = JSON.parse(await readFile(recordPath, 'utf8'));
+      expect([size, mtimeMs, ino].every((n) => typeof n === 'number')).toBe(true);
+      await writeFile(recordPath, JSON.stringify(old));
+
+      expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 1 });
+      expect(await readFile(model)).toHaveLength(4);
+    });
+
+    it('keeps a model whose record fingerprint is malformed', async () => {
+      const model = await exported();
+      const recordPath = join(dirname(model), RECORD);
+      const record = JSON.parse(await readFile(recordPath, 'utf8'));
+      await writeFile(recordPath, JSON.stringify({ ...record, size: -1 }));
+
+      expect(await deleteExports(root)).toMatchObject({ deleted: 0, kept: 1 });
+      expect(await readFile(model)).toHaveLength(4);
+    });
+
+    it('is fingerprinted again by a re-export, and the new model deletes', async () => {
+      const source = newSource();
+      const model = await exported(root, SCOPE, 4, source);
+      const before = JSON.parse(await readFile(join(dirname(model), RECORD), 'utf8'));
+      const again = await prepareExport(source, SCOPE, root);
+      // prepareExport leaves the fingerprint as it was.
+      expect(JSON.parse(await readFile(join(dirname(model), RECORD), 'utf8'))).toEqual(before);
+      await writeFile(again.incoming, Buffer.alloc(9, 2));
+      await acceptExport(again, root);
+      const after = JSON.parse(await readFile(join(dirname(model), RECORD), 'utf8'));
+      expect(after.size).toBe(9);
+      expect(after.source).toBe(source);
+      expect(after.scope).toBe(SCOPE);
+      expect(await readdir(dirname(model))).toEqual([RECORD, basename(model)].sort());
+
+      expect(await deleteExports(root)).toEqual({ deleted: 1, bytes: 9, kept: 0 });
+    });
+
+    it('does not fail the export when the fingerprint cannot be written', async () => {
+      const pending = await prepareExport(newSource(), SCOPE, root);
+      await writeFile(pending.incoming, 'x');
+      // A folder where the record should be: it cannot be read or replaced as a file.
+      await rm(join(dirname(pending.model), RECORD));
+      await mkdir(join(dirname(pending.model), RECORD));
+
+      await expect(acceptExport(pending, root)).resolves.toBeUndefined();
+      expect(await readFile(pending.model, 'utf8')).toBe('x');
+      expect((await readdir(dirname(pending.model))).sort()).toEqual(
+        [RECORD, basename(pending.model)].sort(),
+      );
+    });
   });
 });

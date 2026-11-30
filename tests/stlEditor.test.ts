@@ -613,6 +613,40 @@ describe('StlEditorProvider', () => {
         expect(posted.some((m) => m.type === 'compare')).toBe(false);
         expect(posted.at(-1)?.type).toBe('error');
       });
+
+      /** Hold the Browse dialog, refresh the model, then pick `path` in the dialog. */
+      const pickAfterRefresh = async (path: string): Promise<{ posted: { type: string }[] }> => {
+        const { send, posted } = await open();
+        await send({ type: 'ready' });
+        let pick: (value: unknown) => void = () => undefined;
+        showOpenDialog.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              pick = resolve;
+            }),
+        );
+        const compare = send({ type: 'compareBrowse' });
+        await vi.waitFor(() => expect(showOpenDialog).toHaveBeenCalled());
+        await refreshFails(posted);
+        readFile.mockClear();
+        const before = posted.length;
+        pick([{ path, fsPath: path }]);
+        await compare;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { posted: posted.slice(before) };
+      };
+
+      it('reads nothing for an STL picked after a refresh overtook the dialog', async () => {
+        const { posted } = await pickAfterRefresh('/elsewhere/old.stl');
+        expect(readFile).not.toHaveBeenCalled();
+        expect(posted).toEqual([]);
+      });
+
+      it('posts no G-code toast for a file picked after a refresh overtook the dialog', async () => {
+        const { posted } = await pickAfterRefresh('/elsewhere/old.gcode');
+        expect(readFile).not.toHaveBeenCalled();
+        expect(posted.some((m) => m.type === 'toast')).toBe(false);
+      });
     });
   });
 
