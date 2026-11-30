@@ -184,7 +184,11 @@ function readScenes(
   walker: BlockWalker,
   dna: Dna | undefined,
 ): { scenes: BlendScene[]; linked: number } {
-  const scenes: BlendScene[] = [];
+  // Every local scene block the walker kept, in file order, with its frame
+  // range where the kept bytes reach it. Read in full, not only until the list
+  // is full: the linked ones have to be counted for the total, and a scene
+  // with a render summary may come after the list would otherwise have filled.
+  const local: { name: string; scene?: BlendScene }[] = [];
   // Scenes this file only links, which are not its own and are not listed.
   let linked = 0;
   const idStruct = dna?.struct('ID');
@@ -197,42 +201,60 @@ function readScenes(
   const last = renderStruct?.field('efra');
   if (dna && nameField && libField && libField.pointer && render && first && last) {
     for (const kept of walker.ids) {
-      if (kept.code !== 'SC' || scenes.length >= MAX_SCENES) {
-        continue;
-      }
-      const struct = structOf(dna, kept);
-      if (struct !== sceneStruct || !sceneStruct) {
+      if (kept.code !== 'SC' || structOf(dna, kept) !== sceneStruct || !sceneStruct) {
         continue;
       }
       if (!pointerIsNull(kept.data, libField)) {
         linked++;
         continue;
       }
+      const name = chars(kept.data, nameField, 2);
       const start = int(kept.data, { ...first, offset: render.offset + first.offset });
       const end = int(kept.data, { ...last, offset: render.offset + last.offset });
-      if (start !== undefined && end !== undefined) {
-        scenes.push({ name: chars(kept.data, nameField, 2), startFrame: start, endFrame: end });
-      }
+      local.push({
+        name,
+        scene:
+          start !== undefined && end !== undefined
+            ? { name, startFrame: start, endFrame: end }
+            : undefined,
+      });
     }
   }
-  // The render summaries name the scene the file was saved on, which is the one
-  // a reader most expects to find. A file with more scenes than are listed used
-  // to fill the list from the scene blocks first and leave that one out, so the
-  // summaries the blocks did not already give take their places from the end.
-  const summaries: BlendScene[] = [];
+
+  // The render summaries name the scene the file was saved on and those set to
+  // render in the background: the ones a reader most expects to find. Each of
+  // them has a place kept for it whatever else the file holds, and the other
+  // scenes share what is left, in file order. A summary only stands in for the
+  // range where the scene's own block did not give one.
+  const summaries = new Map<string, BlendScene>();
   for (const kept of walker.scenes) {
     const scene = readSceneSummary(kept);
-    if (
-      scene &&
-      summaries.length < MAX_SCENES &&
-      !scenes.some((one) => one.name === scene.name) &&
-      !summaries.some((one) => one.name === scene.name)
-    ) {
-      summaries.push(scene);
+    if (scene && summaries.size < MAX_SCENES && !summaries.has(scene.name)) {
+      summaries.set(scene.name, scene);
     }
   }
-  const room = Math.max(0, MAX_SCENES - summaries.length);
-  return { scenes: [...scenes.slice(0, room), ...summaries], linked };
+  const room = MAX_SCENES - summaries.size;
+  const scenes: BlendScene[] = [];
+  const placed = new Set<string>();
+  let others = 0;
+  for (const { name, scene } of local) {
+    const summary = summaries.get(name);
+    if (summary !== undefined) {
+      if (!placed.has(name)) {
+        scenes.push(scene ?? summary);
+        placed.add(name);
+      }
+    } else if (scene !== undefined && others < room) {
+      scenes.push(scene);
+      others++;
+    }
+  }
+  for (const [name, summary] of summaries) {
+    if (!placed.has(name)) {
+      scenes.push(summary);
+    }
+  }
+  return { scenes, linked };
 }
 
 /** The address a pointer field holds, or undefined when the field lies outside the kept bytes. */
@@ -353,25 +375,28 @@ function readDataBlocks(info: BlendInfo, walker: BlockWalker, dna: Dna | undefin
       } else if (kept.code === 'LI') {
         // Before 2.9 "name" was the path as saved and "filepath" the absolute one.
         const path = chars(kept.data, struct.field('name', 'filepath'));
-        if (libraries.length < MAX_LIBRARIES) {
-          // The walker counts these as it goes, before the struct table at the
-          // end of the file has been read, so it goes by where `lib` has sat in
-          // every ID for as long as there have been libraries: the fourth
-          // pointer. Now that the table is here it gets to confirm that. A file
-          // whose own table puts `lib` anywhere else was counted from the wrong
-          // bytes, and its count is left out rather than shown.
-          const lib = dna.struct('ID')?.field('lib');
-          const counted = lib !== undefined && lib.pointer && lib.offset === 3 * lib.size;
-          const refs =
-            counted && kept.address !== undefined ? (walker.libraryRefs.get(kept.address) ?? 0) : 0;
-          const parent = pointerOf(kept.data, struct.field('archive_parent_library'));
-          libraries.push({
-            path,
-            count: (kept.linked ?? 0) + refs,
-            address: kept.address,
-            parent: parent === undefined || parent === 0n ? undefined : parent,
-          });
-        }
+        // Every library record the walker kept (it keeps at most
+        // MAX_KEPT_PER_CODE of a type), not only MAX_LIBRARIES of them. A packed
+        // archive is a second record for a library already listed, so the cap is
+        // on rows and is applied once the archives are folded into them.
+        //
+        // The walker counts these as it goes, before the struct table at the
+        // end of the file has been read, so it goes by where `lib` has sat in
+        // every ID for as long as there have been libraries: the fourth
+        // pointer. Now that the table is here it gets to confirm that. A file
+        // whose own table puts `lib` anywhere else was counted from the wrong
+        // bytes, and its count is left out rather than shown.
+        const lib = dna.struct('ID')?.field('lib');
+        const counted = lib !== undefined && lib.pointer && lib.offset === 3 * lib.size;
+        const refs =
+          counted && kept.address !== undefined ? (walker.libraryRefs.get(kept.address) ?? 0) : 0;
+        const parent = pointerOf(kept.data, struct.field('archive_parent_library'));
+        libraries.push({
+          path,
+          count: (kept.linked ?? 0) + refs,
+          address: kept.address,
+          parent: parent === undefined || parent === 0n ? undefined : parent,
+        });
       } else {
         const field =
           struct.field('filepath') ??
@@ -399,7 +424,7 @@ function readDataBlocks(info: BlendInfo, walker: BlockWalker, dna: Dna | undefin
   info.meshes = meshes;
   info.meshCount = walker.counts.get('ME') ?? 0;
   info.paths = paths;
-  info.libraries = foldLibraries(libraries);
+  info.libraries = foldLibraries(libraries).slice(0, MAX_LIBRARIES);
 }
 
 export async function readBlend(source: ByteSource): Promise<BlendInfo> {
