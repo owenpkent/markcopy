@@ -42,7 +42,7 @@ export interface OoxmlSession {
    * matched; call `redraw` if the message changes what should be on screen.
    */
   handleMessage?(
-    msg: Extract<OoxmlMessage, { type: 'selectSheet' | 'readFile' }>,
+    msg: Extract<OoxmlMessage, { type: 'selectSheet' | 'readFile' | 'viewIn3d' }>,
     redraw: () => Promise<void>,
   ): Promise<void> | void;
   /** Called once, when the tab closes. */
@@ -116,7 +116,7 @@ export function describeReadError(err: unknown, isFormatError: (err: unknown) =>
 // type the shared router does not already know about.
 export abstract class OoxmlEditorProvider implements vscode.CustomReadonlyEditorProvider {
   constructor(
-    private readonly context: vscode.ExtensionContext,
+    protected readonly context: vscode.ExtensionContext,
     private readonly exportPdf: ExportPdf,
     private readonly exportDocx: ExportXhtml,
     private readonly exportPptx: ExportXhtml,
@@ -343,6 +343,7 @@ export abstract class OoxmlEditorProvider implements vscode.CustomReadonlyEditor
           }
           case 'selectSheet':
           case 'readFile':
+          case 'viewIn3d':
             await session.handleMessage?.(msg, draw);
             break;
         }

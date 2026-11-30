@@ -830,6 +830,18 @@ content.addEventListener('click', (e) => {
   vscode.postMessage({ type: 'readFile' });
 });
 
+// The "View in 3D" button of a Blender file page. Neither disabled nor relabelled:
+// the host ignores a repeat click while an export runs, and its progress
+// notification is the feedback, so the page holds no state to keep in step.
+content.addEventListener('click', (e) => {
+  const button = (e.target as Element | null)?.closest?.('[data-mc-action="view-3d"]');
+  if (!(button instanceof HTMLButtonElement) || button.disabled) {
+    return;
+  }
+  e.preventDefault();
+  vscode.postMessage({ type: 'viewIn3d' });
+});
+
 content.addEventListener('click', (e) => {
   const tab = (e.target as HTMLElement).closest?.<HTMLElement>('[data-mc-sheet]');
   if (!tab) {

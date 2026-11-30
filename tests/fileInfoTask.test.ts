@@ -47,6 +47,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 
 import type * as FsPromises from 'node:fs/promises';
 import { runFileInfoTask, type FileInfoRequest } from '../src/fileInfoTask';
+import { buildBlend, gzipBlend } from './blend/fixture';
 import { buildPe, iconBitmap } from './pe/fixture';
 import { buildElf } from './pkg/elfFixture';
 
@@ -138,6 +139,82 @@ describe('a package', () => {
     });
 
     expect(structuredClone(result)).toEqual(result);
+  });
+});
+
+describe('a Blender file', () => {
+  const blendBytes = (): Uint8Array =>
+    buildBlend({
+      global: { subversion: 3 },
+      thumbnail: { width: 4, height: 4 },
+      blocks: [{ code: 'OB', name: 'Cube' }],
+    });
+
+  it('is read by path, with the digest of the file on disk', async () => {
+    const bytes = blendBytes();
+    const path = join(dir, 'scene.blend');
+    writeFileSync(path, bytes);
+
+    const result = await runFileInfoTask({ kind: 'blend', fileName: 'scene.blend', path });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok || result.kind !== 'blend') {
+      throw new Error('not a Blender file result');
+    }
+    expect(result.info.version).toBe('4.5');
+    expect(result.info.subversion).toBe(3);
+    expect(result.info.kinds[0]).toMatchObject({ code: 'OB', count: 1, names: ['Cube'] });
+    expect(result.digest).toEqual({
+      size: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    });
+  });
+
+  it('is read from bytes, to the same answer as by path', async () => {
+    const bytes = blendBytes();
+    const path = join(dir, 'same.blend');
+    writeFileSync(path, bytes);
+
+    const byBytes = await runFileInfoTask({ kind: 'blend', fileName: 'same.blend', bytes });
+    const byPath = await runFileInfoTask({ kind: 'blend', fileName: 'same.blend', path });
+
+    expect(byBytes.ok).toBe(true);
+    expect(byBytes).toEqual(byPath);
+  });
+
+  it('reads a compressed file by path', async () => {
+    const path = join(dir, 'packed.blend');
+    writeFileSync(path, gzipBlend(blendBytes()));
+
+    const result = await runFileInfoTask({ kind: 'blend', fileName: 'packed.blend', path });
+
+    expect(result).toMatchObject({ ok: true, kind: 'blend', info: { compression: 'gzip' } });
+  });
+
+  it('survives structuredClone, thumbnail bytes included, as it must to cross a thread', async () => {
+    const result = await runFileInfoTask({
+      kind: 'blend',
+      fileName: 'a.blend',
+      bytes: blendBytes(),
+    });
+    if (!result.ok || result.kind !== 'blend') {
+      throw new Error('not a Blender file result');
+    }
+    expect(result.info.thumbnail?.png.length).toBeGreaterThan(8);
+
+    const copy = structuredClone(result);
+
+    expect(copy).toEqual(result);
+  });
+
+  it('marks the reader own error as expected, for a file that is not a Blender file', async () => {
+    const text = new TextEncoder().encode(
+      'plain text, not a Blender file, but long enough\n'.repeat(4),
+    );
+
+    const result = await runFileInfoTask({ kind: 'blend', fileName: 'x.blend', bytes: text });
+
+    expect(result).toEqual({ ok: false, expected: true, message: 'it is not a Blender file.' });
   });
 });
 

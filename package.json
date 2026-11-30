@@ -21,10 +21,11 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Previews of local documents work in Restricted Mode. Compiling LaTeX and the external media and PDF tools (ffmpeg, a Chromium browser) need a trusted workspace.",
+      "description": "Previews of local documents work in Restricted Mode. Compiling LaTeX and the external media, PDF and 3D tools (ffmpeg, a Chromium browser, Blender) need a trusted workspace.",
       "restrictedConfigurations": [
         "markcopy.allowRemoteImages",
         "markcopy.video.ffmpegPath",
+        "markcopy.blend.blenderPath",
         "markcopy.pdf.browserPath",
         "markcopy.tex.compile",
         "markcopy.tex.engine",
@@ -156,11 +157,16 @@
         "command": "markcopy.fileInfo.read",
         "title": "MarkCopy: Read This File",
         "category": "MarkCopy",
-        "enablement": "activeCustomEditorId == markcopy.exePreview || activeCustomEditorId == markcopy.packagePreview || activeCustomEditorId == markcopy.keyFilePreview"
+        "enablement": "activeCustomEditorId == markcopy.exePreview || activeCustomEditorId == markcopy.packagePreview || activeCustomEditorId == markcopy.keyFilePreview || activeCustomEditorId == markcopy.blendPreview"
       },
       {
         "command": "markcopy.fileInfo.openAsPackage",
         "title": "MarkCopy: Open as Package Info",
+        "category": "MarkCopy"
+      },
+      {
+        "command": "markcopy.deleteBlenderExports",
+        "title": "MarkCopy: Delete Exported 3D Models from Blender Files",
         "category": "MarkCopy"
       },
       {
@@ -533,6 +539,19 @@
           }
         ],
         "priority": "option"
+      },
+      {
+        "viewType": "markcopy.blendPreview",
+        "displayName": "MarkCopy Blender File Info",
+        "selector": [
+          {
+            "filenamePattern": "*.blend"
+          },
+          {
+            "filenamePattern": "*.BLEND"
+          }
+        ],
+        "priority": "default"
       },
       {
         "viewType": "markcopy.stlPreview",
@@ -1002,7 +1021,7 @@
         "markcopy.fileInfo.confirm": {
           "type": "boolean",
           "default": true,
-          "description": "Ask before reading an executable or a package. When on, opening one shows its name and size and a Read this file button, and nothing in the file is read until you press it. When off, the file is read as soon as it is opened. Either way it is read in an isolated worker and never run."
+          "description": "Ask before reading an executable, a package or a Blender file. When on, opening one shows its name and size and a Read this file button, and nothing in the file is read until you press it. When off, the file is read as soon as it is opened. Either way it is read in an isolated worker and never run."
         },
         "markcopy.xlsx.maxRows": {
           "type": "number",
@@ -1136,6 +1155,12 @@
           "default": "",
           "scope": "machine",
           "markdownDescription": "Path to the `ffmpeg` executable used to build a playable preview copy. Leave empty to detect one automatically (PATH, then the usual install locations). `ffprobe` is taken from the same folder.\n\nThis setting is machine-scoped: it can only be set in your own user settings, never by a workspace, because its value is launched as a program."
+        },
+        "markcopy.blend.blenderPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Path to the `blender` executable used by **View in 3D** on a Blender file page. Leave empty to detect one automatically (PATH, then the usual install locations).\n\nThis setting is machine-scoped: it can only be set in your own user settings, never by a workspace, because its value is launched as a program."
         },
         "markcopy.tex.compile": {
           "type": "string",

@@ -769,6 +769,62 @@ describe('3D viewer GLB and STEP', () => {
     expect(meshes()).toHaveLength(2);
   }, 30000);
 
+  // A model replaced on disk is asked for again while the first read is still
+  // building (a STEP file waits for its engine).
+  it('shows the model asked for last when an earlier one finishes building after it', async () => {
+    await import('../src/webview/stl');
+    let release = () => {};
+    engineGate.hold = new Promise<void>((resolve) => (release = resolve));
+    load({ format: 'step', name: 'older.step', bytes: file('sample.step') });
+    await vi.waitFor(() => expect(engineGate.calls).toBeGreaterThan(0));
+    load({ bytes: boxStl([0, 0, 0], [10, 20, 30]) });
+    const boxStats = '12 triangles\n10.00 × 20.00 × 30.00\nGrid 1';
+    await vi.waitFor(() => expect(stats()).toBe(boxStats));
+
+    release();
+    await vi.waitFor(() => expect(engineGate.answered).toBe(engineGate.calls), { timeout: 20000 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(stats()).toBe(boxStats);
+    expect(meshes()).toHaveLength(1);
+  }, 30000);
+
+  it('keeps a host error on screen when an earlier GLB build settles after it', async () => {
+    await import('../src/webview/stl');
+    load({ format: 'glb', name: 'sample.glb', bytes: file('sample.glb') });
+    // Before the build, which starts a frame later, can settle.
+    send({ type: 'error', name: 'sample.glb', message: 'The model could not be read.' });
+    expect(stats()).toContain('could not be read');
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(stats()).toContain('could not be read');
+    expect(stats()).not.toMatch(/triangles/);
+    expect(meshes()).toHaveLength(0);
+  });
+
+  // The error branch ends the primary load; a comparison queued before it must
+  // not settle later and replace the message with triangle counts.
+  it('keeps a host error on screen when a queued comparison settles after it', async () => {
+    await import('../src/webview/stl');
+    let release = () => {};
+    engineGate.hold = new Promise<void>((resolve) => (release = resolve));
+    load({ format: 'glb', name: 'sample.glb', bytes: file('sample.glb') });
+    await vi.waitFor(() => expect(meshes()).toHaveLength(1));
+    send({ type: 'compare', format: 'step', name: 'later.step', bytes: file('sample.step') });
+    await vi.waitFor(() => expect(engineGate.calls).toBeGreaterThan(0));
+    send({ type: 'error', name: 'sample.glb', message: 'The model could not be read.' });
+    expect(stats()).toContain('could not be read');
+
+    release();
+    await vi.waitFor(() => expect(engineGate.answered).toBe(engineGate.calls), { timeout: 20000 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(stats()).toContain('could not be read');
+    expect(stats()).not.toMatch(/triangles/);
+    expect(meshes()).toHaveLength(1);
+  }, 30000);
+
   it('does not bring an overlay back when Stop Comparing came before a pending STEP one', async () => {
     await import('../src/webview/stl');
     let release = () => {};
