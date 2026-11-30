@@ -314,17 +314,24 @@ start Blender by posting `viewIn3d` in a workspace that has not been trusted.
 - **A private temporary folder.** Exports go under `markcopy-blend` in the system temp folder
   (`markcopy-blend-<uid>` where accounts have a numeric id, so two accounts sharing `/tmp` each have
   their own), made with mode 0700 and refused if it is not a directory, is a symlink or is owned by
-  another user (the checks of the video proxy folder). Each export has a `mkdtemp` folder of its own.
-  The GLB is deleted when no tab shows it any more, when a failed or cancelled export ends, and by a
-  startup sweep of export folders older than 24 hours.
+  another user (the checks of the video proxy folder). A `.blend` has one export folder, named for a
+  hash of the `.blend`'s path, and one model in it at a fixed path. Blender writes to a hidden
+  `.incoming-<random>.glb` file beside it, and a finished export is renamed over the model, so a
+  failed or refused one never replaces what a tab is showing. A failed or cancelled export deletes
+  only the file it was writing. Nothing is deleted when a tab closes; see the next item.
 - **Cleanup deletes exports and nothing else.** A delete refuses a path that is not directly inside a
-  folder `prepareExport` named. The startup sweep runs whether or not a Blender file was ever opened,
-  so it makes the same checks on the root before listing it (a root that is a symlink, a junction or
-  another user's ends the sweep) and looks only at real folders named like an export. Each export folder
-  holds a small record of the one file MarkCopy made in it, whose modification time is a lease that the
-  3D preview renews while it shows the model. The sweep leaves an export alone while its lease is under a
-  day old or a tab in the window shows it, and from one past its lease removes only the file the record
-  names, which must be a bare `.glb` name and never a path, and the record only once that file is gone. No folder is removed recursively: one is removed only once it is
+  folder `prepareExport` named. The sweep runs at startup and every hour, whether or not a Blender
+  file was ever opened, so it makes the same checks on the root before listing it (a root that is a
+  symlink, a junction or another user's ends the sweep) and looks only at real folders named like an
+  export. Each export folder holds a small record, `.markcopy-export.json`, of the one file MarkCopy
+  made in it and the `.blend` it came from; its modification time is a lease that each window
+  renews for every export its tabs show. The sweep leaves an export alone while its lease is under
+  a day old or a tab in the window shows it, and from one past its lease removes only the file the
+  record names, which must be a bare `.glb` name and never a path, and the record only once that
+  file is gone. It also removes `.incoming-*.glb` files an hour old, which only a killed host can
+  have left. The record's `source` is the `.blend`'s absolute path, in the user's private temp
+  folder, and is believed only when that path hashes to the folder's name, so a record edited to
+  name another file is ignored. No folder is removed recursively: one is removed only once it is
   empty, so a picture saved beside the model from the 3D view is left where it was put.
 - **Blender is not sandboxed.** MarkCopy does not limit what Blender does while it loads the file. It
   parses the file with its own code (the scene, linked libraries, packed data), which is a larger

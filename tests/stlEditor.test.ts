@@ -3,7 +3,17 @@
 // Host-side coverage for src/stlEditor.ts: which settings the viewer's menu may
 // write, what the saveFrame handler accepts, and what the load message carries. vscode is mocked just enough
 // for resolveCustomEditor to run, as in tests/videoEditor.test.ts.
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
+
+// Where a test's exports live: the real export code, in a folder of the test's own.
+const exportsRoot = vi.hoisted(() => ({ path: '' }));
+vi.mock('../src/blendExport', async (importOriginal) => {
+  const real = await importOriginal<typeof BlendExport>();
+  return { ...real, exportSource: (file: string) => real.exportSource(file, exportsRoot.path) };
+});
 
 const configUpdate = vi.hoisted(() => vi.fn(async () => undefined));
 const showSaveDialog = vi.hoisted(() => vi.fn());
@@ -30,6 +40,7 @@ const executeCommand = vi.hoisted(() => vi.fn(async () => undefined));
 
 vi.mock('vscode', () => {
   const asUri = (fsPath: string) => ({
+    scheme: 'file',
     fsPath,
     path: fsPath,
     with: () => asUri(fsPath),
@@ -58,8 +69,10 @@ vi.mock('vscode', () => {
   };
 });
 
-import { StlEditorProvider, isStlSetting } from '../src/stlEditor';
+import { StlEditorProvider, isStlSetting, modelSizeProblem } from '../src/stlEditor';
+import { acceptExport, prepareExport } from '../src/blendExport';
 import type * as vscode from 'vscode';
+import type * as BlendExport from '../src/blendExport';
 
 function createPanel() {
   let handler: ((msg: unknown) => unknown) | undefined;
@@ -81,11 +94,19 @@ function createPanel() {
       return { dispose: () => undefined };
     },
   };
-  const panel = { webview, onDidDispose: () => ({ dispose: () => undefined }) };
+  let onDispose: (() => void) | undefined;
+  const panel = {
+    webview,
+    onDidDispose: (cb: () => void) => {
+      onDispose = cb;
+      return { dispose: () => undefined };
+    },
+  };
   return {
     panel: panel as unknown as vscode.WebviewPanel,
     webview,
     posted,
+    dispose: () => onDispose?.(),
     send: async (msg: unknown) => {
       await handler?.(msg);
     },
@@ -97,8 +118,10 @@ async function open(file = '/models/part.stl') {
     extensionUri: { path: '/ext', fsPath: '/ext' },
   } as unknown as vscode.ExtensionContext);
   const document = provider.openCustomDocument({
+    scheme: 'file',
     path: file,
     fsPath: file,
+    toString: () => file,
   } as vscode.Uri);
   const harness = createPanel();
   await provider.resolveCustomEditor(document, harness.panel);
@@ -107,6 +130,7 @@ async function open(file = '/models/part.stl') {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  exportsRoot.path = join(mkdtempSync(join(exportsParent, 'case-')), 'markcopy-blend');
   readFile.mockResolvedValue(new Uint8Array(Buffer.from(TRIANGLE)));
   stat.mockResolvedValue({ size: TRIANGLE.length });
 });
@@ -125,6 +149,56 @@ describe('isStlSetting', () => {
     expect(isStlSetting('theme', 1)).toBe(false);
     expect(isStlSetting('video.loop', true)).toBe(false);
     expect(isStlSetting('video.ffmpegPath', 'C:/evil.exe')).toBe(false);
+  });
+});
+
+const exportsParent = mkdtempSync(join(tmpdir(), 'markcopy-stl-test-'));
+afterAll(() => rmSync(exportsParent, { recursive: true, force: true }));
+
+describe('modelSizeProblem', () => {
+  const LIMIT = 256 * 1024 * 1024;
+
+  it('says nothing at the limit', () => {
+    expect(modelSizeProblem('a.glb', LIMIT, 'GLB')).toBeUndefined();
+    expect(modelSizeProblem('a.glb', 3, 'GLB')).toBeUndefined();
+  });
+
+  it('gives the limit message above it', () => {
+    expect(modelSizeProblem('a.glb', 300 * 1024 * 1024, 'GLB')).toBe(
+      "a.glb is 300 MiB, above MarkCopy's 256 MiB limit for GLB previews.",
+    );
+  });
+});
+
+describe('StlEditorProvider.reload', () => {
+  it('has the preview of that model read it again, and says so', async () => {
+    const { send, posted } = await open('/models/again.stl');
+    await send({ type: 'ready' });
+    expect(posted.filter((m) => m.type === 'load')).toHaveLength(1);
+
+    expect(StlEditorProvider.reload({ toString: () => '/models/again.stl' } as vscode.Uri)).toBe(
+      true,
+    );
+    await vi.waitFor(() => expect(posted.filter((m) => m.type === 'load')).toHaveLength(2));
+  });
+
+  it('says no for a model no preview shows', () => {
+    expect(StlEditorProvider.reload({ toString: () => '/models/nobody.stl' } as vscode.Uri)).toBe(
+      false,
+    );
+  });
+
+  it('says no and posts nothing once the preview is disposed', async () => {
+    const { send, posted, dispose } = await open('/models/gone.stl');
+    await send({ type: 'ready' });
+    dispose();
+    const before = posted.length;
+
+    expect(StlEditorProvider.reload({ toString: () => '/models/gone.stl' } as vscode.Uri)).toBe(
+      false,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(posted).toHaveLength(before);
   });
 });
 
@@ -399,6 +473,21 @@ describe('StlEditorProvider', () => {
     expect(showSaveDialog.mock.calls[0][0].defaultUri.path).toContain('part.png');
     expect(writeFile).toHaveBeenCalledTimes(1);
     expect(posted).toContainEqual({ type: 'toast', message: 'Frame saved' });
+  });
+
+  it('offers a place beside the .blend for a model exported from one, from the record on disk', async () => {
+    showSaveDialog.mockResolvedValue(undefined);
+    const blend = resolve(tmpdir(), 'blend-src-dir', 'part.blend');
+    const pending = await prepareExport(blend, exportsRoot.path);
+    writeFileSync(pending.incoming, 'glTF');
+    await acceptExport(pending, exportsRoot.path);
+
+    const { send } = await open(pending.model);
+    await send({ type: 'saveFrame', name: 'part.png', data: 'iVBORw0K' });
+
+    const offered = String(showSaveDialog.mock.calls[0][0].defaultUri.path);
+    expect(offered).toContain('blend-src-dir');
+    expect(offered).not.toContain(dirname(pending.model));
   });
 
   it('writes nothing when the save dialog is cancelled', async () => {

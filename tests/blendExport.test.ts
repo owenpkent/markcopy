@@ -1,9 +1,21 @@
 import { EventEmitter } from 'node:events';
+import type * as FsPromises from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdir, mkdtemp, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   blenderCandidates,
   EXPORT_EXPR,
@@ -13,12 +25,13 @@ import {
   exportDir,
   exportFileName,
   exportGlb,
+  exportFolderName,
   exportSource,
   findBlender,
-  noteExportSource,
+  acceptExport,
+  discardExport,
   prepareExport,
   renewExport,
-  removeExport,
   samePath,
   sweepExportDir,
 } from '../src/blendExport';
@@ -26,6 +39,15 @@ import {
 // `exportGlb` starts Blender, which the test machine may or may not have, and
 // which a test must never start. The process boundary is mocked, the same way
 // as in tests/texCompile.test.ts (a synchronous factory with a `default` key).
+// Windows refuses a rename over a file another program has open, which a test
+// cannot arrange with a real file. `rename` runs the real one unless a test
+// says otherwise.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof FsPromises>();
+  const renameMock = vi.fn((...args: Parameters<typeof actual.rename>) => actual.rename(...args));
+  return { ...actual, rename: renameMock, default: { ...actual, rename: renameMock } };
+});
+
 vi.mock('node:child_process', () => {
   const spawnMock = vi.fn();
   return { spawn: spawnMock, default: { spawn: spawnMock } };
@@ -501,6 +523,9 @@ describe('exportFileName', () => {
   });
 });
 
+const RECORD = '.markcopy-export.json';
+const SOURCE = resolve(tmpdir(), 'proj', 'a.blend');
+
 describe('export folder', () => {
   let root: string;
   beforeEach(async () => {
@@ -540,70 +565,217 @@ describe('export folder', () => {
     expect(asUser(1001)).toBe(join(tmpdir(), 'markcopy-blend-1001'));
   });
 
-  it('gives each export a folder of its own, named after the file', async () => {
-    const first = await prepareExport('gush.blend', root);
-    const second = await prepareExport('gush.blend', root);
-    expect(first).not.toBe(second);
-    expect(dirname(dirname(first))).toBe(root);
-    expect(first.endsWith('gush.glb')).toBe(true);
-    expect((await stat(dirname(first))).isDirectory()).toBe(true);
-    expect(await readdir(root)).toHaveLength(2);
-  });
-
   it('refuses a folder that is really a file', async () => {
     await mkdir(dirname(root), { recursive: true });
     await writeFile(root, 'not a folder');
-    await expect(prepareExport('a.blend', root)).rejects.toThrow('is not a directory');
+    await expect(prepareExport(SOURCE, root)).rejects.toThrow('is not a directory');
   });
 
-  it('deletes the file and its folder', async () => {
-    const file = await prepareExport('a.blend', root);
-    await writeFile(file, 'glTF');
-    await removeExport(file, root);
-    expect(await readdir(root)).toEqual([]);
+  describe('exportFolderName', () => {
+    it('gives the same name for the same path and another for another', () => {
+      expect(exportFolderName(SOURCE)).toBe(exportFolderName(SOURCE));
+      expect(exportFolderName(SOURCE)).not.toBe(
+        exportFolderName(resolve(tmpdir(), 'proj', 'b.blend')),
+      );
+    });
+
+    it('is a prefix and the first 24 hex digits of a hash', () => {
+      expect(exportFolderName(SOURCE)).toMatch(/^export-[a-f0-9]{24}$/);
+    });
+
+    it('gives two spellings of a path the same name on Windows, where one file has both', () => {
+      const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+      try {
+        expect(exportFolderName(resolve('/Proj/Scene.blend'))).toBe(
+          exportFolderName(resolve('/proj/scene.blend')),
+        );
+      } finally {
+        if (realPlatform) {
+          Object.defineProperty(process, 'platform', realPlatform);
+        }
+      }
+    });
   });
 
-  // Save View as PNG in the 3D tab can put a picture beside the model. Closing
-  // the tab used to remove the whole folder, picture and all.
-  it('deletes only the export, and leaves a folder that holds something the reader saved', async () => {
-    const file = await prepareExport('a.blend', root);
-    await writeFile(file, 'glTF');
-    const picture = join(dirname(file), 'a-view.png');
-    await writeFile(picture, 'PNG');
-    // A second model saved beside the export is the reader's too.
-    const variant = join(dirname(file), 'my-variant.glb');
-    await writeFile(variant, 'glTF');
+  describe('prepareExport', () => {
+    it('writes a record naming the model and the .blend, in a folder named for the .blend', async () => {
+      const pending = await prepareExport(SOURCE, root);
+      const folder = dirname(pending.model);
+      expect(dirname(folder)).toBe(root);
+      expect(basename(folder)).toBe(exportFolderName(SOURCE));
+      expect(basename(pending.model)).toBe('a.glb');
+      expect(JSON.parse(await readFile(join(folder, RECORD), 'utf8'))).toEqual({
+        file: 'a.glb',
+        source: SOURCE,
+      });
+    });
 
-    await removeExport(file, root);
-    await expect(stat(file)).rejects.toThrow();
-    expect((await stat(picture)).isFile()).toBe(true);
-    expect((await stat(variant)).isFile()).toBe(true);
-    expect((await readdir(dirname(file))).sort()).toEqual(['a-view.png', 'my-variant.glb']);
+    it('has Blender write to a hidden file beside the model, never to the model', async () => {
+      const pending = await prepareExport(SOURCE, root);
+      expect(basename(pending.incoming)).toMatch(/^\.incoming-[a-f0-9]{16}\.glb$/);
+      expect(dirname(pending.incoming)).toBe(dirname(pending.model));
+      expect(pending.incoming).not.toBe(pending.model);
+    });
+
+    it('gives the same model and another incoming file the second time, and renews the lease', async () => {
+      const first = await prepareExport(SOURCE, root);
+      const record = join(dirname(first.model), RECORD);
+      const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+      await utimes(record, old, old);
+
+      const second = await prepareExport(SOURCE, root);
+      expect(second.model).toBe(first.model);
+      expect(second.incoming).not.toBe(first.incoming);
+      expect(Date.now() - (await stat(record)).mtimeMs).toBeLessThan(60_000);
+      expect(await readdir(root)).toHaveLength(1);
+    });
+
+    it('replaces a record it cannot believe', async () => {
+      const first = await prepareExport(SOURCE, root);
+      const record = join(dirname(first.model), RECORD);
+      const bad = ['not json', JSON.stringify({ file: join('..', 'x.glb'), source: SOURCE })];
+      for (const text of bad) {
+        await writeFile(record, text);
+        const again = await prepareExport(SOURCE, root);
+        expect(again.model).toBe(first.model);
+        expect(JSON.parse(await readFile(record, 'utf8'))).toEqual({
+          file: 'a.glb',
+          source: SOURCE,
+        });
+      }
+    });
+
+    it('leaves a path too long for the record out of it', async () => {
+      const long = resolve(tmpdir(), 'proj', `${'n'.repeat(17_000)}.blend`);
+      const pending = await prepareExport(long, root);
+      expect(JSON.parse(await readFile(join(dirname(pending.model), RECORD), 'utf8'))).toEqual({
+        file: exportFileName(basename(long)),
+      });
+      await writeFile(pending.model, 'glTF');
+      expect(await exportSource(pending.model, root)).toBeUndefined();
+    });
   });
 
-  it('is quiet about an export that is already gone', async () => {
-    const file = await prepareExport('a.blend', root);
-    await removeExport(file, root);
-    await expect(removeExport(file, root)).resolves.toBeUndefined();
+  describe('acceptExport', () => {
+    it('puts the new file in the place of the model, whole', async () => {
+      const first = await prepareExport(SOURCE, root);
+      await writeFile(first.incoming, 'first');
+      await acceptExport(first, root);
+      const second = await prepareExport(SOURCE, root);
+      await writeFile(second.incoming, 'second');
+      await acceptExport(second, root);
+
+      expect(await readFile(second.model, 'utf8')).toBe('second');
+      await expect(stat(second.incoming)).rejects.toThrow();
+    });
+
+    it('leaves another file in the folder alone', async () => {
+      const pending = await prepareExport(SOURCE, root);
+      const picture = join(dirname(pending.model), 'a-view.png');
+      await writeFile(picture, 'PNG');
+      await writeFile(pending.incoming, 'glTF');
+      await acceptExport(pending, root);
+      expect(await readFile(picture, 'utf8')).toBe('PNG');
+    });
+
+    it('rejects a pending export that is not inside the root', async () => {
+      const pending = await prepareExport(SOURCE, root);
+      await writeFile(pending.incoming, 'glTF');
+      const other = await mkdtemp(join(tmpdir(), 'markcopy-blendother-'));
+      const notHere = 'not where MarkCopy keeps';
+      try {
+        await expect(acceptExport(pending, other)).rejects.toThrow(notHere);
+        const stray = {
+          incoming: join(other, 'x', '.incoming-ab.glb'),
+          model: join(other, 'x', 'a.glb'),
+        };
+        await expect(acceptExport(stray, root)).rejects.toThrow(notHere);
+        const moved = { incoming: pending.incoming, model: join(other, 'a.glb') };
+        await expect(acceptExport(moved, root)).rejects.toThrow(notHere);
+      } finally {
+        await rm(other, { recursive: true, force: true });
+      }
+    });
+
+    describe('when the model is open in another program', () => {
+      beforeEach(async () => {
+        const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
+        vi.mocked(rename).mockReset().mockImplementation(real.rename);
+      });
+      afterEach(async () => {
+        const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
+        vi.mocked(rename).mockReset().mockImplementation(real.rename);
+      });
+
+      const refused = (code: string): Error => Object.assign(new Error(`${code}: busy`), { code });
+
+      it('tries again, and succeeds once the other program lets go', async () => {
+        const pending = await prepareExport(SOURCE, root);
+        await writeFile(pending.incoming, 'new');
+        vi.mocked(rename)
+          .mockRejectedValueOnce(refused('EBUSY'))
+          .mockRejectedValueOnce(refused('EPERM'));
+        await acceptExport(pending, root);
+        expect(vi.mocked(rename)).toHaveBeenCalledTimes(3);
+        expect(await readFile(pending.model, 'utf8')).toBe('new');
+      });
+
+      it('gives up after repeated refusals, with the earlier model as it was', async () => {
+        const first = await prepareExport(SOURCE, root);
+        await writeFile(first.model, 'earlier');
+        const pending = await prepareExport(SOURCE, root);
+        await writeFile(pending.incoming, 'new');
+        vi.mocked(rename).mockRejectedValue(refused('EPERM'));
+        await expect(acceptExport(pending, root)).rejects.toThrow(
+          'The exported model could not be put in place',
+        );
+        expect(await readFile(pending.model, 'utf8')).toBe('earlier');
+      });
+
+      it('does not retry an error that waiting will not cure', async () => {
+        const pending = await prepareExport(SOURCE, root);
+        vi.mocked(rename).mockRejectedValue(refused('ENOENT'));
+        await expect(acceptExport(pending, root)).rejects.toThrow('could not be put in place');
+        expect(vi.mocked(rename)).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 
-  it('refuses to delete anything that is not inside an export folder', async () => {
-    const stray = join(dirname(root), 'precious.txt');
-    await writeFile(stray, 'keep me');
-    await removeExport(stray, root);
-    expect((await stat(stray)).isFile()).toBe(true);
-    // Two levels down is not an export either.
-    const deep = join(root, 'export-x', 'sub', 'file.glb');
-    await mkdir(dirname(deep), { recursive: true });
-    await writeFile(deep, 'x');
-    await removeExport(deep, root);
-    expect((await stat(deep)).isFile()).toBe(true);
-    // Nor is a folder in the root that prepareExport did not name.
-    const other = join(root, 'notes', 'file.glb');
-    await mkdir(dirname(other), { recursive: true });
-    await writeFile(other, 'x');
-    await removeExport(other, root);
-    expect((await stat(other)).isFile()).toBe(true);
+  describe('discardExport', () => {
+    it('removes only the file that was being written', async () => {
+      const first = await prepareExport(SOURCE, root);
+      await writeFile(first.model, 'earlier');
+      const pending = await prepareExport(SOURCE, root);
+      await writeFile(pending.incoming, 'half');
+
+      await discardExport(pending, root);
+      expect((await readdir(dirname(pending.model))).sort()).toEqual([RECORD, 'a.glb']);
+      expect(await readFile(pending.model, 'utf8')).toBe('earlier');
+    });
+
+    it('is quiet about a file that is already gone', async () => {
+      const pending = await prepareExport(SOURCE, root);
+      await expect(discardExport(pending, root)).resolves.toBeUndefined();
+    });
+
+    it('touches nothing outside the root, or anything not named like an incoming file', async () => {
+      const pending = await prepareExport(SOURCE, root);
+      const folder = dirname(pending.model);
+      await writeFile(pending.model, 'earlier');
+      const outside = join(dirname(root), 'precious.glb');
+      await writeFile(outside, 'keep me');
+      const picture = join(folder, 'a-view.png');
+      await writeFile(picture, 'PNG');
+
+      await discardExport({ incoming: outside, model: join(dirname(outside), 'a.glb') }, root);
+      await discardExport({ incoming: picture, model: pending.model }, root);
+      await discardExport({ incoming: pending.model, model: pending.model }, root);
+
+      expect(await readFile(outside, 'utf8')).toBe('keep me');
+      expect(await readFile(picture, 'utf8')).toBe('PNG');
+      expect(await readFile(pending.model, 'utf8')).toBe('earlier');
+    });
   });
 
   describe('on Windows, where one folder has two spellings', () => {
@@ -633,37 +805,58 @@ describe('export folder', () => {
     });
 
     it.runIf(process.platform === 'win32')(
-      'deletes an export whose path arrives with the drive letter lowercased',
+      'accepts an export whose path arrives with the drive letter lowercased',
       async () => {
-        const file = await prepareExport('a.blend', root);
-        await writeFile(file, 'glTF');
-        const lowered = file[0].toLowerCase() + file.slice(1);
+        const pending = await prepareExport(SOURCE, root);
+        await writeFile(pending.incoming, 'glTF');
+        const lower = (path: string): string => path[0].toLowerCase() + path.slice(1);
         const raised = root[0].toUpperCase() + root.slice(1);
-        expect(lowered).not.toBe(raised + file.slice(root.length));
 
-        await removeExport(lowered, raised);
-        expect(await readdir(root)).toEqual([]);
+        await acceptExport(
+          { incoming: lower(pending.incoming), model: lower(pending.model) },
+          raised,
+        );
+        expect(await readFile(pending.model, 'utf8')).toBe('glTF');
       },
     );
   });
 
-  it('remembers which Blender file an export came from, until the export is removed', async () => {
-    const file = await prepareExport('a.blend', root);
-    await writeFile(file, 'glTF');
-    expect(exportSource(file)).toBeUndefined();
+  describe('exportSource', () => {
+    // Nothing is remembered in memory: what a window that was reloaded, or that
+    // never made the export, has to go on is the files.
+    it('gives the .blend a model came from, from the files alone', async () => {
+      const pending = await prepareExport(SOURCE, root);
+      await writeFile(pending.model, 'glTF');
+      vi.resetModules();
+      const fresh = await import('../src/blendExport');
+      expect(await fresh.exportSource(pending.model, root)).toBe(SOURCE);
+    });
 
-    noteExportSource(file, join('projects', 'a.blend'));
-    expect(exportSource(file)).toBe(join('projects', 'a.blend'));
-    expect(exportSource(join(dirname(file), 'other.glb'))).toBeUndefined();
+    it('gives nothing for a file outside the root or for another file in the folder', async () => {
+      const pending = await prepareExport(SOURCE, root);
+      await writeFile(pending.model, 'glTF');
+      const stray = join(dirname(root), 'a.glb');
+      await writeFile(stray, 'glTF');
+      expect(await exportSource(stray, root)).toBeUndefined();
+      expect(await exportSource(join(dirname(pending.model), 'other.glb'), root)).toBeUndefined();
+    });
 
-    await removeExport(file, root);
-    expect(exportSource(file)).toBeUndefined();
+    it('gives nothing for a record whose .blend is not the one the folder is named for', async () => {
+      const pending = await prepareExport(SOURCE, root);
+      await writeFile(pending.model, 'glTF');
+      const record = join(dirname(pending.model), RECORD);
+      const elsewhere = resolve(tmpdir(), 'elsewhere', 'a.blend');
+      await writeFile(record, JSON.stringify({ file: 'a.glb', source: elsewhere }));
+      expect(await exportSource(pending.model, root)).toBeUndefined();
+      await writeFile(record, JSON.stringify({ file: 'a.glb', source: 'a.blend' }));
+      expect(await exportSource(pending.model, root)).toBeUndefined();
+    });
   });
 });
 
 describe('sweepExportDir', () => {
   const DAY = 24 * 60 * 60 * 1000;
-  const RECORD = '.markcopy-export.json';
+  let sourceCount = 0;
   let root: string;
   let outside: string;
   beforeEach(async () => {
@@ -682,8 +875,13 @@ describe('sweepExportDir', () => {
     await utimes(path, when, when);
   }
   /** A real export, made the way the provider makes one, its lease last renewed `leaseMs` ago. */
-  async function exported(leaseMs: number, now: number, dir: string = root): Promise<string> {
-    const file = await prepareExport('a.blend', dir);
+  async function exported(
+    leaseMs: number,
+    now: number,
+    dir: string = root,
+    source: string = resolve(tmpdir(), `proj${++sourceCount}`, 'a.blend'),
+  ): Promise<string> {
+    const file = (await prepareExport(source, dir)).model;
     await writeFile(file, 'glTF');
     await age(join(dirname(file), RECORD), leaseMs, now);
     // The folder's own date is the export's age, which no longer decides anything.
@@ -848,6 +1046,46 @@ describe('sweepExportDir', () => {
     await sweepExportDir(root, now);
     expect((await stat(kept)).isFile()).toBe(true);
     expect(await readdir(root)).toEqual(['export-link01']);
+  });
+
+  // A host killed in the middle of an export leaves what Blender was writing.
+  it('deletes a half-written export an hour old even in a folder whose lease is fresh, and keeps a younger one', async () => {
+    const now = Date.now();
+    const model = await exported(60_000, now);
+    const folder = dirname(model);
+    const stale = join(folder, '.incoming-0123456789abcdef.glb');
+    const young = join(folder, '.incoming-fedcba9876543210.glb');
+    await writeFile(stale, 'half');
+    await writeFile(young, 'half');
+    await age(stale, 2 * 60 * 60 * 1000, now);
+    await age(young, 10 * 60 * 1000, now);
+
+    await sweepExportDir(root, now);
+    await expect(stat(stale)).rejects.toThrow();
+    expect((await stat(young)).isFile()).toBe(true);
+    expect((await stat(model)).isFile()).toBe(true);
+  });
+
+  // The first export of a .blend failed: a record and nothing else.
+  it('removes the record and the folder of an export past its lease that never had a model', async () => {
+    const now = Date.now();
+    const pending = await prepareExport(resolve(tmpdir(), 'projx', 'a.blend'), root);
+    const folder = dirname(pending.model);
+    await age(join(folder, RECORD), 3 * DAY, now);
+
+    await sweepExportDir(root, now);
+    await expect(stat(folder)).rejects.toThrow();
+  });
+
+  it('keeps a file the reader saved beside the model when the export goes', async () => {
+    const now = Date.now();
+    const model = await exported(3 * DAY, now);
+    const picture = join(dirname(model), 'a-view.png');
+    await writeFile(picture, 'PNG');
+
+    await sweepExportDir(root, now);
+    await expect(stat(model)).rejects.toThrow();
+    expect(await readdir(dirname(model))).toEqual(['a-view.png']);
   });
 
   it('does nothing when there is no folder yet', async () => {

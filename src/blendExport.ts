@@ -15,11 +15,12 @@
 //
 // Nothing here imports `vscode`, so it is all unit-testable.
 import { spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import {
-  mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   rmdir,
   stat,
@@ -28,7 +29,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, extname, join, posix, resolve, win32 } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, posix, resolve, win32 } from 'node:path';
 import { clip, printable } from './binary/text';
 import {
   KILL_GRACE_MS,
@@ -468,9 +469,16 @@ export function exportDir(): string {
   return join(tmpdir(), uid === undefined ? 'markcopy-blend' : `markcopy-blend-${uid}`);
 }
 
-// What `prepareExport` names a folder: its prefix and the characters mkdtemp
-// adds. Cleanup touches nothing in the root that is not named like this.
+// What `prepareExport` names a folder: its prefix and part of a hash of the
+// .blend's path. Cleanup touches nothing in the root that is not named like this.
 const EXPORT_FOLDER = /^export-[A-Za-z0-9]+$/;
+
+// What Blender writes to while it exports. `exportFileName` never gives a model
+// a name that starts with a dot, so cleanup can tell a half-written export from
+// the model and from anything the reader saved beside it.
+const INCOMING = /^\.incoming-[a-f0-9]+\.glb$/;
+/** After this long a half-written export belongs to nothing still running. Far past EXPORT_TIMEOUT_MS. */
+const INCOMING_STALE_MS = 60 * 60 * 1000;
 
 /**
  * Whether two paths name the same place.
@@ -478,7 +486,7 @@ const EXPORT_FOLDER = /^export-[A-Za-z0-9]+$/;
  * Not `===`. VS Code lowercases the drive letter of a `Uri.fsPath`, and the
  * temp folder comes from the OS spelled `C:`, so on Windows the same folder
  * arrives here in two spellings and a case-sensitive test called it a
- * different one: the export was never deleted when its tab closed.
+ * different one.
  */
 export function samePath(a: string, b: string): boolean {
   const left = resolve(a);
@@ -503,29 +511,24 @@ async function isOwnDirectory(root: string): Promise<boolean> {
   }
 }
 
-// Which .blend each export on disk was made from, by the export's path. The 3D
-// viewer opens the GLB as a file like any other and knows nothing of the
-// .blend; this is how it finds out where "beside the model" really is.
-const exportSources = new Map<string, string>();
 /** One spelling for a path, so the same file compares equal however it arrived (see `samePath`). */
-export const exportPathKey = (glb: string): string =>
-  process.platform === 'win32' ? resolve(glb).toLowerCase() : resolve(glb);
-const sourceKey = exportPathKey;
-
-/** Record the .blend an export was made from. Forgotten when the export is removed. */
-export function noteExportSource(glb: string, source: string): void {
-  exportSources.set(sourceKey(glb), source);
-}
+export const exportPathKey = (path: string): string =>
+  process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path);
 
 /**
- * The .blend a model was exported from, or undefined for any other file.
+ * The folder the export of one .blend lives in, named for the .blend's path.
  *
- * The viewer's Save View as PNG suggests a place beside the model it has open.
- * For an export that is the temporary folder, where a saved picture is the
- * last thing a reader expects to find later; it is offered beside the .blend.
+ * One .blend has one export, at one path, for as long as it has one. Every
+ * export used to get a folder and a path of its own, which made a second click
+ * a second tab, and left MarkCopy to work out which tabs to close and which
+ * files to delete: from a window that had been reloaded and remembered nothing,
+ * from under another window still showing the model, before the new model had
+ * been seen to load. A fixed path has none of those questions. The same tab
+ * shows the next export, in every window, and nothing is deleted to make room.
  */
-export function exportSource(glb: string): string | undefined {
-  return exportSources.get(sourceKey(glb));
+export function exportFolderName(source: string): string {
+  const hash = createHash('sha256').update(exportPathKey(source)).digest('hex');
+  return `export-${hash.slice(0, 24)}`;
 }
 
 // Names Windows will not create a file under, whatever the extension.
@@ -547,29 +550,33 @@ export function exportFileName(sourceName: string): string {
   return `${stem === '' || RESERVED_NAME.test(stem) ? 'model' : stem}.glb`;
 }
 
-// The record `prepareExport` leaves in an export folder names the one file in
-// it that MarkCopy made, and its modification time is the export's lease.
+// The record `prepareExport` leaves in an export folder names the one model in
+// it that MarkCopy made and the .blend it was made from, and its modification
+// time is the export's lease.
 //
-// Cleanup used to work both out. "Made by MarkCopy" was any `.glb`, which took
-// a model the reader had saved beside the export. "Abandoned" was first any
-// folder a day old, which took a model out from under a tab left open overnight,
-// and then any folder whose maker's process had gone, which took the model of a
-// tab restored after the extension host restarted. A lease answers the question
-// that matters, whether anything has shown the model lately: the 3D preview
-// renews it when it opens an export and every RENEW_EXPORT_MS while it shows
-// one, whichever host it runs in, and the sweep takes only exports whose lease
-// has run out.
+// The lease is the only thing that ends an export. Deleting one when its tab
+// closed needed MarkCopy to know that no tab anywhere showed it, and each way
+// of knowing was wrong for someone: a window reloaded since the export, a
+// second window showing the same model, a tab VS Code restored but had not yet
+// drawn. Whether anything has shown the model lately is a question with an
+// answer: every window renews the lease of each export its tabs show, at
+// startup and every RENEW_EXPORT_MS after (`tendExports` in
+// src/blendEditor.ts), and the sweep takes only exports whose lease has run
+// out. Since a .blend has one export, what waits for the sweep is one model for
+// each .blend looked at in the last day.
 const RECORD_NAME = '.markcopy-export.json';
-const RECORD_MAX_BYTES = 1024;
+const RECORD_MAX_BYTES = 16 * 1024;
 
 /** How long an export is kept after its lease was last renewed. */
 const EXPORT_LEASE_MS = 24 * 60 * 60 * 1000;
-/** How often the 3D preview renews the lease of an export it shows. Far inside the lease. */
+/** How often a window renews the leases of the exports it shows, and sweeps. Far inside the lease. */
 export const RENEW_EXPORT_MS = 60 * 60 * 1000;
 
 interface ExportRecord {
-  /** The export's file name, within the folder the record is in. */
+  /** The model's file name, within the folder the record is in. */
   file: string;
+  /** The .blend the model was exported from, when the record names one that can be believed. */
+  source?: string;
   /** When the lease was last renewed: the record's own modification time. */
   renewedMs: number;
 }
@@ -578,7 +585,8 @@ interface ExportRecord {
  * The record in `folder`, or undefined when there is none that can be trusted.
  *
  * Whatever it says is held to what `prepareExport` could have written: a bare
- * `.glb` file name, never a path.
+ * `.glb` file name, never a path, and a source that is the very path the
+ * folder is named for.
  */
 async function readRecord(folder: string): Promise<ExportRecord | undefined> {
   try {
@@ -591,7 +599,7 @@ async function readRecord(folder: string): Promise<ExportRecord | undefined> {
     if (typeof parsed !== 'object' || parsed === null) {
       return undefined;
     }
-    const { file } = parsed as { file?: unknown };
+    const { file, source } = parsed as { file?: unknown; source?: unknown };
     if (
       typeof file !== 'string' ||
       file !== basename(file) ||
@@ -600,7 +608,11 @@ async function readRecord(folder: string): Promise<ExportRecord | undefined> {
     ) {
       return undefined;
     }
-    return { file, renewedMs: info.mtimeMs };
+    const believed =
+      typeof source === 'string' &&
+      isAbsolute(source) &&
+      exportFolderName(source) === basename(folder);
+    return { file, ...(believed ? { source } : {}), renewedMs: info.mtimeMs };
   } catch {
     return undefined;
   }
@@ -614,33 +626,160 @@ function exportFolderOf(file: string, root: string): string | undefined {
     : undefined;
 }
 
+/** An export under way: where Blender writes, and where the model is shown from once it is whole. */
+export interface PendingExport {
+  /** The file Blender is to write. */
+  incoming: string;
+  /** The model's fixed path, which `acceptExport` moves the finished file to. */
+  model: string;
+}
+
 /**
- * Make a folder for one export, and return the path its GLB is to be written to.
+ * Make ready the folder for the export of `source` (the .blend's path), and
+ * say where Blender is to write.
  *
- * Each export has a folder of its own so two files with the same name never
- * collide, and so the 3D viewer's list of neighbouring models finds nothing.
- * The folder under the temp directory is made with the checks the video proxy
- * folder gets: not a symlink, not another user's. The record naming what is
- * about to be written there goes in first, which also starts its lease.
+ * The folder is the same one every time for the same .blend (see
+ * `exportFolderName`), so two files with the same name never collide and the
+ * 3D viewer's list of neighbouring models finds nothing. It and the folder
+ * above it are made with the checks the video proxy folder gets: not a symlink,
+ * not another user's. The record goes in first, or has its lease renewed when
+ * it is already there: an export under way is a use of the folder.
+ *
+ * Blender does not write to the model's own path. A model already there is
+ * what a tab is showing, and it stays whole until `acceptExport` puts a
+ * finished one in its place.
  */
 export async function prepareExport(
-  sourceName: string,
+  source: string,
   root: string = exportDir(),
-): Promise<string> {
+): Promise<PendingExport> {
   await ensureProxyDir(root);
-  const folder = await mkdtemp(join(root, 'export-'));
-  const file = exportFileName(sourceName);
-  await writeFile(join(folder, RECORD_NAME), JSON.stringify({ file }), { flag: 'wx', mode: 0o600 });
-  return join(folder, file);
+  const folder = await ensureProxyDir(join(root, exportFolderName(source)));
+  const recordPath = join(folder, RECORD_NAME);
+  let record = await readRecord(folder);
+  if (record === undefined) {
+    // None yet, or one that cannot be trusted, which is replaced.
+    await removeQuietly(recordPath);
+    const file = exportFileName(basename(source));
+    const whole = JSON.stringify({ file, source });
+    // A path too long for a record that will be read back is left out of it;
+    // all that is lost is where Save View as PNG first offers to save.
+    const text = Buffer.byteLength(whole) <= RECORD_MAX_BYTES ? whole : JSON.stringify({ file });
+    try {
+      await writeFile(recordPath, text, { flag: 'wx', mode: 0o600 });
+      record = { file, renewedMs: Date.now() };
+    } catch (error) {
+      // Another window wrote it in the same moment, for the same .blend.
+      record = await readRecord(folder);
+      if (record === undefined) {
+        throw error;
+      }
+    }
+  } else {
+    const now = new Date();
+    await utimes(recordPath, now, now).catch(() => undefined);
+  }
+  return {
+    incoming: join(folder, `.incoming-${randomBytes(8).toString('hex')}.glb`),
+    model: join(folder, record.file),
+  };
+}
+
+/** Whether `pending` is what `prepareExport` could have returned for `root`. */
+function isPending(pending: PendingExport, root: string): boolean {
+  const folder = exportFolderOf(pending.incoming, root);
+  return (
+    folder !== undefined &&
+    INCOMING.test(basename(pending.incoming)) &&
+    samePath(dirname(pending.model), folder)
+  );
+}
+
+const RENAME_RETRIES = 5;
+const RENAME_RETRY_MS = 100;
+
+/**
+ * Put a finished export where it is shown from, in place of the one before it.
+ *
+ * A rename, so whatever reads the model gets the old file or the new one and
+ * never part of each, and so a failure leaves the earlier model as it was.
+ * Windows refuses a rename over a file something has open at that moment (a
+ * viewer reading it, a virus scanner), so it is tried again a few times before
+ * the export is given up.
+ */
+export async function acceptExport(
+  pending: PendingExport,
+  root: string = exportDir(),
+): Promise<void> {
+  if (!isPending(pending, root)) {
+    throw new Error('The exported model is not where MarkCopy keeps exports.');
+  }
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(pending.incoming, pending.model);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const busy = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
+      if (!busy || attempt >= RENAME_RETRIES) {
+        const why = error instanceof Error ? error.message : String(error);
+        throw new Error(`The exported model could not be put in place: ${why}`, { cause: error });
+      }
+      await new Promise((done) => setTimeout(done, RENAME_RETRY_MS));
+    }
+  }
+}
+
+/**
+ * Delete what an export that failed, was cancelled or was refused had written,
+ * quietly.
+ *
+ * Only the file Blender was writing. The model of an earlier export is not
+ * touched, since a tab may be showing it, and neither is the record: with no
+ * model beside it, the sweep removes it and the folder once the lease runs out.
+ */
+export async function discardExport(
+  pending: PendingExport,
+  root: string = exportDir(),
+): Promise<void> {
+  if (isPending(pending, root)) {
+    await removeModel(pending.incoming);
+  }
+}
+
+/**
+ * The .blend a model was exported from, or undefined for any other file.
+ *
+ * The viewer's Save View as PNG suggests a place beside the model it has open.
+ * For an export that is the temporary folder, where a saved picture is the
+ * last thing a reader expects to find later; it is offered beside the .blend.
+ *
+ * Read from the export's record on disk, so the answer is the same in a window
+ * that has been reloaded since the export, and in one that never made it.
+ */
+export async function exportSource(
+  file: string,
+  root: string = exportDir(),
+): Promise<string | undefined> {
+  const folder = exportFolderOf(file, root);
+  if (folder === undefined) {
+    return undefined;
+  }
+  const record = await readRecord(folder);
+  return record !== undefined && record.file.toLowerCase() === basename(file).toLowerCase()
+    ? record.source
+    : undefined;
 }
 
 /**
  * Renew the lease of the export at `file`. True when `file` is an export
- * MarkCopy made, so the caller knows to keep renewing it while it is shown.
+ * MarkCopy made.
  *
- * Called by the 3D preview for any model it opens, in whatever extension host
- * it runs: a tab restored after a crash or a reload is shown by a host that did
- * not make the export, and renewing is how it lays claim to it.
+ * Called for every model a window's tabs show (`tendExports` in
+ * src/blendEditor.ts), in whatever extension host that is: a tab restored after
+ * a crash or a reload is shown by a host that did not make the export, and
+ * renewing is how it lays claim to it. For any other file this is a comparison
+ * of two paths and nothing is read.
  */
 export async function renewExport(
   file: string,
@@ -665,33 +804,7 @@ export async function renewExport(
 }
 
 /**
- * Delete an export, and its folder if that leaves it empty, quietly.
- *
- * Refuses a path that is not an export folder's file, so a mistake elsewhere
- * cannot turn this into a way to delete something else.
- *
- * Only the export and its record are deleted, and the record only once the
- * export is gone: a model Windows would not let go of (a viewer still reading
- * it) keeps the record that lets a later sweep finish the job. The folder is
- * removed with `rmdir`, which fails on one that still holds something, and that
- * is the intent: anything else in there was put there by the reader (a picture
- * saved from the 3D view lands beside the model it was taken of), and it is
- * theirs to keep.
- */
-export async function removeExport(file: string, root: string = exportDir()): Promise<void> {
-  const folder = exportFolderOf(file, root);
-  if (folder === undefined) {
-    return;
-  }
-  exportSources.delete(sourceKey(file));
-  if (await removeModel(file)) {
-    await removeQuietly(join(folder, RECORD_NAME));
-    await removeIfEmpty(folder);
-  }
-}
-
-/**
- * Delete the model file at `path`. True once it is gone, whether this removed it
+ * Delete the plain file at `path`. True once it is gone, whether this removed it
  * or it was never there; false when it is still there, or is not a plain file.
  */
 async function removeModel(path: string): Promise<boolean> {
@@ -721,15 +834,37 @@ async function removeIfEmpty(folder: string): Promise<void> {
   }
 }
 
+/** Delete the half-written exports in `folder` that nothing can still be writing. */
+async function removeStaleIncoming(folder: string, now: number): Promise<void> {
+  let names: string[];
+  try {
+    names = await readdir(folder);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!INCOMING.test(name)) {
+      continue;
+    }
+    const path = join(folder, name);
+    try {
+      const info = await lstat(path);
+      if (info.isFile() && now - info.mtimeMs > INCOMING_STALE_MS) {
+        await removeModel(path);
+      }
+    } catch {
+      /* gone already */
+    }
+  }
+}
+
 /**
  * Delete exports nothing has shown for a day.
  *
- * Every export is removed when its tab closes and every failed or cancelled one
- * when it ends, so normally this finds nothing. It is for an extension host that
- * was killed, a machine that lost power, or a window closed with a model open.
- *
- * It runs at every activation, whether or not a Blender file was ever opened,
- * so it is written to be unable to delete anything but an abandoned export:
+ * This is the only thing that deletes a model (a failed or cancelled export
+ * removes just the file it was writing). It runs at every activation and every
+ * RENEW_EXPORT_MS after, whether or not a Blender file was ever opened, so it
+ * is written to be unable to delete anything but an abandoned export:
  *
  * - The root has to be a real directory of this user's own. `readdir` follows
  *   a symlink or a junction, and a root that is one would have had this walking
@@ -737,12 +872,14 @@ async function removeIfEmpty(folder: string): Promise<void> {
  * - Only folders named the way `prepareExport` names them are looked at, and
  *   only real ones: a link in that place is left alone, not followed.
  * - An export whose lease was renewed within the day is left alone, and so is
- *   one `shown` says a tab in this window has open (the sweep runs before a
- *   restored tab's preview has had the chance to renew it).
+ *   one `shown` says a tab in this window has open (in case renewing it failed).
  * - From an export past its lease, the one file its record names goes, then
  *   the record, and the folder only if that empties it. A second model the
  *   reader saved beside the first is not named, and stays. Nothing is removed
  *   recursively, and a folder with no record has nothing deleted from it.
+ * - A half-written export (a file named the way `prepareExport` names what
+ *   Blender writes to) goes once it is an hour old, whatever the lease says:
+ *   the host that was writing it was killed.
  */
 export async function sweepExportDir(
   dir: string = exportDir(),
@@ -769,6 +906,7 @@ export async function sweepExportDir(
         if (!info.isDirectory()) {
           return;
         }
+        await removeStaleIncoming(full, now);
         const record = await readRecord(full);
         if (record === undefined) {
           // Made, and then nothing: the host died before it wrote the record.

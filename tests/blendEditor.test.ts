@@ -6,9 +6,18 @@
 // reason, as in tests/ooxmlEditor.test.ts (read its header for why this file
 // needs the node environment).
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const openExternal = vi.hoisted(() => vi.fn());
@@ -17,28 +26,47 @@ const openExternal = vi.hoisted(() => vi.fn());
 const host = vi.hoisted(() => ({
   trusted: true,
   blenderPath: '',
-  tabs: [] as { input: unknown }[],
-  /** Tabs the provider closed, in order. */
-  closed: [] as { input: unknown }[],
-  tabsChanged: undefined as undefined | (() => void),
+  /** The tabs of the window, each in a view column. */
+  tabs: [] as { input: unknown; group: { viewColumn: number } }[],
   cancel: undefined as undefined | (() => void),
 }));
 
 // Blender is never started by a test: the lookup and the export are replaced.
+// The rest of the export (the folder, the record, the rename, the sweep) is the
+// real one, run in a folder of the test's own, so what is kept and deleted can
+// be checked on disk.
 const blender = vi.hoisted(() => ({
   findBlender: vi.fn(),
-  prepareExport: vi.fn(),
   exportGlb: vi.fn(),
-  removeExport: vi.fn(),
+  root: '',
 }));
 
-vi.mock('../src/blendExport', async (importOriginal) => ({
-  ...(await importOriginal<typeof BlendExport>()),
-  ...blender,
-}));
+vi.mock('../src/blendExport', async (importOriginal) => {
+  const real = await importOriginal<typeof BlendExport>();
+  return {
+    ...real,
+    findBlender: blender.findBlender,
+    exportGlb: blender.exportGlb,
+    prepareExport: (source: string) => real.prepareExport(source, blender.root),
+    acceptExport: (pending: BlendExport.PendingExport) => real.acceptExport(pending, blender.root),
+    discardExport: (pending: BlendExport.PendingExport) =>
+      real.discardExport(pending, blender.root),
+    renewExport: (file: string) => real.renewExport(file, blender.root),
+    sweepExportDir: (_dir: unknown, now: number | undefined, shown: (file: string) => boolean) =>
+      real.sweepExportDir(blender.root, now, shown),
+  };
+});
 
-// The 3D preview pulls in the video editor and more; only its view type is used.
-vi.mock('../src/stlEditor', () => ({ StlEditorProvider: { viewType: 'markcopy.stlPreview' } }));
+// The 3D preview pulls in the video editor and more; only what the page uses of
+// it is here. The size check is the preview's own, tested in tests/stlEditor.test.ts.
+const stl = vi.hoisted(() => ({
+  reload: vi.fn(),
+  modelSizeProblem: vi.fn(),
+}));
+vi.mock('../src/stlEditor', () => ({
+  StlEditorProvider: { viewType: 'markcopy.stlPreview', reload: stl.reload },
+  modelSizeProblem: stl.modelSizeProblem,
+}));
 
 vi.mock('vscode', () => ({
   Uri: {
@@ -95,30 +123,16 @@ vi.mock('vscode', () => ({
       get all() {
         return [{ tabs: host.tabs }];
       },
-      // Closing takes the tabs away. The tab listener is left out of it: no tab
-      // appears here for a model the provider opens, and a listener run would
-      // see the new model as shown by nothing.
-      close: vi.fn(async (tabs: { input: unknown }[]) => {
-        host.closed.push(...tabs);
-        host.tabs = host.tabs.filter((tab) => !tabs.includes(tab));
-        return true;
-      }),
-      onDidChangeTabs: vi.fn((listener: () => void) => {
-        host.tabsChanged = listener;
-        return {
-          dispose: () => {
-            host.tabsChanged = undefined;
-          },
-        };
-      }),
+      // Nothing may close a tab: a replaced model is shown by the tab that has it.
+      close: vi.fn(),
     },
   },
 }));
 
 import { DocxEditorProvider } from '../src/docxEditor';
-import { BlendEditorProvider } from '../src/blendEditor';
+import { BlendEditorProvider, tendExports } from '../src/blendEditor';
 import { ExeEditorProvider } from '../src/exeEditor';
-import { ExportCancelled } from '../src/blendExport';
+import { ExportCancelled, acceptExport, prepareExport } from '../src/blendExport';
 import { runFileInfoTask } from '../src/fileInfoTask';
 import { buildBlend } from './blend/fixture';
 import type * as vscode from 'vscode';
@@ -132,10 +146,13 @@ beforeEach(async () => {
   host.trusted = true;
   host.blenderPath = '';
   host.tabs = [];
-  host.closed = [];
-  host.tabsChanged = undefined;
   host.cancel = undefined;
+  // Every test has an export folder of its own, so no test sees another's models.
+  blender.root = join(mkdtempSync(join(dir, 'root-')), 'markcopy-blend');
+  stl.reload.mockReset().mockReturnValue(true);
+  stl.modelSizeProblem.mockReset().mockReturnValue(undefined);
   const vs = await import('vscode');
+  vi.mocked(vs.window.tabGroups.close).mockReset();
   vi.mocked(vs.commands.executeCommand).mockReset();
   vi.mocked(vs.window.showErrorMessage).mockReset().mockResolvedValue(undefined);
   vi.mocked(vs.window.showWarningMessage).mockReset().mockResolvedValue(undefined);
@@ -153,21 +170,11 @@ beforeEach(async () => {
         },
       )) as unknown as typeof vs.window.withProgress);
   blender.findBlender.mockReset().mockResolvedValue('/b/blender');
-  // A real folder and file under the test's own temp folder, as the product makes
-  // one under the system's, so what is reused and deleted can be checked on disk.
-  blender.prepareExport
-    .mockReset()
-    .mockImplementation(async (name: string) =>
-      join(mkdtempSync(join(dir, 'export-')), name.replace(/\.blend$/i, '.glb')),
-    );
+  // Blender's part: the file it writes is the one the export says to write to.
+  let exports = 0;
   blender.exportGlb.mockReset().mockImplementation(async ({ output }: { output: string }) => {
-    writeFileSync(output, 'glTF');
+    writeFileSync(output, `glTF-${++exports}`);
   });
-  blender.removeExport
-    .mockReset()
-    .mockImplementation(async (file: string) =>
-      rmSync(dirname(file), { recursive: true, force: true }),
-    );
 });
 
 const fakeContext = {
@@ -492,10 +499,13 @@ describe('View in 3D', () => {
   }
   const opened = async () =>
     (await commands()).mock.calls.filter(([command]) => command === 'vscode.openWith');
-  /** A tab showing a model in the 3D preview. */
-  const modelTab = async (glb: string) => {
+  /** A tab showing a model in the 3D preview, in a view column. */
+  const modelTab = async (glb: string, viewColumn = 1, viewType = 'markcopy.stlPreview') => {
     const vs = await import('vscode');
-    return { input: new vs.TabInputCustom(vs.Uri.file(glb), 'markcopy.stlPreview') };
+    return {
+      input: new vs.TabInputCustom(vs.Uri.file(glb), viewType),
+      group: { viewColumn },
+    };
   };
 
   describe('the button on the page', () => {
@@ -627,14 +637,15 @@ describe('View in 3D', () => {
       expect(blender.exportGlb).not.toHaveBeenCalled();
     });
 
-    it('exports with the Blender found and opens the model beside the page', async () => {
+    it('exports into a file beside the model, and shows the model beside the page', async () => {
       const page = await openPage('click-ok.blend');
       await page.post({ type: 'viewIn3d' });
 
       expect(blender.exportGlb).toHaveBeenCalledTimes(1);
       const call = blender.exportGlb.mock.calls[0][0];
       expect(call).toMatchObject({ blender: '/b/blender', input: page.path });
-      expect(call.output.endsWith('click-ok.glb')).toBe(true);
+      // Blender never writes to the model itself.
+      expect(basename(call.output)).toMatch(/^\.incoming-[a-f0-9]{16}\.glb$/);
       const window = await windowApi();
       expect(vi.mocked(window.withProgress).mock.calls[0][0]).toEqual({
         location: 15,
@@ -642,9 +653,13 @@ describe('View in 3D', () => {
         cancellable: true,
       });
       const [open] = await opened();
-      expect(open[1].fsPath).toBe(call.output);
+      expect(basename(open[1].fsPath)).toBe('click-ok.glb');
+      expect(dirname(open[1].fsPath)).toBe(dirname(call.output));
+      expect(readFileSync(open[1].fsPath, 'utf8')).toBe('glTF-1');
+      expect(existsSync(call.output)).toBe(false);
       expect(open[2]).toBe('markcopy.stlPreview');
       expect(open[3]).toEqual({ viewColumn: -2, preview: false });
+      expect(stl.reload).toHaveBeenCalledWith(open[1]);
     });
 
     it('uses the path from the setting, without looking for another', async () => {
@@ -679,35 +694,127 @@ describe('View in 3D', () => {
     // Whether an earlier model is still current cannot be told from the file:
     // a library, a cache or a Geometry Nodes import can change it while the
     // .blend stays byte for byte the same. So every click exports.
-    it('exports afresh on every click, and replaces the tab of the earlier model', async () => {
+    it('exports again on a second click, to the same model path, in the same tab', async () => {
       const page = await openPage('click-again.blend');
       await page.post({ type: 'viewIn3d' });
-      const first = blender.exportGlb.mock.calls[0][0].output;
-      host.tabs = [await modelTab(first)];
+      const [first] = await opened();
+      host.tabs = [await modelTab(first[1].fsPath)];
 
-      await page.post({ type: 'viewIn3d' });
-      const second = blender.exportGlb.mock.calls[1][0].output;
-      expect(blender.exportGlb).toHaveBeenCalledTimes(2);
-      expect(second).not.toBe(first);
-      const [opening1, opening2] = await opened();
-      expect(opening2[1]).not.toBe(opening1[1]);
-
-      // The tab showing the earlier model is closed, and that model deleted.
-      expect(
-        host.closed.map((tab) => (tab.input as { uri: { fsPath: string } }).uri.fsPath),
-      ).toEqual([first]);
-      expect(blender.removeExport).toHaveBeenCalledWith(first);
-      expect(blender.removeExport).not.toHaveBeenCalledWith(second);
-    });
-
-    it('closes no tab when the earlier model is not open in one', async () => {
-      const page = await openPage('click-again-closed.blend');
-      await page.post({ type: 'viewIn3d' });
       await page.post({ type: 'viewIn3d' });
       expect(blender.exportGlb).toHaveBeenCalledTimes(2);
-      expect(host.closed).toEqual([]);
+      const [, second] = await opened();
+      expect(second[1].fsPath).toBe(first[1].fsPath);
+      expect((await windowApi()).tabGroups.close).not.toHaveBeenCalled();
+      expect(stl.reload).toHaveBeenCalledTimes(2);
+      expect(stl.reload).toHaveBeenLastCalledWith(second[1]);
+      expect(readFileSync(first[1].fsPath, 'utf8')).toBe('glTF-2');
     });
-    it('does nothing but clean up when the reader cancels', async () => {
+
+    describe('after a reload', () => {
+      // A reloaded window remembers nothing: a new provider, and a tab that
+      // VS Code restored showing the model of an export made before.
+      it('opens in the view column of the tab that already shows the model, and deletes nothing', async () => {
+        const before = await openPage('click-reload.blend');
+        await before.post({ type: 'viewIn3d' });
+        const model = (await opened())[0][1].fsPath;
+        before.provider.dispose();
+        before.close();
+
+        host.tabs = [await modelTab(model, 3)];
+        const after = await openPage('click-reload.blend');
+        await after.post({ type: 'viewIn3d' });
+
+        const second = (await opened())[1];
+        expect(second[1].fsPath).toBe(model);
+        expect(second[3]).toEqual({ viewColumn: 3, preview: false });
+        expect(readFileSync(model, 'utf8')).toBe('glTF-2');
+        expect((await windowApi()).tabGroups.close).not.toHaveBeenCalled();
+      });
+
+      it('opens beside the page when no tab shows the model', async () => {
+        const before = await openPage('click-reload-none.blend');
+        await before.post({ type: 'viewIn3d' });
+        // A tab for another model, and for the model in another kind of editor.
+        const model = (await opened())[0][1].fsPath;
+        host.tabs = [await modelTab(join(dir, 'other.glb'), 4), await modelTab(model, 5, 'x')];
+        const after = await openPage('click-reload-none.blend');
+        await after.post({ type: 'viewIn3d' });
+        expect((await opened())[1][3]).toEqual({ viewColumn: -2, preview: false });
+      });
+    });
+
+    // Another window may be showing the model, and this one cannot know.
+    describe('another window', () => {
+      it('keeps the model on disk when this window disposes, closes the page, or changes its tabs', async () => {
+        const page = await openPage('click-other-window.blend');
+        await page.post({ type: 'viewIn3d' });
+        const model = (await opened())[0][1].fsPath;
+
+        host.tabs = [await modelTab(model)];
+        host.tabs = [];
+        page.close();
+        page.provider.dispose();
+        await flush();
+
+        expect(readFileSync(model, 'utf8')).toBe('glTF-1');
+        expect((await windowApi()).tabGroups.close).not.toHaveBeenCalled();
+      });
+    });
+
+    it.runIf(process.platform === 'win32')(
+      'reuses a tab whose address spells the same path another way, and gives it that address',
+      async () => {
+        const page = await openPage('click-spelling.blend');
+        await page.post({ type: 'viewIn3d' });
+        const model = (await opened())[0][1].fsPath;
+        const vs = await import('vscode');
+        const lowered = model[0].toLowerCase() + model.slice(1);
+        const raised = model[0].toUpperCase() + model.slice(1);
+        const tabUri = vs.Uri.file(model === lowered ? raised : lowered);
+        host.tabs = [
+          {
+            input: new vs.TabInputCustom(tabUri, 'markcopy.stlPreview'),
+            group: { viewColumn: 2 },
+          },
+        ];
+
+        await page.post({ type: 'viewIn3d' });
+
+        const second = (await opened())[1];
+        expect(second[1]).toBe(tabUri);
+        expect(second[3]).toEqual({ viewColumn: 2, preview: false });
+        expect(stl.reload).toHaveBeenLastCalledWith(tabUri);
+      },
+    );
+
+    describe('a replacement the viewer would refuse', () => {
+      it('keeps the earlier model, deletes the new file, and shows the reason', async () => {
+        const page = await openPage('click-big.blend');
+        await page.post({ type: 'viewIn3d' });
+        const model = (await opened())[0][1].fsPath;
+        const message =
+          'click-big.glb is 300 MiB, above MarkCopy’s 256 MiB limit for GLB previews.';
+        stl.modelSizeProblem.mockReturnValueOnce(message);
+
+        await page.post({ type: 'viewIn3d' });
+        await flush();
+
+        expect((await windowApi()).showErrorMessage).toHaveBeenCalledWith(message, 'Try Again');
+        expect(stl.modelSizeProblem).toHaveBeenLastCalledWith('click-big.glb', 6, 'GLB');
+        expect(readFileSync(model, 'utf8')).toBe('glTF-1');
+        expect(readdirSync(dirname(model)).sort()).toEqual([
+          '.markcopy-export.json',
+          'click-big.glb',
+        ]);
+        expect(await opened()).toHaveLength(1);
+        expect(stl.reload).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('removes the file it was writing and leaves the earlier model alone when the reader cancels', async () => {
+      const page = await openPage('click-cancel.blend');
+      await page.post({ type: 'viewIn3d' });
+      const model = (await opened())[0][1].fsPath;
       blender.exportGlb.mockImplementation(
         ({ output, signal }: { output: string; signal: AbortSignal }) =>
           new Promise<void>((_resolve, reject) => {
@@ -715,7 +822,6 @@ describe('View in 3D', () => {
             signal.addEventListener('abort', () => reject(new ExportCancelled()));
           }),
       );
-      const page = await openPage('click-cancel.blend');
       const click = page.post({ type: 'viewIn3d' });
       await flush();
       host.cancel?.();
@@ -724,9 +830,9 @@ describe('View in 3D', () => {
 
       const window = await windowApi();
       expect(window.showErrorMessage).not.toHaveBeenCalled();
-      expect(await opened()).toEqual([]);
-      expect(blender.removeExport).toHaveBeenCalledTimes(1);
-      expect(existsSync(blender.exportGlb.mock.calls[0][0].output)).toBe(false);
+      expect(await opened()).toHaveLength(1);
+      expect(existsSync(blender.exportGlb.mock.calls[1][0].output)).toBe(false);
+      expect(readFileSync(model, 'utf8')).toBe('glTF-1');
     });
 
     it('can export again after a cancel', async () => {
@@ -739,9 +845,10 @@ describe('View in 3D', () => {
     });
 
     it('shows a failure with Try Again, deletes the partial output, and tries again on request', async () => {
-      blender.exportGlb.mockRejectedValueOnce(
-        new Error('Blender could not export this file: Error: boom'),
-      );
+      blender.exportGlb.mockImplementationOnce(async ({ output }: { output: string }) => {
+        writeFileSync(output, 'partial');
+        throw new Error('Blender could not export this file: Error: boom');
+      });
       const window = await windowApi();
       vi.mocked(window.showErrorMessage).mockResolvedValueOnce('Try Again' as never);
       const page = await openPage('click-fail.blend');
@@ -753,10 +860,29 @@ describe('View in 3D', () => {
         'Blender could not export this file: Error: boom',
         'Try Again',
       );
-      expect(blender.removeExport).toHaveBeenCalledTimes(1);
+      expect(existsSync(blender.exportGlb.mock.calls[0][0].output)).toBe(false);
       // Try Again ran the handler once more, and that one worked.
       expect(blender.exportGlb).toHaveBeenCalledTimes(2);
       expect(await opened()).toHaveLength(1);
+    });
+
+    it('leaves the earlier model whole when a later export fails', async () => {
+      const page = await openPage('click-fail-later.blend');
+      await page.post({ type: 'viewIn3d' });
+      const model = (await opened())[0][1].fsPath;
+      blender.exportGlb.mockImplementationOnce(async ({ output }: { output: string }) => {
+        writeFileSync(output, 'partial');
+        throw new Error('Blender exited with code 1.');
+      });
+
+      await page.post({ type: 'viewIn3d' });
+      await flush();
+
+      expect(readFileSync(model, 'utf8')).toBe('glTF-1');
+      expect(readdirSync(dirname(model)).sort()).toEqual([
+        '.markcopy-export.json',
+        'click-fail-later.glb',
+      ]);
     });
 
     it('does not try again unless asked', async () => {
@@ -768,57 +894,7 @@ describe('View in 3D', () => {
     });
   });
 
-  describe('cleaning up', () => {
-    const tabFor = async (glb: string) => {
-      const vs = await import('vscode');
-      return { input: new vs.TabInputCustom(vs.Uri.file(glb), 'markcopy.stlPreview') };
-    };
-
-    it('deletes the model when no tab shows it any more', async () => {
-      const page = await openPage('clean-tab.blend');
-      await page.post({ type: 'viewIn3d' });
-      const glb = blender.exportGlb.mock.calls[0][0].output;
-      host.tabs = [await tabFor(glb)];
-
-      host.tabsChanged?.();
-      await flush();
-      expect(blender.removeExport).not.toHaveBeenCalled();
-
-      host.tabs = [];
-      host.tabsChanged?.();
-      await flush();
-      expect(blender.removeExport).toHaveBeenCalledWith(glb);
-      expect(existsSync(glb)).toBe(false);
-      // Deleted once: a later tab change finds nothing more to do.
-      host.tabsChanged?.();
-      await flush();
-      expect(blender.removeExport).toHaveBeenCalledTimes(1);
-    });
-
-    it('keeps a model whose tab is open when the page that made it closes', async () => {
-      const page = await openPage('clean-page-open.blend');
-      await page.post({ type: 'viewIn3d' });
-      const glb = blender.exportGlb.mock.calls[0][0].output;
-      host.tabs = [await tabFor(glb)];
-
-      page.close();
-      await flush();
-
-      expect(blender.removeExport).not.toHaveBeenCalled();
-      expect(existsSync(glb)).toBe(true);
-    });
-
-    it('deletes a model no tab shows when the page that made it closes', async () => {
-      const page = await openPage('clean-page-closed.blend');
-      await page.post({ type: 'viewIn3d' });
-      const glb = blender.exportGlb.mock.calls[0][0].output;
-
-      page.close();
-      await flush();
-
-      expect(blender.removeExport).toHaveBeenCalledWith(glb);
-    });
-
+  describe('closing', () => {
     it('stops an export under way when the page closes', async () => {
       let signalSeen: AbortSignal | undefined;
       blender.exportGlb.mockImplementation(
@@ -839,30 +915,87 @@ describe('View in 3D', () => {
       expect(await opened()).toEqual([]);
     });
 
-    // A window reload deactivates the extension and then restores the tabs.
-    // The model a tab shows has to be there for the restored tab to open.
-    it('on deactivation, deletes the models no tab shows and keeps the ones a tab does', async () => {
-      const page = await openPage('clean-dispose.blend');
-      await page.post({ type: 'viewIn3d' });
-      const shown = blender.exportGlb.mock.calls[0][0].output;
-      const other = await openPage('clean-dispose-2.blend');
-      await other.post({ type: 'viewIn3d' });
-      const unshown = blender.exportGlb.mock.calls[1][0].output;
-      host.tabs = [await modelTab(shown)];
-
-      page.provider.dispose();
-      other.provider.dispose();
+    it('stops an export under way on deactivation', async () => {
+      let signalSeen: AbortSignal | undefined;
+      blender.exportGlb.mockImplementation(
+        ({ signal }: { signal: AbortSignal }) =>
+          new Promise<void>((_resolve, reject) => {
+            signalSeen = signal;
+            signal.addEventListener('abort', () => reject(new ExportCancelled()));
+          }),
+      );
+      const page = await openPage('clean-dispose-running.blend');
+      const click = page.post({ type: 'viewIn3d' });
       await flush();
 
-      expect(blender.removeExport).not.toHaveBeenCalledWith(shown);
-      expect(blender.removeExport).toHaveBeenCalledWith(unshown);
-      expect(existsSync(shown)).toBe(true);
-      expect(host.tabsChanged).toBeUndefined();
-    });
+      page.provider.dispose();
+      await click;
 
-    it('does not start listening to tabs until there is an export', async () => {
-      await openPage('clean-lazy.blend');
-      expect(host.tabsChanged).toBeUndefined();
+      expect(signalSeen?.aborted).toBe(true);
     });
+  });
+});
+
+describe('tendExports', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+
+  /** An export made the way the page makes one, its lease last renewed `leaseMs` ago. */
+  async function exported(name: string, leaseMs = 0): Promise<{ model: string; record: string }> {
+    const pending = await prepareExport(join(dir, name));
+    writeFileSync(pending.incoming, 'glTF');
+    await acceptExport(pending);
+    const record = join(dirname(pending.model), '.markcopy-export.json');
+    const when = new Date(Date.now() - leaseMs);
+    utimesSync(record, when, when);
+    return { model: pending.model, record };
+  }
+  const tabFor = async (path: string, viewType = 'markcopy.stlPreview') => {
+    const vs = await import('vscode');
+    return {
+      input: new vs.TabInputCustom(vs.Uri.file(path), viewType),
+      group: { viewColumn: 1 },
+    };
+  };
+
+  // No preview has been drawn for the tab, which is how VS Code restores one in
+  // the background: only the tab speaks for the model.
+  it('renews the lease of an export a tab shows, though no preview was ever resolved for it', async () => {
+    const { model, record } = await exported('tend-shown.blend', 2 * DAY);
+    host.tabs = [await tabFor(model)];
+
+    await tendExports();
+
+    expect(Date.now() - statSync(record).mtimeMs).toBeLessThan(60_000);
+    expect(existsSync(model)).toBe(true);
+  });
+
+  it('deletes an export past its lease that no tab shows, and keeps one that is shown', async () => {
+    const shown = await exported('tend-keep.blend', 2 * DAY);
+    const unshown = await exported('tend-drop.blend', 2 * DAY);
+    host.tabs = [await tabFor(shown.model)];
+
+    await tendExports();
+
+    expect(existsSync(shown.model)).toBe(true);
+    expect(existsSync(unshown.model)).toBe(false);
+    expect(existsSync(dirname(unshown.model))).toBe(false);
+  });
+
+  it('keeps an export whose lease is fresh when no tab shows it', async () => {
+    const { model } = await exported('tend-fresh.blend', 60_000);
+    await tendExports();
+    expect(existsSync(model)).toBe(true);
+  });
+
+  it('ignores tabs of files that are not exports', async () => {
+    const plain = join(dir, 'plain.glb');
+    writeFileSync(plain, 'glTF');
+    const unshown = await exported('tend-other.blend', 2 * DAY);
+    host.tabs = [await tabFor(plain), await tabFor(join(dir, 'notes.md'), 'markcopy.preview')];
+
+    await expect(tendExports()).resolves.toBeUndefined();
+
+    expect(readFileSync(plain, 'utf8')).toBe('glTF');
+    expect(existsSync(unshown.model)).toBe(false);
   });
 });

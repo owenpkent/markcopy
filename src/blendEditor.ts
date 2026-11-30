@@ -1,44 +1,61 @@
 import * as vscode from 'vscode';
 import { stat } from 'node:fs/promises';
-import { posix } from 'node:path';
+import { basename, posix } from 'node:path';
 import { renderBlendHtml, THUMB_MEDIA_ID } from './blend';
 import {
   ExportCancelled,
+  acceptExport,
+  discardExport,
   exportGlb,
+  exportPathKey,
   findBlender,
-  noteExportSource,
   prepareExport,
-  removeExport,
+  renewExport,
+  sweepExportDir,
+  type PendingExport,
 } from './blendExport';
 import { FileInfoEditorProvider, REDRAW_SETTINGS } from './fileInfoEditor';
 import type { Digest } from './fileInspect';
 import type { FileInfoResult } from './fileInfoTask';
 import type { OoxmlSession, RenderResult } from './ooxmlEditor';
-import { StlEditorProvider } from './stlEditor';
+import { StlEditorProvider, modelSizeProblem } from './stlEditor';
 
 /** What a Blender lookup came to: a button, a note on installing Blender, or neither. */
 type View3dOffer = 'ready' | 'no-blender' | undefined;
 
-/** The URIs every tab in every group of this window shows in a custom editor. */
-function shownTabUris(): Set<string> {
-  const shown = new Set<string>();
+/** Every tab of this window that shows a file in a custom editor. */
+function customTabs(): Array<{ tab: vscode.Tab; input: vscode.TabInputCustom }> {
+  const tabs: Array<{ tab: vscode.Tab; input: vscode.TabInputCustom }> = [];
   for (const group of vscode.window.tabGroups.all) {
     for (const tab of group.tabs) {
       if (tab.input instanceof vscode.TabInputCustom) {
-        shown.add(tab.input.uri.toString());
+        tabs.push({ tab, input: tab.input });
       }
     }
   }
-  return shown;
+  return tabs;
 }
 
-/** A GLB this provider exported and has not yet deleted. */
-interface ExportedModel {
-  /** The .blend it came from, as a URI string. */
-  source: string;
-  glb: vscode.Uri;
-  /** Set once the 3D preview has been asked to open it; before that no tab can show it. */
-  opened: boolean;
+/**
+ * Keep the exports this window's tabs show, and delete those nothing has shown
+ * for a day. Run when the extension starts and every RENEW_EXPORT_MS after.
+ *
+ * This is the whole of what decides how long an exported model lives (see the
+ * note on the record in src/blendExport.ts). It goes by the window's tabs and
+ * not by its open previews because VS Code restores a tab without drawing it
+ * until it is looked at: a model in a background tab has no preview to speak
+ * for it, and is shown all the same.
+ */
+export async function tendExports(): Promise<void> {
+  const shown = new Set<string>();
+  for (const { input } of customTabs()) {
+    if (input.uri.scheme === 'file') {
+      shown.add(exportPathKey(input.uri.fsPath));
+    }
+  }
+  // For a file that is not an export this compares two paths and reads nothing.
+  await Promise.all([...shown].map((file) => renewExport(file)));
+  await sweepExportDir(undefined, undefined, (file) => shown.has(exportPathKey(file)));
 }
 
 // A read-only custom editor for Blender files (.blend). Without it VS Code
@@ -69,35 +86,19 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
   // What the Blender lookup found for each open page, written before the page is
   // drawn so that `renderInfo`, which is synchronous, can read it.
   private readonly offers = new Map<string, View3dOffer>();
-  // Exports not yet deleted, by the GLB's path.
-  private readonly models = new Map<string, ExportedModel>();
   // Documents with an export under way, and the way to stop it.
   private readonly running = new Map<string, AbortController>();
-  private tabListener: vscode.Disposable | undefined;
 
   /**
-   * Stop what is running and delete the exports no tab shows. Called when the
-   * extension is deactivated.
+   * Stop the exports that are running. Called when the extension is deactivated.
    *
-   * A model a tab still shows is kept. Deactivating is also what a window
-   * reload does, and the reloaded window restores that tab; its 3D preview
-   * then renews the export's lease (see `renewExport`), and the next host
-   * deletes it when the tab closes. One whose window has really gone is left
-   * to the startup sweep, once its lease has run out.
+   * No model is deleted here, or when a tab closes: an export lives until
+   * nothing has shown it for a day (`tendExports`).
    */
   dispose(): void {
-    this.tabListener?.dispose();
-    this.tabListener = undefined;
     for (const controller of this.running.values()) {
       controller.abort();
     }
-    const shown = shownTabUris();
-    for (const [path, model] of this.models) {
-      if (!shown.has(model.glb.toString())) {
-        void removeExport(path);
-      }
-    }
-    this.models.clear();
   }
 
   protected override createSession(
@@ -140,9 +141,8 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
       dispose: () => {
         session.dispose?.();
         this.offers.delete(key);
+        // The model of an export that finished stays: its tab may still be open.
         this.running.get(key)?.abort();
-        // An export whose tab is still open stays until that tab closes.
-        void this.collect(key);
       },
     };
   }
@@ -180,13 +180,12 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
     }
   }
 
-  /** Export (or reuse an export) and open it; the failure to show, if there is one. */
+  /** Export and show the model; the failure to show, if there is one. */
   private async exportAndOpen(
     document: vscode.CustomDocument,
     locate: () => Promise<string | undefined>,
     controller: AbortController,
   ): Promise<string | undefined> {
-    const key = document.uri.toString();
     const name = posix.basename(document.uri.path);
     const sourcePath = document.uri.fsPath;
     try {
@@ -228,24 +227,32 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
       },
       async (_progress, token) => {
         token.onCancellationRequested(() => controller.abort());
-        let output: string | undefined;
+        let pending: PendingExport | undefined;
         try {
-          output = await prepareExport(name);
-          // So a picture saved from the 3D view is offered a place beside this
-          // file and not beside the temporary model. `removeExport` forgets it.
-          noteExportSource(output, sourcePath);
-          await exportGlb({ blender, input: sourcePath, output, signal: controller.signal });
-          const model: ExportedModel = { source: key, glb: vscode.Uri.file(output), opened: false };
-          const earlier = [...this.models.values()].filter((one) => one.source === key);
-          this.track(model);
-          await this.open(model.glb);
-          model.opened = true;
-          await this.closeTabsOf(earlier);
+          pending = await prepareExport(sourcePath);
+          await exportGlb({
+            blender,
+            input: sourcePath,
+            output: pending.incoming,
+            signal: controller.signal,
+          });
+          // Asked before the earlier model is replaced, not after: a model the
+          // 3D preview is going to refuse must not take the place of one it is
+          // showing.
+          const { size } = await stat(pending.incoming);
+          const problem = modelSizeProblem(basename(pending.model), size, 'GLB');
+          if (problem !== undefined) {
+            await discardExport(pending);
+            return problem;
+          }
+          await acceptExport(pending);
+          const { model } = pending;
+          pending = undefined;
+          await this.show(model);
           return undefined;
         } catch (err) {
-          if (output !== undefined) {
-            this.models.delete(output);
-            await removeExport(output);
+          if (pending !== undefined) {
+            await discardExport(pending);
           }
           if (err instanceof ExportCancelled) {
             return undefined;
@@ -256,68 +263,32 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
     );
   }
 
-  private open(glb: vscode.Uri): Thenable<unknown> {
-    return vscode.commands.executeCommand('vscode.openWith', glb, StlEditorProvider.viewType, {
-      viewColumn: vscode.ViewColumn.Beside,
+  /**
+   * Show the model at `path`: in the tab that already shows it, where it is,
+   * or else in a new one beside the page.
+   *
+   * The model of a .blend is always at the same path, so a second export is the
+   * same document to VS Code and never a second tab, in this window or in one
+   * that has been reloaded since the first. The tab is found by its path and
+   * then addressed by its own URI: the same file can reach here spelled two
+   * ways (see `samePath`), and a second spelling must not become a second tab.
+   */
+  private async show(path: string): Promise<void> {
+    const key = exportPathKey(path);
+    const existing = customTabs().find(
+      ({ input }) =>
+        input.viewType === StlEditorProvider.viewType &&
+        input.uri.scheme === 'file' &&
+        exportPathKey(input.uri.fsPath) === key,
+    );
+    const glb = existing?.input.uri ?? vscode.Uri.file(path);
+    // A preview already showing this model reads it again. A tab VS Code has
+    // not drawn yet reads it when it is drawn, and a new one when it opens.
+    StlEditorProvider.reload(glb);
+    await vscode.commands.executeCommand('vscode.openWith', glb, StlEditorProvider.viewType, {
+      viewColumn: existing?.tab.group.viewColumn ?? vscode.ViewColumn.Beside,
       preview: false,
     });
-  }
-
-  /**
-   * Close the tabs that show earlier exports of a file, once a newer one is open.
-   *
-   * A second click is a request for the scene as it is now, and the model it
-   * replaces is out of date by definition. Leaving it open beside the new one
-   * would put two tabs of the same name side by side, one of them stale. Then
-   * the earlier models are deleted, those of them only that no tab shows any
-   * more (a tab that would not close keeps its model). Only these: the new
-   * model is left to the tab listener like any other.
-   */
-  private async closeTabsOf(models: ExportedModel[]): Promise<void> {
-    const stale = new Set(models.map((model) => model.glb.toString()));
-    const tabs = vscode.window.tabGroups.all
-      .flatMap((group) => group.tabs)
-      .filter(
-        (tab) => tab.input instanceof vscode.TabInputCustom && stale.has(tab.input.uri.toString()),
-      );
-    if (tabs.length > 0) {
-      await vscode.window.tabGroups.close(tabs);
-    }
-    const shown = shownTabUris();
-    for (const model of models) {
-      const path = model.glb.fsPath;
-      if (this.models.get(path) === model && !shown.has(model.glb.toString())) {
-        this.models.delete(path);
-        await removeExport(path);
-      }
-    }
-  }
-
-  private track(model: ExportedModel): void {
-    this.models.set(model.glb.fsPath, model);
-    // Listening starts with the first export and ends with the provider, so a
-    // page that is never exported from costs nothing.
-    this.tabListener ??= vscode.window.tabGroups.onDidChangeTabs(() => void this.collect());
-  }
-
-  /**
-   * Delete the exports no tab shows any more: all of them, or those of one document.
-   *
-   * An export is not judged before it has been asked to open, because until
-   * then there is no tab that could be showing it.
-   */
-  private async collect(source?: string): Promise<void> {
-    if (this.models.size === 0) {
-      return;
-    }
-    const shown = shownTabUris();
-    for (const [path, model] of [...this.models]) {
-      const mine = source === undefined || model.source === source;
-      if (model.opened && mine && !shown.has(model.glb.toString())) {
-        this.models.delete(path);
-        await removeExport(path);
-      }
-    }
   }
 
   protected renderInfo(

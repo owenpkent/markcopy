@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { openInDefaultApp, revealInOs } from './revealInOs';
 import { getNonce } from './previewShell';
 import { applyMarkcopySetting } from './settingsScope';
-import { exportSource, renewExport, RENEW_EXPORT_MS } from './blendExport';
+import { exportSource } from './blendExport';
 import { basename, saveFrame } from './videoEditor';
 import { parseStlMessage } from './messages/stl';
 import { isStlSetting } from './messages/settings';
@@ -40,6 +40,25 @@ export { isStlSetting };
 
 export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
   public static readonly viewType = 'markcopy.stlPreview';
+
+  // The open previews, by the document each shows, and how to have one read its
+  // file again.
+  private static readonly reloaders = new Map<string, Set<() => void>>();
+
+  /**
+   * Have every preview in this window that shows `uri` read it again. True
+   * when there was one.
+   *
+   * For a model that was replaced on disk: View in 3D on a Blender file writes
+   * each export over the one before it (src/blendEditor.ts). A model the
+   * preview then refuses leaves the one on screen where it is, with the reason
+   * in the readout.
+   */
+  public static reload(uri: vscode.Uri): boolean {
+    const reloaders = StlEditorProvider.reloaders.get(uri.toString());
+    reloaders?.forEach((reload) => reload());
+    return reloaders !== undefined && reloaders.size > 0;
+  }
 
   constructor(private readonly context: vscode.ExtensionContext) {}
 
@@ -100,7 +119,8 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
           // The dialog opens beside the model, except for a model MarkCopy
           // exported from a Blender file: that one sits in a temporary folder,
           // so the place offered is beside the .blend it came from.
-          const source = exportSource(document.uri.fsPath);
+          const source =
+            document.uri.scheme === 'file' ? await exportSource(document.uri.fsPath) : undefined;
           await saveFrame(
             source === undefined ? document.uri : vscode.Uri.file(source),
             msg.name,
@@ -134,25 +154,15 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
         .get<string>('theme', 'auto');
       void webview.postMessage({ type: 'setTheme', value });
     });
-    // A model MarkCopy exported from a Blender file lives in a temporary folder
-    // that a startup sweep empties once nothing has shown it for a day. Showing
-    // it is what keeps it: the lease is renewed now and then while this panel
-    // is open. A tab restored after a reload or a crash is shown by a host that
-    // did not make the export, and this is how that host claims it.
-    let lease: NodeJS.Timeout | undefined;
-    if (document.uri.scheme === 'file') {
-      const file = document.uri.fsPath;
-      void renewExport(file).then((isExport) => {
-        if (isExport && !disposed) {
-          lease = setInterval(() => void renewExport(file), RENEW_EXPORT_MS);
-          lease.unref?.();
-        }
-      });
-    }
-    let disposed = false;
+    const key = document.uri.toString();
+    const reload = (): void => void this.sendLoad(webview, document.uri, siblings);
+    const reloaders = StlEditorProvider.reloaders.get(key) ?? new Set();
+    StlEditorProvider.reloaders.set(key, reloaders.add(reload));
     panel.onDidDispose(() => {
-      disposed = true;
-      clearInterval(lease);
+      reloaders.delete(reload);
+      if (reloaders.size === 0 && StlEditorProvider.reloaders.get(key) === reloaders) {
+        StlEditorProvider.reloaders.delete(key);
+      }
       themeListener.dispose();
     });
   }
@@ -534,10 +544,9 @@ async function readModel(uri: vscode.Uri): Promise<ReadModel> {
   // happened five times over by then, in the extension host, where it
   // takes the whole window down rather than one preview.
   const stat = await vscode.workspace.fs.stat(uri);
-  if (stat.size > MAX_STL_BYTES) {
-    return {
-      error: `${name} is ${mib(stat.size)}, above MarkCopy's ${mib(MAX_STL_BYTES)} limit for ${label} previews.`,
-    };
+  const tooBig = modelSizeProblem(name, stat.size, label);
+  if (tooBig !== undefined) {
+    return { error: tooBig };
   }
 
   const bytes = await vscode.workspace.fs.readFile(uri);
@@ -593,6 +602,19 @@ async function readModel(uri: vscode.Uri): Promise<ReadModel> {
     // string end to end. toBytes() in src/webview/stlInfo.ts decodes it.
     bytes: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64'),
   };
+}
+
+/**
+ * What the preview says of a model too big for it to read, or undefined for one
+ * it will read. `label` is the format's name as the message gives it ("GLB").
+ *
+ * Exported for the Blender file page, which asks before it puts a new export in
+ * the place of the one a tab is showing.
+ */
+export function modelSizeProblem(name: string, size: number, label: string): string | undefined {
+  return size > MAX_STL_BYTES
+    ? `${name} is ${mib(size)}, above MarkCopy's ${mib(MAX_STL_BYTES)} limit for ${label} previews.`
+    : undefined;
 }
 
 // A name safe to put in a message: no controls, no more than 60 characters.
