@@ -56,8 +56,15 @@ vi.mock('../src/blendExport', async (importOriginal) => {
     discardExport: (pending: BlendExport.PendingExport) =>
       real.discardExport(pending, blender.root),
     renewExport: (file: string) => real.renewExport(file, blender.root),
-    sweepExportDir: (_dir: unknown, now: number | undefined, shown: (file: string) => boolean) =>
-      real.sweepExportDir(blender.root, now, shown),
+    touchScope: (scope: string) => real.touchScope(scope, blender.root),
+    sweepOwnExports: (
+      scope: string,
+      _root: unknown,
+      now: number | undefined,
+      shown: (file: string) => boolean,
+    ) => real.sweepOwnExports(scope, blender.root, now, shown),
+    sweepAbandonedScopes: (scope: string | undefined) =>
+      real.sweepAbandonedScopes(scope, blender.root),
   };
 });
 
@@ -1062,10 +1069,11 @@ describe('View in 3D', () => {
 
 describe('tendExports', () => {
   const DAY = 24 * 60 * 60 * 1000;
+  const SCOPE = '0123456789abcdef01234567';
 
   /** An export made the way the page makes one, its lease last renewed `leaseMs` ago. */
   async function exported(name: string, leaseMs = 0): Promise<{ model: string; record: string }> {
-    const pending = await prepareExport(join(dir, name), '0123456789abcdef01234567');
+    const pending = await prepareExport(join(dir, name), SCOPE);
     writeFileSync(pending.incoming, 'glTF');
     await acceptExport(pending);
     const record = join(dirname(pending.model), '.markcopy-export.json');
@@ -1087,7 +1095,7 @@ describe('tendExports', () => {
     const { model, record } = await exported('tend-shown.blend', 2 * DAY);
     host.tabs = [await tabFor(model)];
 
-    await tendExports();
+    await tendExports(SCOPE);
 
     expect(Date.now() - statSync(record).mtimeMs).toBeLessThan(60_000);
     expect(existsSync(model)).toBe(true);
@@ -1098,7 +1106,7 @@ describe('tendExports', () => {
     const unshown = await exported('tend-drop.blend', 2 * DAY);
     host.tabs = [await tabFor(shown.model)];
 
-    await tendExports();
+    await tendExports(SCOPE);
 
     expect(existsSync(shown.model)).toBe(true);
     expect(existsSync(unshown.model)).toBe(false);
@@ -1107,8 +1115,21 @@ describe('tendExports', () => {
 
   it('keeps an export whose lease is fresh when no tab shows it', async () => {
     const { model } = await exported('tend-fresh.blend', 60_000);
-    await tendExports();
+    await tendExports(SCOPE);
     expect(existsSync(model)).toBe(true);
+  });
+
+  it('touches the heartbeat of its scope, and makes no scope when the window has none', async () => {
+    await exported('tend-beat.blend');
+    const alive = join(blender.root, SCOPE, '.markcopy-alive');
+    expect(existsSync(alive)).toBe(true);
+    rmSync(alive);
+
+    await tendExports(SCOPE);
+    expect(existsSync(alive)).toBe(true);
+
+    await tendExports(undefined);
+    expect(readdirSync(blender.root)).toEqual([SCOPE]);
   });
 
   it('ignores tabs of files that are not exports', async () => {
@@ -1117,7 +1138,7 @@ describe('tendExports', () => {
     const unshown = await exported('tend-other.blend', 2 * DAY);
     host.tabs = [await tabFor(plain), await tabFor(join(dir, 'notes.md'), 'markcopy.preview')];
 
-    await expect(tendExports()).resolves.toBeUndefined();
+    await expect(tendExports(SCOPE)).resolves.toBeUndefined();
 
     expect(readFileSync(plain, 'utf8')).toBe('glTF');
     expect(existsSync(unshown.model)).toBe(false);

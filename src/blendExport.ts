@@ -24,7 +24,6 @@ import {
   rm,
   rmdir,
   stat,
-  link,
   lstat,
   utimes,
   writeFile,
@@ -455,8 +454,8 @@ function runBlender(
 // ---------------------------------------------------------------------------
 
 /**
- * Where exports live: one fixed folder per user, each export in a folder of its
- * own inside it.
+ * Where exports live: one fixed folder per user, a folder for each window's
+ * scope inside it, and each export in a folder of its own inside that.
  *
  * The system temp folder is the user's own on Windows and macOS. On Linux it is
  * `/tmp`, shared by every account, and a single fixed name there belongs to
@@ -471,13 +470,13 @@ export function exportDir(): string {
 }
 
 // What `prepareExport` names a folder: its prefix and part of a hash of the
-// .blend's path. Cleanup touches nothing in the root that is not named like this.
+// .blend's path. Cleanup touches nothing in a scope folder that is not named like this.
 const EXPORT_FOLDER = /^export-[A-Za-z0-9]+$/;
 
 // What Blender writes to while it exports. `exportFileName` never gives a model
 // a name that starts with a dot, so cleanup can tell a half-written export from
 // the model and from anything the reader saved beside it.
-const INCOMING = /^\.incoming-[a-f0-9]+\.glb$/;
+const INCOMING = /^\.incoming-[a-f0-9]{16}\.glb$/;
 /**
  * Whether `name` is a file an export is still being written to. The 3D preview
  * leaves these out of what it offers to compare a model with.
@@ -546,24 +545,15 @@ export function newExportScope(): string {
 }
 
 /**
- * The folder the export of one .blend lives in, for one window: named for the
- * window's scope and the .blend's path.
+ * The name of the folder the export of one .blend lives in, inside its window's
+ * scope folder.
  *
- * One .blend has one export in a window, at one path, for as long as it has
- * one. Every export used to get a folder and a path of its own, which made a
- * second click a second tab, and left MarkCopy to work out which tabs to close
- * and which files to delete. A fixed path has none of those questions: the
- * same tab shows the next export and nothing is deleted to make room.
- *
- * The scope is what keeps two windows apart. With one path for a .blend
- * whichever window it was open in, two windows exporting it at once both
- * renamed onto that path, and the slower export, which had read the older
- * scene, could land last. Ordering two programs that share nothing but a
- * folder needs a lock, and a lock in a folder needs someone to decide when its
- * holder has died. A window with a path of its own shares nothing: its exports
- * already run one at a time (src/blendEditor.ts), so the last to start is the
- * last to finish. The scope is a random name the window keeps in its workspace
- * state, which VS Code gives back after a reload and gives to no other window.
+ * One .blend has one export in a window, at one path, so the same tab shows the
+ * next export and nothing is deleted to make room. The scope is a random name
+ * the window keeps in its workspace state (VS Code gives it back after a reload
+ * and to no other window). A window with a folder of its own shares nothing
+ * with another, so two windows exporting the same .blend never rename onto one
+ * path, and only the window that owns a scope deletes in it.
  */
 export function exportFolderName(source: string, scope: string): string {
   const hash = createHash('sha256')
@@ -592,28 +582,28 @@ export function exportFileName(sourceName: string): string {
 }
 
 // The record `prepareExport` leaves in an export folder names the one model in
-// it that MarkCopy made and the .blend it was made from, and its modification
-// time is the export's lease.
+// it that MarkCopy made and the .blend it was made from. Its modification time
+// is the export's lease: a window renews the lease of each export its tabs show
+// (`tendExports` in src/blendEditor.ts), and its sweep deletes only exports whose
+// lease has run out.
 //
-// The lease is the only thing that ends an export. Deleting one when its tab
-// closed needed MarkCopy to know that no tab anywhere showed it, and each way
-// of knowing was wrong for someone: a window reloaded since the export, a
-// second window showing the same model, a tab VS Code restored but had not yet
-// drawn. Whether anything has shown the model lately is a question with an
-// answer: every window renews the lease of each export its tabs show, at
-// startup and every RENEW_EXPORT_MS after (`tendExports` in
-// src/blendEditor.ts), and the sweep takes only exports whose lease has run
-// out. Since a .blend has one export, what waits for the sweep is one model for
-// each .blend looked at in the last day.
+// Layout: `<root>/<scope>/export-<hash>/`. A scope folder belongs to one window.
+// Only that window deletes individual exports in it, in the same extension host
+// that makes them, so a per-folder lock (`withExportLock`) orders the sweep
+// against `prepareExport` and `acceptExport`. Other windows touch a scope only
+// when its heartbeat (`.markcopy-alive`, touched by its window) is a week old,
+// and then by renaming it to a `.trash-*` folder first.
 const RECORD_NAME = '.markcopy-export.json';
-// What the sweep renames a record to before it deletes the export (see
-// `sweepExportDir`): from then on the lease cannot be renewed.
-const EVICTING_NAME = '.markcopy-export.evicting';
 const RECORD_MAX_BYTES = 16 * 1024;
+const ALIVE_NAME = '.markcopy-alive';
+// What a scope folder is renamed to before an abandoned scope is emptied.
+const TRASH = /^\.trash-[a-f0-9]{16}$/;
 
 /** How long an export is kept after its lease was last renewed. */
 const EXPORT_LEASE_MS = 24 * 60 * 60 * 1000;
-/** How often a window renews the leases of the exports it shows, and sweeps. Far inside the lease. */
+/** How long a scope's heartbeat may go untouched before another window removes the scope. */
+export const ABANDONED_SCOPE_MS = 7 * 24 * 60 * 60 * 1000;
+/** How often a window renews the leases of the exports it shows, touches its heartbeat and sweeps. Far inside the lease. */
 export const RENEW_EXPORT_MS = 60 * 60 * 1000;
 
 interface ExportRecord {
@@ -625,6 +615,27 @@ interface ExportRecord {
   renewedMs: number;
 }
 
+// One chain of work per export folder, held by whatever reads then changes it.
+const folderLocks = new Map<string, Promise<void>>();
+
+/** Run `task` once every earlier task on `folder` has finished. In this process only. */
+async function withExportLock<T>(folder: string, task: () => Promise<T>): Promise<T> {
+  const key = exportPathKey(folder);
+  const run = (folderLocks.get(key) ?? Promise.resolve()).then(task);
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  folderLocks.set(key, tail);
+  try {
+    return await run;
+  } finally {
+    if (folderLocks.get(key) === tail) {
+      folderLocks.delete(key);
+    }
+  }
+}
+
 /**
  * The record in `folder`, or undefined when there is none that can be trusted.
  *
@@ -632,12 +643,9 @@ interface ExportRecord {
  * `.glb` file name, never a path, and a source and scope that are the very
  * ones the folder is named for.
  */
-async function readRecord(
-  folder: string,
-  name: string = RECORD_NAME,
-): Promise<ExportRecord | undefined> {
+async function readRecord(folder: string): Promise<ExportRecord | undefined> {
   try {
-    const path = join(folder, name);
+    const path = join(folder, RECORD_NAME);
     const info = await lstat(path);
     if (!info.isFile() || info.size > RECORD_MAX_BYTES) {
       return undefined;
@@ -667,10 +675,13 @@ async function readRecord(
   }
 }
 
-/** The export folder `file` sits directly in, or undefined when it is not an export's file. */
+/** The export folder `file` sits directly in (`<root>/<scope>/export-*`), or undefined. */
 function exportFolderOf(file: string, root: string): string | undefined {
   const folder = dirname(file);
-  return samePath(dirname(folder), root) && EXPORT_FOLDER.test(basename(folder))
+  const scope = dirname(folder);
+  return samePath(dirname(scope), root) &&
+    SCOPE.test(basename(scope)) &&
+    EXPORT_FOLDER.test(basename(folder))
     ? folder
     : undefined;
 }
@@ -683,25 +694,56 @@ export interface PendingExport {
   model: string;
 }
 
-// How many times `prepareExport` starts over when the folder changes under it.
-const CLAIM_RETRIES = 3;
+/** Touch the scope's heartbeat, making it when missing. Best effort. */
+async function touchAlive(scopeDir: string, now: number): Promise<void> {
+  const path = join(scopeDir, ALIVE_NAME);
+  const when = new Date(now);
+  try {
+    try {
+      await utimes(path, when, when);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
+      }
+      await writeFile(path, '', { flag: 'a', mode: 0o600 });
+      await utimes(path, when, when);
+    }
+  } catch {
+    /* a missed beat is made up at the next one */
+  }
+}
+
+/**
+ * Show that the window whose scope is `scope` is alive, so no other window
+ * removes its exports. Called at startup and every RENEW_EXPORT_MS.
+ */
+export async function touchScope(
+  scope: string,
+  root: string = exportDir(),
+  now: number = Date.now(),
+): Promise<void> {
+  if (!SCOPE.test(scope)) {
+    return;
+  }
+  try {
+    await ensureProxyDir(root);
+    const scopeDir = join(root, scope);
+    await ensureProxyDir(scopeDir);
+    await touchAlive(scopeDir, now);
+  } catch {
+    /* the folder is not one to use; nothing to keep alive */
+  }
+}
 
 /**
  * Make ready the folder for the export of `source` (the .blend's path) in the
  * window whose scope is `scope`, and say where Blender is to write.
  *
  * The folder is the same one every time for the same .blend and window (see
- * `exportFolderName`), so two files with the same name never collide and the
- * 3D viewer's list of neighbouring models finds nothing. It and the folder
- * above it are made with the checks the video proxy folder gets: not a symlink,
- * not another user's.
- *
- * The folder is then claimed: its record is written, or has its lease renewed
- * when it is already there, since an export under way is a use of the folder.
- * A sweep in another window can be taking the same folder at that moment. It
- * takes the record first (`sweepExportDir`), so a claim that finds the record
- * gone from under it, or the folder with it, has lost to the sweep and starts
- * over from an empty folder. A claim that succeeded is one the sweep will see.
+ * `exportFolderName`). The root, the scope folder and the export folder are
+ * made with the checks the video proxy folder gets: not a symlink, not another
+ * user's. Its record is written, or has its lease renewed when it is already
+ * there, since an export under way is a use of the folder.
  *
  * Blender does not write to the model's own path. A model already there is
  * what a tab is showing, and it stays whole until `acceptExport` puts a
@@ -716,37 +758,33 @@ export async function prepareExport(
     throw new Error('MarkCopy has no name for this window to keep its exports under.');
   }
   await ensureProxyDir(root);
-  const folder = join(root, exportFolderName(source, scope));
-  const recordPath = join(folder, RECORD_NAME);
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await ensureProxyDir(folder);
-      let record = await readRecord(folder);
-      if (record === undefined) {
-        // None yet, or one that cannot be trusted, which is replaced.
-        await removeQuietly(recordPath);
-        const file = exportFileName(basename(source));
-        const whole = JSON.stringify({ file, source, scope });
-        // A path too long for a record that will be read back is left out of it;
-        // all that is lost is where Save View as PNG first offers to save.
-        const text =
-          Buffer.byteLength(whole) <= RECORD_MAX_BYTES ? whole : JSON.stringify({ file });
-        await writeFile(recordPath, text, { flag: 'wx', mode: 0o600 });
-        record = { file, renewedMs: Date.now() };
-      } else {
-        const now = new Date();
-        await utimes(recordPath, now, now);
-      }
-      return {
-        incoming: join(folder, `.incoming-${randomBytes(8).toString('hex')}.glb`),
-        model: join(folder, record.file),
-      };
-    } catch (error) {
-      if (attempt >= CLAIM_RETRIES) {
-        throw error;
-      }
+  const scopeDir = join(root, scope);
+  await ensureProxyDir(scopeDir);
+  await touchAlive(scopeDir, Date.now());
+  const folder = join(scopeDir, exportFolderName(source, scope));
+  return withExportLock(folder, async () => {
+    await ensureProxyDir(folder);
+    const recordPath = join(folder, RECORD_NAME);
+    let record = await readRecord(folder);
+    if (record === undefined) {
+      // None yet, or one that cannot be trusted, which is replaced.
+      await removeQuietly(recordPath);
+      const file = exportFileName(basename(source));
+      const whole = JSON.stringify({ file, source, scope });
+      // A path too long for a record that will be read back is left out of it;
+      // all that is lost is where Save View as PNG first offers to save.
+      const text = Buffer.byteLength(whole) <= RECORD_MAX_BYTES ? whole : JSON.stringify({ file });
+      await writeFile(recordPath, text, { flag: 'wx', mode: 0o600 });
+      record = { file, renewedMs: Date.now() };
+    } else {
+      const now = new Date();
+      await utimes(recordPath, now, now);
     }
-  }
+    return {
+      incoming: join(folder, `.incoming-${randomBytes(8).toString('hex')}.glb`),
+      model: join(folder, record.file),
+    };
+  });
 }
 
 /** Whether `pending` is what `prepareExport` could have returned for `root`. */
@@ -771,33 +809,39 @@ const RENAME_RETRY_MS = 100;
  * viewer reading it, a virus scanner), so it is tried again a few times before
  * the export is given up. `signal` is asked before every try: an export
  * cancelled while it waits to try again rejects with `ExportCancelled` and
- * the earlier model stays.
+ * the earlier model stays. Held under the folder's lock, so a sweep never
+ * deletes the model between the lease check and the rename.
  */
 export async function acceptExport(
   pending: PendingExport,
   root: string = exportDir(),
   signal?: AbortSignal,
 ): Promise<void> {
-  if (!isPending(pending, root)) {
+  const folder = exportFolderOf(pending.incoming, root);
+  if (folder === undefined || !isPending(pending, root)) {
     throw new Error('The exported model is not where MarkCopy keeps exports.');
   }
-  for (let attempt = 0; ; attempt++) {
-    if (signal?.aborted) {
-      throw new ExportCancelled();
-    }
-    try {
-      await rename(pending.incoming, pending.model);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      const busy = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
-      if (!busy || attempt >= RENAME_RETRIES) {
-        const why = error instanceof Error ? error.message : String(error);
-        throw new Error(`The exported model could not be put in place: ${why}`, { cause: error });
+  await withExportLock(folder, async () => {
+    for (let attempt = 0; ; attempt++) {
+      if (signal?.aborted) {
+        throw new ExportCancelled();
       }
-      await new Promise((done) => setTimeout(done, RENAME_RETRY_MS));
+      try {
+        await rename(pending.incoming, pending.model);
+        return;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        const busy = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
+        if (!busy || attempt >= RENAME_RETRIES) {
+          const why = error instanceof Error ? error.message : String(error);
+          throw new Error(`The exported model could not be put in place: ${why}`, {
+            cause: error,
+          });
+        }
+        await new Promise((done) => setTimeout(done, RENAME_RETRY_MS));
+      }
     }
-  }
+  });
 }
 
 /**
@@ -842,6 +886,14 @@ export async function exportSource(
 }
 
 /**
+ * Whether `file` is inside a folder MarkCopy keeps exports in: the root's scope
+ * folders and what is in them. A path comparison only; nothing is read.
+ */
+export function isExportFolder(folder: string, root: string = exportDir()): boolean {
+  return exportFolderOf(join(folder, 'x'), root) !== undefined;
+}
+
+/**
  * Renew the lease of the export at `file`. True when `file` is an export
  * MarkCopy made.
  *
@@ -860,17 +912,19 @@ export async function renewExport(
   if (folder === undefined) {
     return false;
   }
-  const record = await readRecord(folder);
-  if (record === undefined || record.file.toLowerCase() !== basename(file).toLowerCase()) {
-    return false;
-  }
-  try {
-    const when = new Date(now);
-    await utimes(join(folder, RECORD_NAME), when, when);
-    return true;
-  } catch {
-    return false;
-  }
+  return withExportLock(folder, async () => {
+    const record = await readRecord(folder);
+    if (record === undefined || record.file.toLowerCase() !== basename(file).toLowerCase()) {
+      return false;
+    }
+    try {
+      const when = new Date(now);
+      await utimes(join(folder, RECORD_NAME), when, when);
+      return true;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /**
@@ -929,85 +983,71 @@ async function removeStaleIncoming(folder: string, now: number): Promise<void> {
 }
 
 /**
- * Delete the export in `folder` whose record `sweepExportDir` has taken: the
- * one file the record names, then the taken record, and the folder only if
- * that empties it. A model that will not go (Windows, and a viewer reading it)
- * keeps the taken record, which is how a later sweep knows to finish.
+ * One export folder of the window's own scope, under its lock: the lease is
+ * read here, right before anything is deleted. The model goes first and only if
+ * that worked do the record and the folder; a model that will not go (Windows,
+ * and a viewer reading it) leaves the record as it was, so a renewal or a later
+ * sweep treats the export like any other.
  */
-async function evict(folder: string, record: ExportRecord): Promise<void> {
+async function sweepExportFolder(
+  folder: string,
+  now: number,
+  shown: (file: string) => boolean,
+): Promise<void> {
+  await removeStaleIncoming(folder, now);
+  const record = await readRecord(folder);
+  if (record === undefined) {
+    // Made, and then nothing: the host died before it wrote the record.
+    const info = await lstat(folder);
+    if (now - info.mtimeMs > EXPORT_LEASE_MS) {
+      await removeIfEmpty(folder);
+    }
+    return;
+  }
+  if (now - record.renewedMs <= EXPORT_LEASE_MS || shown(join(folder, record.file))) {
+    return;
+  }
   if (await removeModel(join(folder, record.file))) {
-    await removeQuietly(join(folder, EVICTING_NAME));
+    await removeModel(join(folder, RECORD_NAME));
     await removeIfEmpty(folder);
   }
 }
 
 /**
- * Put back the record `sweepExportDir` took from `folder`, its lease having
- * been renewed in time.
+ * Delete exports of this window's own scope that nothing has shown for a day.
  *
- * With `link`, which refuses a name already in use: an export that started
- * in this moment has written a record of its own, and that one stays. Where
- * the file system has no links, a rename does it.
- */
-async function restoreRecord(folder: string): Promise<void> {
-  const taken = join(folder, EVICTING_NAME);
-  const record = join(folder, RECORD_NAME);
-  try {
-    await link(taken, record);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
-      await rename(taken, record).catch(() => undefined);
-    }
-  }
-  await removeQuietly(taken);
-}
-
-/**
- * Delete exports nothing has shown for a day.
+ * Nothing else deletes a model (a failed or cancelled export removes just the
+ * file it was writing), and no other window deletes one from this scope. It
+ * runs at every activation and every RENEW_EXPORT_MS after, so it is written to
+ * be unable to delete anything but an abandoned export:
  *
- * This is the only thing that deletes a model (a failed or cancelled export
- * removes just the file it was writing). It runs at every activation and every
- * RENEW_EXPORT_MS after, whether or not a Blender file was ever opened, so it
- * is written to be unable to delete anything but an abandoned export:
- *
- * - The root has to be a real directory of this user's own. `readdir` follows
- *   a symlink or a junction, and a root that is one would have had this walking
- *   and deleting from whatever it pointed at. A linked root ends the sweep.
- * - Only folders named the way `prepareExport` names them are looked at, and
- *   only real ones: a link in that place is left alone, not followed.
+ * - The root, the scope folder and each export folder have to be real
+ *   directories of this user's own. A link is never followed.
+ * - Only folders named the way `prepareExport` names them are looked at.
  * - An export whose lease was renewed within the day is left alone, and so is
  *   one `shown` says a tab in this window has open (in case renewing it failed).
  * - From an export past its lease, the one file its record names goes, then
- *   the record, and the folder only if that empties it. A second model the
- *   reader saved beside the first is not named, and stays. Nothing is removed
+ *   the record, then the folder if that empties it. A second model the reader
+ *   saved beside the first is not named, and stays. Nothing is removed
  *   recursively, and a folder with no record has nothing deleted from it.
- * - A half-written export (a file named the way `prepareExport` names what
- *   Blender writes to) goes once it is an hour old, whatever the lease says:
- *   the host that was writing it was killed.
- *
- * Another window can renew a lease, or start an export into the folder, while
- * this one is deciding the lease has run out. Reading the lease and then
- * deleting would lose to either: the model and the record went, after they had
- * been claimed. So the record is taken first, by renaming it, which is one
- * step that a renewal either comes before or after. The lease is then read
- * again from the taken record. Renewed in time, and the record is put back and
- * nothing is deleted. Otherwise the export goes, and a renewal or an export
- * that arrives now finds no record, which is the truth: the lease ran out. An
- * export starting then writes a record of its own (`prepareExport`) and is
- * not touched, since only the taken record's model is deleted and the folder
- * is not removed while anything is in it.
+ * - A half-written export goes once it is an hour old, whatever the lease says.
  */
-export async function sweepExportDir(
-  dir: string = exportDir(),
+export async function sweepOwnExports(
+  scope: string,
+  root: string = exportDir(),
   now: number = Date.now(),
   shown: (file: string) => boolean = () => false,
 ): Promise<void> {
-  if (!(await isOwnDirectory(dir))) {
+  if (!SCOPE.test(scope)) {
+    return;
+  }
+  const scopeDir = join(root, scope);
+  if (!(await isOwnDirectory(root)) || !(await isOwnDirectory(scopeDir))) {
     return; // no folder yet, which is the common case; or not one to touch
   }
   let entries: string[];
   try {
-    entries = await readdir(dir);
+    entries = await readdir(scopeDir);
   } catch {
     return;
   }
@@ -1016,54 +1056,102 @@ export async function sweepExportDir(
       if (!EXPORT_FOLDER.test(name)) {
         return;
       }
-      const full = join(dir, name);
+      const full = join(scopeDir, name);
       try {
-        const info = await lstat(full);
-        if (!info.isDirectory()) {
-          return;
+        if (await isOwnDirectory(full)) {
+          await withExportLock(full, () => sweepExportFolder(full, now, shown));
         }
-        await removeStaleIncoming(full, now);
-        const record = await readRecord(full);
-        const taken = await readRecord(full, EVICTING_NAME);
-        if (record === undefined) {
-          if (taken !== undefined) {
-            // A sweep took this record and did not finish: its model would not
-            // go, or its host died. Past its lease it is finished here. Inside
-            // it, the sweep that took it is about to put it back.
-            if (now - taken.renewedMs > EXPORT_LEASE_MS && !shown(join(full, taken.file))) {
-              await evict(full, taken);
-            }
-            return;
-          }
-          // Made, and then nothing: the host died before it wrote the record.
-          if (now - info.mtimeMs > EXPORT_LEASE_MS) {
-            await removeIfEmpty(full);
-          }
-          return;
-        }
-        if (taken !== undefined) {
-          // Left from a sweep that an export then overtook. The record is the
-          // folder's now, and the model is that export's.
-          await removeQuietly(join(full, EVICTING_NAME));
-        }
-        if (now - record.renewedMs <= EXPORT_LEASE_MS || shown(join(full, record.file))) {
-          return;
-        }
-        // Taken, then looked at again: a renewal that came before the rename
-        // shows in the taken record's date, and one that comes after fails.
-        await rename(join(full, RECORD_NAME), join(full, EVICTING_NAME));
-        const held = await readRecord(full, EVICTING_NAME);
-        if (held === undefined) {
-          return;
-        }
-        if (now - held.renewedMs <= EXPORT_LEASE_MS) {
-          await restoreRecord(full);
-          return;
-        }
-        await evict(full, held);
       } catch {
-        /* raced with another window's own cleanup; it can have it */
+        /* gone already */
       }
     }),
   );
+}
+
+/**
+ * Empty and remove a trash folder: only what MarkCopy creates, then each folder
+ * if that empties it. Nothing in a trash folder is reachable by any window.
+ */
+async function emptyTrash(trash: string): Promise<void> {
+  if (!(await isOwnDirectory(trash))) {
+    return;
+  }
+  let names: string[];
+  try {
+    names = await readdir(trash);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const path = join(trash, name);
+    if (name === ALIVE_NAME) {
+      await removeModel(path);
+    } else if (EXPORT_FOLDER.test(name) && (await isOwnDirectory(path))) {
+      const record = await readRecord(path);
+      if (record !== undefined && (await removeModel(join(path, record.file)))) {
+        await removeModel(join(path, RECORD_NAME));
+      }
+      try {
+        for (const inner of await readdir(path)) {
+          if (INCOMING.test(inner)) {
+            await removeModel(join(path, inner));
+          }
+        }
+      } catch {
+        /* gone already */
+      }
+      await removeIfEmpty(path);
+    }
+  }
+  await removeIfEmpty(trash);
+}
+
+/**
+ * Remove scopes whose window is gone, and finish earlier removals.
+ *
+ * A scope other than `ownScope` is taken only when its heartbeat (or, with none,
+ * the scope folder's own date) is older than ABANDONED_SCOPE_MS. It is renamed
+ * to `<root>/.trash-<hex>` in one step, which fails if something has it open
+ * (the scope is then left for the next sweep), and emptied there. Leftover
+ * `.trash-*` folders are retried every time. Names that are not scopes or trash
+ * are left alone, and links are not followed.
+ */
+export async function sweepAbandonedScopes(
+  ownScope: string | undefined,
+  root: string = exportDir(),
+  now: number = Date.now(),
+): Promise<void> {
+  if (!(await isOwnDirectory(root))) {
+    return;
+  }
+  let entries: string[];
+  try {
+    entries = await readdir(root);
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    const full = join(root, name);
+    try {
+      if (TRASH.test(name)) {
+        await emptyTrash(full);
+      } else if (SCOPE.test(name) && name !== ownScope && (await isOwnDirectory(full))) {
+        let beat: number;
+        try {
+          const alive = await lstat(join(full, ALIVE_NAME));
+          beat = alive.isFile() ? alive.mtimeMs : (await lstat(full)).mtimeMs;
+        } catch {
+          beat = (await lstat(full)).mtimeMs;
+        }
+        if (now - beat <= ABANDONED_SCOPE_MS) {
+          continue;
+        }
+        const trash = join(root, `.trash-${randomBytes(8).toString('hex')}`);
+        await rename(full, trash);
+        await emptyTrash(trash);
+      }
+    } catch {
+      /* in use, or gone: left for the next sweep */
+    }
+  }
 }

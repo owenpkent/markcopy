@@ -5,14 +5,18 @@
 // for resolveCustomEditor to run, as in tests/videoEditor.test.ts.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 
 // Where a test's exports live: the real export code, in a folder of the test's own.
 const exportsRoot = vi.hoisted(() => ({ path: '' }));
 vi.mock('../src/blendExport', async (importOriginal) => {
   const real = await importOriginal<typeof BlendExport>();
-  return { ...real, exportSource: (file: string) => real.exportSource(file, exportsRoot.path) };
+  return {
+    ...real,
+    exportSource: (file: string) => real.exportSource(file, exportsRoot.path),
+    isExportFolder: (folder: string) => real.isExportFolder(folder, exportsRoot.path),
+  };
 });
 
 const configUpdate = vi.hoisted(() => vi.fn(async () => undefined));
@@ -221,18 +225,56 @@ describe('an older read that finishes after a refresh', () => {
 });
 
 describe('the Compare with list', () => {
-  it('leaves out a file an export is still being written to', async () => {
+  const siblingsOf = async (file: string): Promise<string[]> => {
+    const { send, posted } = await open(file);
+    await send({ type: 'ready' });
+    return posted.find((m) => m.type === 'load')?.siblings as string[];
+  };
+
+  it('lists a file named like a staging file in an ordinary folder', async () => {
     readDirectory.mockResolvedValue([
+      ['.incoming-cafe.glb', 1],
       ['.incoming-0123456789abcdef.glb', 1],
       ['other.stl', 1],
       ['part.stl', 1],
     ]);
     try {
-      const { send, posted } = await open('/models/part.stl');
-      await send({ type: 'ready' });
-      const listed = posted.find((m) => m.type === 'load')?.siblings as string[];
+      const listed = await siblingsOf('/models/part.stl');
       expect(listed).toContain('other.stl');
-      expect(listed.filter((name) => name.includes('.incoming-'))).toEqual([]);
+      expect(listed).toContain('.incoming-cafe.glb');
+      expect(listed).toContain('.incoming-0123456789abcdef.glb');
+    } finally {
+      readDirectory.mockResolvedValue([]);
+    }
+  });
+
+  it('leaves out a file an export is still being written to, in an export folder', async () => {
+    const pending = await prepareExport(
+      resolve(tmpdir(), 'blend-src-dir', 'cmp.blend'),
+      '0123456789abcdef01234567',
+      exportsRoot.path,
+    );
+    writeFileSync(pending.incoming, 'half');
+    writeFileSync(pending.model, 'glTF');
+    // A GLB header: the magic, version 2 and the length of a file with no chunks.
+    const header = Buffer.alloc(12);
+    header.write('glTF', 0, 'latin1');
+    header.writeUInt32LE(2, 4);
+    header.writeUInt32LE(12, 8);
+    readFile.mockResolvedValue(new Uint8Array(header));
+    stat.mockResolvedValue({ size: header.length });
+    const staged = basename(pending.incoming);
+    readDirectory.mockResolvedValue([
+      [staged, 1],
+      [basename(pending.model), 1],
+      ['.incoming-cafe.glb', 1],
+      ['mine.glb', 1],
+    ]);
+    try {
+      const listed = await siblingsOf(pending.model);
+      expect(listed).toContain('mine.glb');
+      expect(listed).not.toContain(staged);
+      expect(listed).toContain('.incoming-cafe.glb');
     } finally {
       readDirectory.mockResolvedValue([]);
     }

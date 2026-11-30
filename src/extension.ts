@@ -43,7 +43,7 @@ import { htmlToPptx, reportSummary as pptxReportSummary, type PptxReport } from 
 import { XlsxEditorProvider } from './xlsxEditor';
 import { PptxEditorProvider } from './pptxEditor';
 import { DocxEditorProvider } from './docxEditor';
-import { BlendEditorProvider, tendExports } from './blendEditor';
+import { BlendEditorProvider } from './blendEditor';
 import { ExeEditorProvider } from './exeEditor';
 import { readFileInfo } from './fileInfoEditor';
 import { KeyFileEditorProvider } from './keyFileEditor';
@@ -133,13 +133,6 @@ export function activate(context: vscode.ExtensionContext): void {
   // It is here for the window that was killed rather than closed, which never got
   // to run that cleanup. Fire and forget: nothing downstream waits on a sweep.
   void sweepProxyDir();
-  // Models exported from Blender files are kept while a tab shows them and
-  // deleted a day after none does. Nothing else deletes one, so this runs now
-  // and for as long as the window is open.
-  void tendExports();
-  const tending = setInterval(() => void tendExports(), RENEW_EXPORT_MS);
-  tending.unref?.();
-  context.subscriptions.push({ dispose: () => clearInterval(tending) });
   void sweepPrintPreviewDirs(context.globalStorageUri.fsPath);
   void removeLegacyPrintPages(context.globalStorageUri.fsPath);
   // Same story for LaTeX build directories, which are larger and more numerous.
@@ -151,6 +144,13 @@ export function activate(context: vscode.ExtensionContext): void {
     (docUri, bodyXhtml) => void exportDocx(docUri, bodyXhtml),
     (docUri, bodyXhtml) => void exportPptx(docUri, bodyXhtml),
   );
+  // Models exported from Blender files are kept while a tab shows them and
+  // deleted a day after none does. Nothing else deletes one, so this runs now
+  // and for as long as the window is open.
+  void blendProvider.tend();
+  const tending = setInterval(() => void blendProvider.tend(), RENEW_EXPORT_MS);
+  tending.unref?.();
+  context.subscriptions.push({ dispose: () => clearInterval(tending) });
 
   context.subscriptions.push(
     // PDF files open in the MarkCopy PDF preview (a read-only custom editor).

@@ -314,25 +314,31 @@ start Blender by posting `viewIn3d` in a workspace that has not been trusted.
 - **A private temporary folder.** Exports go under `markcopy-blend` in the system temp folder
   (`markcopy-blend-<uid>` where accounts have a numeric id, so two accounts sharing `/tmp` each have
   their own), made with mode 0700 and refused if it is not a directory, is a symlink or is owned by
-  another user (the checks of the video proxy folder). A `.blend` has one export folder, named for a
-  hash of the window's scope (a random name kept in the window's workspace state) and the `.blend`'s
-  path, and one model in it at a fixed path, so two windows never write to each other's model. Blender writes to a hidden
+  another user (the checks of the video proxy folder). Inside it each window has a scope folder (a
+  random name kept in the window's workspace state), and a `.blend` has one export folder in that,
+  named for a hash of the scope and the `.blend`'s path, with one model in it at a fixed path, so two
+  windows never write to each other's model. Each folder is made with the same checks. Blender writes to a hidden
   `.incoming-<random>.glb` file beside it, and a finished export is renamed over the model, so a
   failed or refused one never replaces what a tab is showing. A failed or cancelled export deletes
   only the file it was writing. Nothing is deleted when a tab closes; see the next item.
 - **Cleanup deletes exports and nothing else.** A delete refuses a path that is not directly inside a
   folder `prepareExport` named. The sweep runs at startup and every hour, whether or not a Blender
-  file was ever opened, so it makes the same checks on the root before listing it (a root that is a
-  symlink, a junction or another user's ends the sweep) and looks only at real folders named like an
-  export. Each export folder holds a small record, `.markcopy-export.json`, of the one file MarkCopy
+  file was ever opened, so it makes the same checks on the root, each scope folder and each export
+  folder before listing it (a link or another user's is skipped, never followed) and looks only at
+  real folders named like a scope, an export or a trash folder. Each export folder holds a small record, `.markcopy-export.json`, of the one file MarkCopy
   made in it and the `.blend` it came from; its modification time is a lease that each window
   renews for every export its tabs show. The sweep leaves an export alone while its lease is under
   a day old or a tab in the window shows it, and from one past its lease removes only the file the
   record names, which must be a bare `.glb` name and never a path, and the record only once that
   file is gone. It also removes `.incoming-*.glb` files an hour old, which only a killed host can
-  have left. The sweep renames the record to `.markcopy-export.evicting` before it deletes
-  anything and reads the lease again, so a renewal or an export that lands first is not deleted
-  from under it. The record holds `file`, `source` (the `.blend`'s absolute path) and `scope`, in
+  have left. Only the window that owns a scope deletes exports in it, in the same extension host
+  that makes them, under a per-folder lock that also covers `prepareExport` and `acceptExport`, so a
+  refresh and the sweep cannot interleave, and the lease is read again inside the lock before
+  anything is deleted. A model that will not delete leaves its record as it was. Another window
+  removes a scope only when the window's heartbeat file is over seven days old: it first renames the
+  scope folder to `.trash-<hex>` (one step, skipped if it fails), then deletes inside it only the
+  heartbeat, each export's recorded model and record and `.incoming-*.glb` files, and never
+  recursively. The record holds `file`, `source` (the `.blend`'s absolute path) and `scope`, in
   the user's private temp folder; `source` is believed only when the scope and source hash to the
   folder's name, so a record edited to name another file is ignored. That is a consistency check,
   not a secret. No folder is removed recursively: one is removed only once it is

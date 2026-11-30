@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import { openInDefaultApp, revealInOs } from './revealInOs';
 import { getNonce } from './previewShell';
 import { applyMarkcopySetting } from './settingsScope';
-import { exportSource, isIncomingExport } from './blendExport';
+import { exportSource, isExportFolder, isIncomingExport } from './blendExport';
 import { basename, saveFrame } from './videoEditor';
 import { parseStlMessage } from './messages/stl';
 import { isStlSetting } from './messages/settings';
@@ -715,11 +715,14 @@ async function findSiblings(uri: vscode.Uri): Promise<Array<[string, vscode.Uri]
     } catch {
       return; // No such folder, which is the usual case for versions/.
     }
+    // Only in a folder MarkCopy exports into: a reader's own file with such a
+    // name, anywhere else, is a model like any other.
+    const exporting = folder.scheme === 'file' && isExportFolder(folder.fsPath);
     for (const [entry, type] of entries.slice(0, MAX_SIBLING_ENTRIES)) {
       const isFile = (type & vscode.FileType.File) !== 0;
       // Not a file MarkCopy is still exporting to (src/blendExport.ts): it is
       // not a model yet, and its name is gone the moment it is one.
-      const staged = isIncomingExport(entry);
+      const staged = exporting && isIncomingExport(entry);
       if (isFile && !staged && isModelFile(entry) && !(prefix === '' && entry === own)) {
         found.set(prefix + entry, vscode.Uri.joinPath(folder, entry));
       }

@@ -1,6 +1,5 @@
 import { EventEmitter } from 'node:events';
 import type * as FsPromises from 'node:fs/promises';
-import { utimesSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -35,7 +34,10 @@ import {
   prepareExport,
   renewExport,
   samePath,
-  sweepExportDir,
+  sweepAbandonedScopes,
+  sweepOwnExports,
+  touchScope,
+  ABANDONED_SCOPE_MS,
 } from '../src/blendExport';
 
 // `exportGlb` starts Blender, which the test machine may or may not have, and
@@ -48,11 +50,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof FsPromises>();
   const renameMock = vi.fn((...args: Parameters<typeof actual.rename>) => actual.rename(...args));
   const utimesMock = vi.fn((...args: Parameters<typeof actual.utimes>) => actual.utimes(...args));
+  const rmMock = vi.fn((...args: Parameters<typeof actual.rm>) => actual.rm(...args));
   return {
     ...actual,
     rename: renameMock,
     utimes: utimesMock,
-    default: { ...actual, rename: renameMock, utimes: utimesMock },
+    rm: rmMock,
+    default: { ...actual, rename: renameMock, utimes: utimesMock, rm: rmMock },
   };
 });
 
@@ -615,7 +619,7 @@ describe('export folder', () => {
     it('writes a record naming the model and the .blend, in a folder named for the .blend', async () => {
       const pending = await prepareExport(SOURCE, SCOPE, root);
       const folder = dirname(pending.model);
-      expect(dirname(folder)).toBe(root);
+      expect(dirname(folder)).toBe(join(root, SCOPE));
       expect(basename(folder)).toBe(exportFolderName(SOURCE, SCOPE));
       expect(basename(pending.model)).toBe('a.glb');
       expect(JSON.parse(await readFile(join(folder, RECORD), 'utf8'))).toEqual({
@@ -642,7 +646,7 @@ describe('export folder', () => {
       expect(second.model).toBe(first.model);
       expect(second.incoming).not.toBe(first.incoming);
       expect(Date.now() - (await stat(record)).mtimeMs).toBeLessThan(60_000);
-      expect(await readdir(root)).toHaveLength(1);
+      expect(await readdir(root)).toEqual([SCOPE]);
     });
 
     it('replaces a record it cannot believe', async () => {
@@ -672,44 +676,28 @@ describe('export folder', () => {
       const mine = await prepareExport(SOURCE, SCOPE, root);
       const theirs = await prepareExport(SOURCE, OTHER_SCOPE, root);
       expect(dirname(theirs.model)).not.toBe(dirname(mine.model));
+      expect(dirname(dirname(theirs.model))).not.toBe(dirname(dirname(mine.model)));
       expect(await readdir(root)).toHaveLength(2);
     });
 
-    // A sweep in another window takes the record before it deletes the export,
-    // so a claim that finds it gone has lost to the sweep and starts over.
-    it('starts over from an empty folder when a sweep takes the record in the moment of the claim', async () => {
-      const first = await prepareExport(SOURCE, SCOPE, root);
-      const folder = dirname(first.model);
-      const record = join(folder, RECORD);
-      const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
-      vi.mocked(utimes).mockImplementationOnce(async () => {
-        await real.rm(record);
-        throw Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' });
-      });
-
-      const second = await prepareExport(SOURCE, SCOPE, root);
-
-      expect(second.model).toBe(first.model);
-      expect(JSON.parse(await readFile(record, 'utf8'))).toEqual({
-        file: 'a.glb',
-        source: SOURCE,
-        scope: SCOPE,
-      });
-      await writeFile(second.model, 'glTF');
-      expect(await exportSource(second.model, root)).toBe(SOURCE);
+    it('makes the scope folder with a heartbeat, and the export folder inside it', async () => {
+      const pending = await prepareExport(SOURCE, SCOPE, root);
+      expect(dirname(dirname(pending.model))).toBe(join(root, SCOPE));
+      expect((await readdir(join(root, SCOPE))).sort()).toEqual(
+        ['.markcopy-alive', exportFolderName(SOURCE, SCOPE)].sort(),
+      );
     });
 
-    it('starts over when the sweep took the folder itself', async () => {
-      const first = await prepareExport(SOURCE, SCOPE, root);
-      const folder = dirname(first.model);
-      const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
-      vi.mocked(utimes).mockImplementationOnce(async () => {
-        await real.rm(folder, { recursive: true });
-        throw Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' });
-      });
-
-      const second = await prepareExport(SOURCE, SCOPE, root);
-      expect((await stat(join(dirname(second.model), RECORD))).isFile()).toBe(true);
+    it('refuses a scope folder that is a link', async () => {
+      const target = await mkdtemp(join(tmpdir(), 'markcopy-blendtarget-'));
+      try {
+        await mkdir(root);
+        await symlink(target, join(root, SCOPE), 'junction');
+        await expect(prepareExport(SOURCE, SCOPE, root)).rejects.toThrow();
+        expect(await readdir(target)).toEqual([]);
+      } finally {
+        await rm(target, { recursive: true, force: true });
+      }
     });
 
     it('leaves a path too long for the record out of it', async () => {
@@ -966,14 +954,15 @@ describe('isIncomingExport', () => {
     expect(isIncomingExport('.incoming-0123456789abcdef.glb')).toBe(true);
     expect(isIncomingExport('a.glb')).toBe(false);
     expect(isIncomingExport('.incoming-xyz.glb')).toBe(false);
+    expect(isIncomingExport('.incoming-cafe.glb')).toBe(false);
     expect(isIncomingExport('incoming-abc.glb')).toBe(false);
     expect(isIncomingExport('.incoming-abc.glb.png')).toBe(false);
   });
 });
 
-describe('sweepExportDir', () => {
+describe('sweeping exports', () => {
   const DAY = 24 * 60 * 60 * 1000;
-  const EVICTING = '.markcopy-export.evicting';
+  const ALIVE = '.markcopy-alive';
   let sourceCount = 0;
   let root: string;
   let outside: string;
@@ -982,10 +971,17 @@ describe('sweepExportDir', () => {
     outside = await mkdtemp(join(tmpdir(), 'markcopy-blendoutside-'));
   });
   afterEach(async () => {
+    const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
+    vi.mocked(rm).mockReset().mockImplementation(real.rm);
+    vi.mocked(rename).mockReset().mockImplementation(real.rename);
     vi.restoreAllMocks();
     await rm(root, { recursive: true, force: true });
     await rm(outside, { recursive: true, force: true });
   });
+
+  const ebusy = (): Error => Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' });
+  const newSource = (): string => resolve(tmpdir(), `proj${++sourceCount}`, 'a.blend');
+  const THIRD_SCOPE = 'abcdef0123456789abcdef01';
 
   /** Date a file or folder. */
   async function age(path: string, ageMs: number, now: number): Promise<void> {
@@ -997,288 +993,466 @@ describe('sweepExportDir', () => {
     leaseMs: number,
     now: number,
     dir: string = root,
-    source: string = resolve(tmpdir(), `proj${++sourceCount}`, 'a.blend'),
+    source: string = newSource(),
+    scope: string = SCOPE,
   ): Promise<string> {
-    const file = (await prepareExport(source, SCOPE, dir)).model;
+    const file = (await prepareExport(source, scope, dir)).model;
     await writeFile(file, 'glTF');
     await age(join(dirname(file), RECORD), leaseMs, now);
-    // The folder's own date is the export's age, which no longer decides anything.
-    await age(dirname(file), 5 * DAY, now);
     return file;
   }
   /** A folder with a model in it and no record of who made it. */
   async function folderIn(dir: string, name: string, ageMs: number, now: number): Promise<string> {
     const folder = join(dir, name);
-    await mkdir(folder);
+    await mkdir(folder, { recursive: true });
     await writeFile(join(folder, 'a.glb'), 'glTF');
     await age(folder, ageMs, now);
     return folder;
   }
+  const scopeDir = (scope: string = SCOPE): string => join(root, scope);
+  const alive = async (): Promise<boolean> => (await stat(join(scopeDir(), ALIVE))).isFile();
 
-  it('removes an export whose lease ran out a while ago and keeps one renewed within the day', async () => {
-    const now = Date.now();
-    const lapsed = await exported(2 * DAY, now);
-    const renewed = await exported(60_000, now);
-    await sweepExportDir(root, now);
-    await expect(stat(dirname(lapsed))).rejects.toThrow();
-    expect((await stat(renewed)).isFile()).toBe(true);
-  });
+  describe('of the window own scope', () => {
+    it('removes an export whose lease ran out a while ago and keeps one renewed within the day', async () => {
+      const now = Date.now();
+      const lapsed = await exported(2 * DAY, now);
+      const renewed = await exported(60_000, now);
+      await sweepOwnExports(SCOPE, root, now);
+      await expect(stat(dirname(lapsed))).rejects.toThrow();
+      expect((await stat(renewed)).isFile()).toBe(true);
+      expect(await alive()).toBe(true);
+    });
 
-  // A tab left open, in this window or another, renews the lease every hour, so
-  // an export made days ago is kept as long as it is shown.
-  it('goes by the lease, not by how long ago the export was made', async () => {
-    const now = Date.now();
-    const old = await exported(30 * 60_000, now);
-    await sweepExportDir(root, now);
-    expect((await stat(old)).isFile()).toBe(true);
-  });
+    // A tab left open, in this window or another, renews the lease every hour, so
+    // an export made days ago is kept as long as it is shown.
+    it('goes by the lease, not by how long ago the export was made', async () => {
+      const now = Date.now();
+      const old = await exported(30 * 60_000, now);
+      await age(dirname(old), 5 * DAY, now);
+      await sweepOwnExports(SCOPE, root, now);
+      expect((await stat(old)).isFile()).toBe(true);
+    });
 
-  // A host that crashed renewed its lease shortly before. The host that starts
-  // next sweeps first, and the restored tab renews the lease after.
-  it('keeps the model of a tab restored after a crash, and takes a real orphan of the same age', async () => {
-    const now = Date.now();
-    const restored = await exported(3 * DAY, now);
-    const orphan = await exported(3 * DAY, now);
-    await sweepExportDir(root, now, (file) => file === restored);
-    expect((await stat(restored)).isFile()).toBe(true);
-    await expect(stat(dirname(orphan))).rejects.toThrow();
-  });
+    it('keeps the model of a tab restored after a crash, and takes a real orphan of the same age', async () => {
+      const now = Date.now();
+      const restored = await exported(3 * DAY, now);
+      const orphan = await exported(3 * DAY, now);
+      await sweepOwnExports(SCOPE, root, now, (file) => file === restored);
+      expect((await stat(restored)).isFile()).toBe(true);
+      await expect(stat(dirname(orphan))).rejects.toThrow();
+    });
 
-  it('renews a lease from the 3D preview of the export, and from nothing else', async () => {
-    const now = Date.now();
-    const file = await exported(3 * DAY, now);
-    expect(await renewExport(file, root, now)).toBe(true);
-    await sweepExportDir(root, now);
-    expect((await stat(file)).isFile()).toBe(true);
+    it('renews a lease from the 3D preview of the export, and from nothing else', async () => {
+      const now = Date.now();
+      const file = await exported(3 * DAY, now);
+      expect(await renewExport(file, root, now)).toBe(true);
+      await sweepOwnExports(SCOPE, root, now);
+      expect((await stat(file)).isFile()).toBe(true);
 
-    // Another file in the folder, a path outside the root, and a folder with no record.
-    await writeFile(join(dirname(file), 'mine.glb'), 'glTF');
-    expect(await renewExport(join(dirname(file), 'mine.glb'), root, now)).toBe(false);
-    expect(await renewExport(join(outside, 'a.glb'), root, now)).toBe(false);
-    const bare = await folderIn(root, 'export-norecord', 0, now);
-    expect(await renewExport(join(bare, 'a.glb'), root, now)).toBe(false);
-  });
+      // Another file in the folder, a path outside the root, and a folder with no record.
+      await writeFile(join(dirname(file), 'mine.glb'), 'glTF');
+      expect(await renewExport(join(dirname(file), 'mine.glb'), root, now)).toBe(false);
+      expect(await renewExport(join(outside, 'a.glb'), root, now)).toBe(false);
+      const bare = await folderIn(scopeDir(), 'export-norecord', 0, now);
+      expect(await renewExport(join(bare, 'a.glb'), root, now)).toBe(false);
+      // An export directly in the root, without a scope folder, is not one.
+      const flat = await folderIn(root, 'export-flat0001', 0, now);
+      expect(await renewExport(join(flat, 'a.glb'), root, now)).toBe(false);
+    });
 
-  // Only the file the record names was made by MarkCopy. A second model saved
-  // beside it is the reader's, whatever its extension.
-  it('takes only the export from an abandoned folder, and leaves what the reader saved there', async () => {
-    const now = Date.now();
-    const file = await exported(3 * DAY, now);
-    const folder = dirname(file);
-    await writeFile(join(folder, 'my-variant.glb'), 'glTF');
-    await writeFile(join(folder, 'a-view.png'), 'PNG');
-    await mkdir(join(folder, 'renders'));
-    await writeFile(join(folder, 'renders', 'final.png'), 'PNG');
+    // Only the file the record names was made by MarkCopy. A second model saved
+    // beside it is the reader's, whatever its extension.
+    it('takes only the export from an abandoned folder, and leaves what the reader saved there', async () => {
+      const now = Date.now();
+      const file = await exported(3 * DAY, now);
+      const folder = dirname(file);
+      await writeFile(join(folder, 'my-variant.glb'), 'glTF');
+      await writeFile(join(folder, 'a-view.png'), 'PNG');
+      await mkdir(join(folder, 'renders'));
+      await writeFile(join(folder, 'renders', 'final.png'), 'PNG');
 
-    await sweepExportDir(root, now);
-    expect((await readdir(folder)).sort()).toEqual(['a-view.png', 'my-variant.glb', 'renders']);
-    expect(await readdir(join(folder, 'renders'))).toEqual(['final.png']);
-  });
+      await sweepOwnExports(SCOPE, root, now);
+      expect((await readdir(folder)).sort()).toEqual(['a-view.png', 'my-variant.glb', 'renders']);
+      expect(await readdir(join(folder, 'renders'))).toEqual(['final.png']);
+    });
 
-  // Windows will not delete a file another program has open. The record is
-  // what lets a later sweep finish the job, so it stays until the model goes.
-  it('keeps the record of a model it could not delete, and finishes on a later sweep', async () => {
-    const now = Date.now();
-    const file = await exported(3 * DAY, now);
-    // A folder where the model should be can never be removed as a file.
-    await rm(file);
-    await mkdir(file);
-    await sweepExportDir(root, now);
-    expect((await readdir(dirname(file))).sort()).toEqual([EVICTING, 'a.glb']);
-
-    await rm(file, { recursive: true });
-    await writeFile(file, 'glTF');
-    await sweepExportDir(root, now);
-    await expect(stat(dirname(file))).rejects.toThrow();
-  });
-
-  it('deletes nothing from a folder that has no record of what MarkCopy made in it', async () => {
-    const now = Date.now();
-    const unknown = await folderIn(root, 'export-norecord', 3 * DAY, now);
-    await mkdir(join(root, 'export-empty001'));
-    await age(join(root, 'export-empty001'), 3 * DAY, now);
-
-    await sweepExportDir(root, now);
-    expect(await readdir(unknown)).toEqual(['a.glb']);
-    // An empty one is a folder made just before its host died: that goes.
-    expect(await readdir(root)).toEqual(['export-norecord']);
-  });
-
-  it('does not act on a record that names a path or another kind of file', async () => {
-    const now = Date.now();
-    const victim = join(outside, 'precious.glb');
-    await writeFile(victim, 'keep me');
-    const records = [
-      { file: join('..', '..', basename(outside), 'precious.glb') },
-      { file: '..\\precious.glb' },
-      { file: 'notes.txt' },
-      { file: 42 },
-      'not an object',
-    ];
-    const folders: string[] = [];
-    for (const [i, record] of records.entries()) {
-      const folder = await folderIn(root, `export-bad${i}`, 0, now);
-      await writeFile(join(folder, 'notes.txt'), 'notes');
-      await writeFile(join(folder, RECORD), JSON.stringify(record));
-      await age(join(folder, RECORD), 3 * DAY, now);
-      await age(folder, 3 * DAY, now);
-      folders.push(folder);
-    }
-
-    await sweepExportDir(root, now);
-    expect((await stat(victim)).isFile()).toBe(true);
-    for (const folder of folders) {
-      expect((await readdir(folder)).sort()).toEqual([RECORD, 'a.glb', 'notes.txt']);
-    }
-  });
-
-  it('leaves alone anything in the root that is not named like an export', async () => {
-    const now = Date.now();
-    const notes = await folderIn(root, 'notes', 3 * DAY, now);
-    await writeFile(join(root, 'export-file01'), 'a file, not a folder');
-    await sweepExportDir(root, now);
-    expect(await readdir(notes)).toEqual(['a.glb']);
-    expect((await readdir(root)).sort()).toEqual(['export-file01', 'notes']);
-  });
-
-  // The sweep runs at every activation. A root that is a link would have it
-  // listing, and deleting from, wherever the link points.
-  it('does nothing at all when the root is a link to another folder', async () => {
-    const now = Date.now();
-    const target = join(outside, 'documents');
-    await mkdir(target);
-    const kept = await exported(3 * DAY, now, target);
-    await rm(root, { recursive: true, force: true });
-    // A junction on Windows, which needs no privilege; a symlink elsewhere.
-    await symlink(target, root, 'junction');
-
-    await sweepExportDir(root, now);
-    expect((await stat(kept)).isFile()).toBe(true);
-  });
-
-  it('does not follow a link that sits where an export folder would', async () => {
-    const now = Date.now();
-    const kept = await exported(3 * DAY, now, outside);
-    await symlink(dirname(kept), join(root, 'export-link01'), 'junction');
-
-    await sweepExportDir(root, now);
-    expect((await stat(kept)).isFile()).toBe(true);
-    expect(await readdir(root)).toEqual(['export-link01']);
-  });
-
-  // A host killed in the middle of an export leaves what Blender was writing.
-  it('deletes a half-written export an hour old even in a folder whose lease is fresh, and keeps a younger one', async () => {
-    const now = Date.now();
-    const model = await exported(60_000, now);
-    const folder = dirname(model);
-    const stale = join(folder, '.incoming-0123456789abcdef.glb');
-    const young = join(folder, '.incoming-fedcba9876543210.glb');
-    await writeFile(stale, 'half');
-    await writeFile(young, 'half');
-    await age(stale, 2 * 60 * 60 * 1000, now);
-    await age(young, 10 * 60 * 1000, now);
-
-    await sweepExportDir(root, now);
-    await expect(stat(stale)).rejects.toThrow();
-    expect((await stat(young)).isFile()).toBe(true);
-    expect((await stat(model)).isFile()).toBe(true);
-  });
-
-  // The first export of a .blend failed: a record and nothing else.
-  it('removes the record and the folder of an export past its lease that never had a model', async () => {
-    const now = Date.now();
-    const pending = await prepareExport(resolve(tmpdir(), 'projx', 'a.blend'), SCOPE, root);
-    const folder = dirname(pending.model);
-    await age(join(folder, RECORD), 3 * DAY, now);
-
-    await sweepExportDir(root, now);
-    await expect(stat(folder)).rejects.toThrow();
-  });
-
-  it('keeps a file the reader saved beside the model when the export goes', async () => {
-    const now = Date.now();
-    const model = await exported(3 * DAY, now);
-    const picture = join(dirname(model), 'a-view.png');
-    await writeFile(picture, 'PNG');
-
-    await sweepExportDir(root, now);
-    await expect(stat(model)).rejects.toThrow();
-    expect(await readdir(dirname(model))).toEqual(['a-view.png']);
-  });
-
-  describe('a refresh that starts during the sweep', () => {
-    // `shown` is asked after the sweep has read a lease that ran out and before
-    // it takes the record, so it stands in for another window's renewal.
-    it('keeps the model and the record when the lease is renewed in that moment', async () => {
+    it('keeps a file the reader saved beside the model when the export goes', async () => {
       const now = Date.now();
       const model = await exported(3 * DAY, now);
-      const record = join(dirname(model), RECORD);
+      const picture = join(dirname(model), 'a-view.png');
+      await writeFile(picture, 'PNG');
 
-      await sweepExportDir(root, now, () => {
-        const renewed = new Date(now);
-        utimesSync(record, renewed, renewed);
-        return false;
+      await sweepOwnExports(SCOPE, root, now);
+      await expect(stat(model)).rejects.toThrow();
+      expect(await readdir(dirname(model))).toEqual(['a-view.png']);
+    });
+
+    // Windows will not delete a file another program has open.
+    describe('when the model will not delete (EBUSY)', () => {
+      const refuse = async (model: string): Promise<void> => {
+        const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
+        vi.mocked(rm).mockImplementation(async (path, options) => {
+          if (String(path) === model) {
+            throw ebusy();
+          }
+          return real.rm(path, options);
+        });
+      };
+      const letGo = async (): Promise<void> => {
+        const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
+        vi.mocked(rm).mockReset().mockImplementation(real.rm);
+      };
+
+      it('leaves the record exactly as it was, so a renewal still works and no sweep takes the model', async () => {
+        const now = Date.now();
+        const model = await exported(3 * DAY, now);
+        const folder = dirname(model);
+        await refuse(model);
+        await sweepOwnExports(SCOPE, root, now);
+        expect((await readdir(folder)).sort()).toEqual([RECORD, 'a.glb']);
+        await letGo();
+
+        expect(await renewExport(model, root, now)).toBe(true);
+        // Its own window, and another window with another scope, both leave it.
+        await sweepOwnExports(SCOPE, root, now);
+        await sweepAbandonedScopes(OTHER_SCOPE, root, now);
+        expect((await stat(model)).isFile()).toBe(true);
+        expect(await exportSource(model, root)).toBeDefined();
       });
 
-      expect((await stat(model)).isFile()).toBe(true);
-      expect(await readdir(dirname(model))).not.toContain(EVICTING);
-      expect(await exportSource(model, root)).toBeDefined();
+      it('finishes on a later sweep once the model lets go', async () => {
+        const now = Date.now();
+        const model = await exported(3 * DAY, now);
+        await refuse(model);
+        await sweepOwnExports(SCOPE, root, now);
+        await letGo();
+        await sweepOwnExports(SCOPE, root, now);
+        await expect(stat(dirname(model))).rejects.toThrow();
+      });
+
+      it('keeps a folder where the model should be, and its record', async () => {
+        const now = Date.now();
+        const file = await exported(3 * DAY, now);
+        await rm(file);
+        await mkdir(file);
+        await sweepOwnExports(SCOPE, root, now);
+        expect((await readdir(dirname(file))).sort()).toEqual([RECORD, 'a.glb']);
+      });
     });
 
-    it('removes the whole export when nothing renews it', async () => {
+    it('deletes nothing from a folder that has no record of what MarkCopy made in it', async () => {
       const now = Date.now();
-      const model = await exported(3 * DAY, now);
-      await sweepExportDir(root, now, () => false);
-      await expect(stat(dirname(model))).rejects.toThrow();
+      const unknown = await folderIn(scopeDir(), 'export-norecord', 3 * DAY, now);
+      await mkdir(join(scopeDir(), 'export-empty001'));
+      await age(join(scopeDir(), 'export-empty001'), 3 * DAY, now);
+
+      await sweepOwnExports(SCOPE, root, now);
+      expect(await readdir(unknown)).toEqual(['a.glb']);
+      // An empty one is a folder made just before its host died: that goes.
+      expect((await readdir(scopeDir())).sort()).toEqual(['export-norecord']);
     });
-  });
 
-  describe('a record the sweep took', () => {
-    const take = async (model: string): Promise<string> => {
-      const taken = join(dirname(model), EVICTING);
-      await rename(join(dirname(model), RECORD), taken);
-      return taken;
-    };
-
-    it('finishes an export whose taken record is past its lease and has no record beside it', async () => {
+    it('does not act on a record that names a path or another kind of file', async () => {
       const now = Date.now();
-      const model = await exported(3 * DAY, now);
-      await take(model);
-      await sweepExportDir(root, now);
-      await expect(stat(dirname(model))).rejects.toThrow();
+      const victim = join(outside, 'precious.glb');
+      await writeFile(victim, 'keep me');
+      const records = [
+        { file: join('..', '..', basename(outside), 'precious.glb') },
+        { file: '..\\precious.glb' },
+        { file: 'notes.txt' },
+        { file: 42 },
+        'not an object',
+      ];
+      const folders: string[] = [];
+      for (const [i, record] of records.entries()) {
+        const folder = await folderIn(scopeDir(), `export-bad${i}`, 0, now);
+        await writeFile(join(folder, 'notes.txt'), 'notes');
+        await writeFile(join(folder, RECORD), JSON.stringify(record));
+        await age(join(folder, RECORD), 3 * DAY, now);
+        await age(folder, 3 * DAY, now);
+        folders.push(folder);
+      }
+
+      await sweepOwnExports(SCOPE, root, now);
+      expect((await stat(victim)).isFile()).toBe(true);
+      for (const folder of folders) {
+        expect((await readdir(folder)).sort()).toEqual([RECORD, 'a.glb', 'notes.txt']);
+      }
     });
 
-    it('leaves an export whose taken record is inside its lease, for the sweep that took it', async () => {
+    it('leaves alone anything in the scope folder that is not named like an export', async () => {
       const now = Date.now();
-      const model = await exported(60_000, now);
-      const taken = await take(model);
-      await sweepExportDir(root, now);
-      expect((await stat(model)).isFile()).toBe(true);
-      expect((await stat(taken)).isFile()).toBe(true);
+      const notes = await folderIn(scopeDir(), 'notes', 3 * DAY, now);
+      await writeFile(join(scopeDir(), 'export-file01'), 'a file, not a folder');
+      await sweepOwnExports(SCOPE, root, now);
+      expect(await readdir(notes)).toEqual(['a.glb']);
+      expect((await readdir(scopeDir())).sort()).toEqual(['export-file01', 'notes']);
     });
 
-    it('removes a taken record beside a live fresh one and keeps the model', async () => {
+    it('refuses a scope that is not one MarkCopy made', async () => {
+      const now = Date.now();
+      const file = await exported(3 * DAY, now);
+      await expect(sweepOwnExports('..', root, now)).resolves.toBeUndefined();
+      expect((await stat(file)).isFile()).toBe(true);
+    });
+
+    // The sweep runs at every activation. A link where the root, the scope folder
+    // or an export folder should be would have it deleting from wherever it points.
+    it('does nothing at all when the root is a link to another folder', async () => {
+      const now = Date.now();
+      const target = join(outside, 'documents');
+      await mkdir(target);
+      const kept = await exported(3 * DAY, now, target);
+      await rm(root, { recursive: true, force: true });
+      // A junction on Windows, which needs no privilege; a symlink elsewhere.
+      await symlink(target, root, 'junction');
+
+      await sweepOwnExports(SCOPE, root, now);
+      await sweepAbandonedScopes(undefined, root, now);
+      expect((await stat(kept)).isFile()).toBe(true);
+    });
+
+    it('does not follow a link that sits where the scope folder would', async () => {
+      const now = Date.now();
+      const kept = await exported(3 * DAY, now, outside);
+      await symlink(dirname(dirname(kept)), scopeDir(), 'junction');
+
+      await sweepOwnExports(SCOPE, root, now);
+      expect((await stat(kept)).isFile()).toBe(true);
+    });
+
+    it('does not follow a link that sits where an export folder would', async () => {
+      const now = Date.now();
+      const kept = await exported(3 * DAY, now, outside);
+      await mkdir(scopeDir());
+      await symlink(dirname(kept), join(scopeDir(), 'export-link01'), 'junction');
+
+      await sweepOwnExports(SCOPE, root, now);
+      expect((await stat(kept)).isFile()).toBe(true);
+      expect(await readdir(scopeDir())).toEqual(['export-link01']);
+    });
+
+    // A host killed in the middle of an export leaves what Blender was writing.
+    it('deletes a half-written export an hour old even in a folder whose lease is fresh, and keeps a younger one', async () => {
       const now = Date.now();
       const model = await exported(60_000, now);
       const folder = dirname(model);
-      await writeFile(join(folder, EVICTING), await readFile(join(folder, RECORD)));
-      await age(join(folder, EVICTING), 3 * DAY, now);
+      const stale = join(folder, '.incoming-0123456789abcdef.glb');
+      const young = join(folder, '.incoming-fedcba9876543210.glb');
+      await writeFile(stale, 'half');
+      await writeFile(young, 'half');
+      await age(stale, 2 * 60 * 60 * 1000, now);
+      await age(young, 10 * 60 * 1000, now);
 
-      await sweepExportDir(root, now);
-
+      await sweepOwnExports(SCOPE, root, now);
+      await expect(stat(stale)).rejects.toThrow();
+      expect((await stat(young)).isFile()).toBe(true);
       expect((await stat(model)).isFile()).toBe(true);
-      expect((await readdir(folder)).sort()).toEqual([RECORD, 'a.glb']);
     });
 
-    it('is not renewed: a lease cannot be renewed once its record is taken', async () => {
+    // The first export of a .blend failed: a record and nothing else.
+    it('removes the record and the folder of an export past its lease that never had a model', async () => {
       const now = Date.now();
-      const model = await exported(3 * DAY, now);
-      await take(model);
-      expect(await renewExport(model, root, now)).toBe(false);
+      const pending = await prepareExport(newSource(), SCOPE, root);
+      const folder = dirname(pending.model);
+      await age(join(folder, RECORD), 3 * DAY, now);
+
+      await sweepOwnExports(SCOPE, root, now);
+      await expect(stat(folder)).rejects.toThrow();
+    });
+
+    it('does nothing when there is no folder yet', async () => {
+      await expect(sweepOwnExports(SCOPE, join(root, 'absent'))).resolves.toBeUndefined();
+      await expect(sweepAbandonedScopes(SCOPE, join(root, 'absent'))).resolves.toBeUndefined();
+    });
+
+    // The sweep and a new export of the same .blend run in one extension host.
+    describe('against an export of the same .blend that starts meanwhile', () => {
+      const exportAgain = async (source: string): Promise<void> => {
+        const pending = await prepareExport(source, SCOPE, root);
+        await writeFile(pending.incoming, 'new');
+        await acceptExport(pending, root);
+      };
+      const freshRecord = async (model: string): Promise<boolean> =>
+        Date.now() - (await stat(join(dirname(model), RECORD))).mtimeMs < 60_000;
+
+      it('keeps the new model and a fresh record when the sweep is deleting the old one', async () => {
+        const now = Date.now();
+        const source = newSource();
+        const model = await exported(3 * DAY, now, root, source);
+        const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((done) => (release = done));
+        let reached: () => void = () => undefined;
+        const deleting = new Promise<void>((done) => (reached = done));
+        vi.mocked(rm).mockImplementation(async (path, options) => {
+          if (String(path) === model) {
+            reached();
+            await gate;
+          }
+          return real.rm(path, options);
+        });
+
+        const sweep = sweepOwnExports(SCOPE, root, now);
+        await deleting; // the lease was read as run out; the delete is under way
+        let started = false;
+        const again = exportAgain(source).then(() => (started = true));
+        await new Promise((done) => setTimeout(done, 50));
+        expect(started).toBe(false); // waiting on the lock
+        release();
+        await Promise.all([sweep, again]);
+
+        expect(await readFile(model, 'utf8')).toBe('new');
+        expect(await freshRecord(model)).toBe(true);
+        expect(await exportSource(model, root)).toBe(source);
+      });
+
+      it('keeps the new model when the export is kicked off with the sweep, whichever comes first', async () => {
+        const now = Date.now();
+        const source = newSource();
+        const model = await exported(3 * DAY, now, root, source);
+
+        await Promise.all([sweepOwnExports(SCOPE, root, now), exportAgain(source)]);
+
+        expect(await readFile(model, 'utf8')).toBe('new');
+        expect(await freshRecord(model)).toBe(true);
+      });
     });
   });
 
-  it('does nothing when there is no folder yet', async () => {
-    await expect(sweepExportDir(join(root, 'absent'))).resolves.toBeUndefined();
+  describe('of other windows scopes', () => {
+    /** A scope with one lapsed export, its heartbeat last touched `beatMs` ago. */
+    async function scopeWith(scope: string, beatMs: number, now: number): Promise<string> {
+      const model = await exported(3 * DAY, now, root, newSource(), scope);
+      await touchScope(scope, root, now - beatMs);
+      return model;
+    }
+
+    it('never touches a scope whose heartbeat is fresh, though its exports lapsed', async () => {
+      const now = Date.now();
+      const model = await scopeWith(OTHER_SCOPE, 6 * DAY, now);
+      await sweepAbandonedScopes(SCOPE, root, now);
+      expect((await stat(model)).isFile()).toBe(true);
+      expect((await stat(join(scopeDir(OTHER_SCOPE), ALIVE))).isFile()).toBe(true);
+    });
+
+    it('never touches its own scope', async () => {
+      const now = Date.now();
+      const model = await scopeWith(SCOPE, 30 * DAY, now);
+      await sweepAbandonedScopes(SCOPE, root, now);
+      expect((await stat(model)).isFile()).toBe(true);
+    });
+
+    it('removes a scope whose heartbeat is older than a week, by renaming it to a trash folder first', async () => {
+      const now = Date.now();
+      const model = await scopeWith(OTHER_SCOPE, ABANDONED_SCOPE_MS + DAY, now);
+      vi.mocked(rename).mockClear();
+
+      await sweepAbandonedScopes(SCOPE, root, now);
+
+      const moves = vi.mocked(rename).mock.calls.map(([from, to]) => [String(from), String(to)]);
+      expect(moves).toHaveLength(1);
+      expect(moves[0][0]).toBe(scopeDir(OTHER_SCOPE));
+      expect(basename(moves[0][1])).toMatch(/^\.trash-[a-f0-9]{16}$/);
+      await expect(stat(model)).rejects.toThrow();
+      expect(await readdir(root)).toEqual([]);
+    });
+
+    it('goes by the scope folder date when there is no heartbeat', async () => {
+      const now = Date.now();
+      const old = await scopeWith(OTHER_SCOPE, 0, now);
+      const young = await scopeWith(THIRD_SCOPE, 0, now);
+      for (const scope of [OTHER_SCOPE, THIRD_SCOPE]) {
+        await rm(join(scopeDir(scope), ALIVE));
+      }
+      await age(scopeDir(OTHER_SCOPE), 8 * DAY, now);
+      await age(scopeDir(THIRD_SCOPE), 2 * DAY, now);
+
+      await sweepAbandonedScopes(SCOPE, root, now);
+      await expect(stat(old)).rejects.toThrow();
+      expect((await stat(young)).isFile()).toBe(true);
+    });
+
+    it('takes only what MarkCopy made, and keeps a reader file in the trash folder', async () => {
+      const now = Date.now();
+      const model = await scopeWith(OTHER_SCOPE, 8 * DAY, now);
+      const folder = dirname(model);
+      const staged = join(folder, '.incoming-0123456789abcdef.glb');
+      await writeFile(staged, 'half');
+      await writeFile(join(folder, 'mine.png'), 'PNG');
+
+      await sweepAbandonedScopes(SCOPE, root, now);
+
+      const left = await readdir(root);
+      expect(left).toHaveLength(1);
+      expect(left[0]).toMatch(/^\.trash-[a-f0-9]{16}$/);
+      expect(await readFile(join(root, left[0], basename(folder), 'mine.png'), 'utf8')).toBe('PNG');
+      await expect(stat(model)).rejects.toThrow();
+      await expect(stat(staged)).rejects.toThrow();
+    });
+
+    it('skips a scope it cannot rename, and takes it on a later sweep', async () => {
+      const now = Date.now();
+      const model = await scopeWith(OTHER_SCOPE, 8 * DAY, now);
+      vi.mocked(rename).mockRejectedValueOnce(ebusy());
+
+      await sweepAbandonedScopes(SCOPE, root, now);
+      expect((await stat(model)).isFile()).toBe(true);
+      expect(await readdir(root)).toEqual([OTHER_SCOPE]);
+
+      await sweepAbandonedScopes(SCOPE, root, now);
+      expect(await readdir(root)).toEqual([]);
+    });
+
+    it('finishes a trash folder an earlier sweep could not empty', async () => {
+      const now = Date.now();
+      const trash = join(root, '.trash-0123456789abcdef');
+      const folder = join(trash, 'export-aaaaaaaa');
+      await mkdir(folder, { recursive: true });
+      await writeFile(join(trash, ALIVE), '');
+      await writeFile(join(folder, 'a.glb'), 'glTF');
+      await writeFile(join(folder, RECORD), JSON.stringify({ file: 'a.glb' }));
+      await writeFile(join(folder, '.incoming-0123456789abcdef.glb'), 'half');
+
+      await sweepAbandonedScopes(SCOPE, root, now);
+      expect(await readdir(root)).toEqual([]);
+    });
+
+    it('leaves alone names that are neither a scope nor a trash folder, and links', async () => {
+      const now = Date.now();
+      const notes = await folderIn(root, 'notes', 30 * DAY, now);
+      const nearTrash = await folderIn(root, '.trash-xyz', 30 * DAY, now);
+      const kept = await exported(3 * DAY, now, outside, newSource(), OTHER_SCOPE);
+      await touchScope(OTHER_SCOPE, outside, now - 30 * DAY);
+      await symlink(dirname(dirname(kept)), scopeDir(THIRD_SCOPE), 'junction');
+      await symlink(dirname(dirname(kept)), join(root, '.trash-0123456789abcdef'), 'junction');
+
+      await sweepAbandonedScopes(SCOPE, root, now);
+      expect(await readdir(notes)).toEqual(['a.glb']);
+      expect(await readdir(nearTrash)).toEqual(['a.glb']);
+      expect((await stat(kept)).isFile()).toBe(true);
+      expect((await readdir(root)).sort()).toEqual([
+        '.trash-0123456789abcdef',
+        '.trash-xyz',
+        THIRD_SCOPE,
+        'notes',
+      ]);
+    });
+  });
+
+  describe('touchScope', () => {
+    it('makes the heartbeat and then only renews it', async () => {
+      const now = Date.now();
+      await touchScope(SCOPE, root, now - DAY);
+      const beat = join(scopeDir(), ALIVE);
+      expect(Math.abs((await stat(beat)).mtimeMs - (now - DAY))).toBeLessThan(2000);
+      await touchScope(SCOPE, root, now);
+      expect(Math.abs((await stat(beat)).mtimeMs - now)).toBeLessThan(2000);
+    });
+
+    it('refuses a scope that is not one MarkCopy made', async () => {
+      await touchScope(join('..', basename(outside)), root);
+      expect(await readdir(outside)).toEqual([]);
+    });
   });
 });

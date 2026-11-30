@@ -2316,6 +2316,9 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
   } else if (msg?.type === 'error') {
     fileName = msg.name ?? fileName;
     filePath = msg.path ?? filePath;
+    // A build still running for the model this replaces must not draw over the
+    // failure once it settles.
+    loadGeneration++;
     showError(msg.message, msg.openAsText === true);
   } else if (msg?.type === 'toast') {
     toast(msg.message);

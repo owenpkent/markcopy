@@ -12,7 +12,9 @@ import {
   newExportScope,
   prepareExport,
   renewExport,
-  sweepExportDir,
+  sweepAbandonedScopes,
+  sweepOwnExports,
+  touchScope,
   type PendingExport,
 } from './blendExport';
 import { FileInfoEditorProvider, REDRAW_SETTINGS } from './fileInfoEditor';
@@ -41,16 +43,18 @@ function customTabs(): Array<{ tab: vscode.Tab; input: vscode.TabInputCustom }> 
 }
 
 /**
- * Keep the exports this window's tabs show, and delete those nothing has shown
- * for a day. Run when the extension starts and every RENEW_EXPORT_MS after.
+ * Keep the exports this window's tabs show, and tidy the export folder. Run when
+ * the extension starts and every RENEW_EXPORT_MS after.
  *
- * This is the whole of what decides how long an exported model lives (see the
- * note on the record in src/blendExport.ts). It goes by the window's tabs and
- * not by its open previews because VS Code restores a tab without drawing it
- * until it is looked at: a model in a background tab has no preview to speak
- * for it, and is shown all the same.
+ * It renews the lease of each export a tab shows, touches this window's
+ * heartbeat, deletes exports of this window's `scope` that nothing has shown for
+ * a day, and removes scopes whose window has been gone for a week (see the note
+ * on the record in src/blendExport.ts). It goes by the window's tabs and not by
+ * its open previews because VS Code restores a tab without drawing it until it
+ * is looked at. With no `scope` yet (nothing was ever exported here) only
+ * abandoned scopes are removed, and none is made.
  */
-export async function tendExports(): Promise<void> {
+export async function tendExports(scope: string | undefined): Promise<void> {
   const shown = new Set<string>();
   for (const { input } of customTabs()) {
     if (input.uri.scheme === 'file') {
@@ -59,7 +63,11 @@ export async function tendExports(): Promise<void> {
   }
   // For a file that is not an export this compares two paths and reads nothing.
   await Promise.all([...shown].map((file) => renewExport(file)));
-  await sweepExportDir(undefined, undefined, (file) => shown.has(exportPathKey(file)));
+  if (scope !== undefined) {
+    await touchScope(scope);
+    await sweepOwnExports(scope, undefined, undefined, (file) => shown.has(exportPathKey(file)));
+  }
+  await sweepAbandonedScopes(scope);
 }
 
 // A read-only custom editor for Blender files (.blend). Without it VS Code
@@ -101,16 +109,24 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
   private scope(): Promise<string> {
     // Asked for once: two first exports at the same moment must not each make one.
     this.scopeOnce ??= (async () => {
-      const state = this.context.workspaceState;
-      const kept = state.get<unknown>(EXPORT_SCOPE_KEY);
-      if (typeof kept === 'string' && /^[a-f0-9]{8,64}$/.test(kept)) {
+      const kept = this.keptScope();
+      if (kept !== undefined) {
         return kept;
       }
       const made = newExportScope();
-      await state.update(EXPORT_SCOPE_KEY, made);
+      await this.context.workspaceState.update(EXPORT_SCOPE_KEY, made);
       return made;
     })();
     return this.scopeOnce;
+  }
+  /** The scope already kept for this window, if any. Makes none. */
+  private keptScope(): string | undefined {
+    const kept = this.context.workspaceState.get<unknown>(EXPORT_SCOPE_KEY);
+    return typeof kept === 'string' && /^[a-f0-9]{8,64}$/.test(kept) ? kept : undefined;
+  }
+  /** `tendExports` for this window. Called at startup and every RENEW_EXPORT_MS. */
+  tend(): Promise<void> {
+    return tendExports(this.keptScope());
   }
   private scopeOnce: Promise<string> | undefined;
 
