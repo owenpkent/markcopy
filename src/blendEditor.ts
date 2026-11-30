@@ -1,20 +1,19 @@
 import * as vscode from 'vscode';
+import { existsSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { basename, posix } from 'node:path';
 import { renderBlendHtml, THUMB_MEDIA_ID } from './blend';
 import {
   ExportCancelled,
   acceptExport,
+  deleteExports,
   discardExport,
+  exportDir,
   exportGlb,
   exportPathKey,
   findBlender,
   newExportScope,
   prepareExport,
-  renewExport,
-  sweepAbandonedScopes,
-  sweepOwnExports,
-  touchScope,
   type PendingExport,
 } from './blendExport';
 import { FileInfoEditorProvider, REDRAW_SETTINGS } from './fileInfoEditor';
@@ -43,31 +42,49 @@ function customTabs(): Array<{ tab: vscode.Tab; input: vscode.TabInputCustom }> 
 }
 
 /**
- * Keep the exports this window's tabs show, and tidy the export folder. Run when
- * the extension starts and every RENEW_EXPORT_MS after.
+ * The command that reclaims the disk space of exported models: deletes every
+ * model MarkCopy exported from a Blender file, in every window's scope, after a
+ * warning.
  *
- * It renews the lease of each export a tab shows, touches this window's
- * heartbeat, deletes exports of this window's `scope` that nothing has shown for
- * a day, and removes scopes whose window has been gone for a week (see the note
- * on the record in src/blendExport.ts). It goes by the window's tabs and not by
- * its open previews because VS Code restores a tab without drawing it until it
- * is looked at. With no `scope` yet (nothing was ever exported here) only
- * abandoned scopes are removed, and none is made.
+ * Nothing deletes an export on its own, so this is the only way they go. A model
+ * a tab of this window shows is kept. A tab in another window that shows one
+ * loses its file, which the warning says; View in 3D exports it again.
  */
-export async function tendExports(scope: string | undefined): Promise<void> {
+export async function deleteBlenderExports(): Promise<void> {
+  const root = exportDir();
+  if (!existsSync(root)) {
+    void vscode.window.showInformationMessage('There are no exported 3D models to delete.');
+    return;
+  }
+  const choice = await vscode.window.showWarningMessage(
+    'Delete the 3D models MarkCopy exported from Blender files?',
+    {
+      modal: true,
+      detail:
+        'A 3D preview tab in another VS Code window that shows one of these models will lose its file. Click View in 3D on the Blender file again to export it afresh. Files you saved beside a model, such as a PNG, are kept.',
+    },
+    'Delete',
+  );
+  if (choice !== 'Delete') {
+    return;
+  }
+  // Read after the answer, not before: a tab may have opened or closed meanwhile.
   const shown = new Set<string>();
   for (const { input } of customTabs()) {
     if (input.uri.scheme === 'file') {
       shown.add(exportPathKey(input.uri.fsPath));
     }
   }
-  // For a file that is not an export this compares two paths and reads nothing.
-  await Promise.all([...shown].map((file) => renewExport(file)));
-  if (scope !== undefined) {
-    await touchScope(scope);
-    await sweepOwnExports(scope, undefined, undefined, (file) => shown.has(exportPathKey(file)));
-  }
-  await sweepAbandonedScopes(scope);
+  const { deleted, bytes, kept } = await deleteExports(root, (file) =>
+    shown.has(exportPathKey(file)),
+  );
+  const mb = (bytes / (1024 * 1024)).toFixed(1);
+  const left = kept > 0 ? ` ${kept} still shown or in use here, so kept.` : '';
+  void vscode.window.showInformationMessage(
+    deleted === 0 && kept === 0
+      ? 'There are no exported 3D models to delete.'
+      : `Deleted ${deleted} exported 3D model${deleted === 1 ? '' : 's'} (${mb} MB).${left}`,
+  );
 }
 
 // A read-only custom editor for Blender files (.blend). Without it VS Code
@@ -124,17 +141,13 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
     const kept = this.context.workspaceState.get<unknown>(EXPORT_SCOPE_KEY);
     return typeof kept === 'string' && /^[a-f0-9]{8,64}$/.test(kept) ? kept : undefined;
   }
-  /** `tendExports` for this window. Called at startup and every RENEW_EXPORT_MS. */
-  tend(): Promise<void> {
-    return tendExports(this.keptScope());
-  }
   private scopeOnce: Promise<string> | undefined;
 
   /**
    * Stop the exports that are running. Called when the extension is deactivated.
    *
-   * No model is deleted here, or when a tab closes: an export lives until
-   * nothing has shown it for a day (`tendExports`).
+   * No model is deleted here, or when a tab closes: exports are never deleted
+   * automatically (see `deleteBlenderExports`).
    */
   dispose(): void {
     for (const controller of this.running.values()) {

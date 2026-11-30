@@ -2317,8 +2317,10 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     fileName = msg.name ?? fileName;
     filePath = msg.path ?? filePath;
     // A build still running for the model this replaces must not draw over the
-    // failure once it settles.
+    // failure once it settles, and neither must a queued comparison, whose
+    // `setOther` would replace the error with triangle counts.
     loadGeneration++;
+    compareGeneration++;
     showError(msg.message, msg.openAsText === true);
   } else if (msg?.type === 'toast') {
     toast(msg.message);

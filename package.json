@@ -165,6 +165,11 @@
         "category": "MarkCopy"
       },
       {
+        "command": "markcopy.deleteBlenderExports",
+        "title": "Delete Exported 3D Models from Blender Files",
+        "category": "MarkCopy"
+      },
+      {
         "command": "markcopy.openSettings",
         "title": "MarkCopy: Settings",
         "category": "MarkCopy",

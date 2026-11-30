@@ -43,7 +43,7 @@ import { htmlToPptx, reportSummary as pptxReportSummary, type PptxReport } from 
 import { XlsxEditorProvider } from './xlsxEditor';
 import { PptxEditorProvider } from './pptxEditor';
 import { DocxEditorProvider } from './docxEditor';
-import { BlendEditorProvider } from './blendEditor';
+import { BlendEditorProvider, deleteBlenderExports } from './blendEditor';
 import { ExeEditorProvider } from './exeEditor';
 import { readFileInfo } from './fileInfoEditor';
 import { KeyFileEditorProvider } from './keyFileEditor';
@@ -54,7 +54,6 @@ import { VideoEditorProvider } from './videoEditor';
 import { GifEditorProvider } from './gifEditor';
 import { ImageEditorProvider } from './imageEditor';
 import { AudioEditorProvider } from './audioEditor';
-import { RENEW_EXPORT_MS } from './blendExport';
 import { sweepProxyDir } from './videoProxy';
 import {
   disposeTexPreviews,
@@ -144,14 +143,6 @@ export function activate(context: vscode.ExtensionContext): void {
     (docUri, bodyXhtml) => void exportDocx(docUri, bodyXhtml),
     (docUri, bodyXhtml) => void exportPptx(docUri, bodyXhtml),
   );
-  // Models exported from Blender files are kept while a tab shows them and
-  // deleted a day after none does. Nothing else deletes one, so this runs now
-  // and for as long as the window is open.
-  void blendProvider.tend();
-  const tending = setInterval(() => void blendProvider.tend(), RENEW_EXPORT_MS);
-  tending.unref?.();
-  context.subscriptions.push({ dispose: () => clearInterval(tending) });
-
   context.subscriptions.push(
     // PDF files open in the MarkCopy PDF preview (a read-only custom editor).
     vscode.window.registerCustomEditorProvider(
@@ -481,6 +472,10 @@ export function activate(context: vscode.ExtensionContext): void {
         ? vscode.commands.executeCommand('vscode.openWith', target, PackageEditorProvider.viewType)
         : undefined;
     }),
+
+    // Exported Blender models are never deleted automatically; this is how a
+    // reader reclaims the space.
+    vscode.commands.registerCommand('markcopy.deleteBlenderExports', () => deleteBlenderExports()),
 
     vscode.commands.registerCommand('markcopy.openSettings', () => {
       vscode.commands.executeCommand('workbench.action.openSettings', '@ext:OwenPKent.markcopy');

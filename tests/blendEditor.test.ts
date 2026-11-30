@@ -6,16 +6,7 @@
 // reason, as in tests/ooxmlEditor.test.ts (read its header for why this file
 // needs the node environment).
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,7 +25,7 @@ const host = vi.hoisted(() => ({
 }));
 
 // Blender is never started by a test: the lookup and the export are replaced.
-// The rest of the export (the folder, the record, the rename, the sweep) is the
+// The rest of the export (the folder, the record, the rename, the delete command) is the
 // real one, run in a folder of the test's own, so what is kept and deleted can
 // be checked on disk.
 const blender = vi.hoisted(() => ({
@@ -55,16 +46,9 @@ vi.mock('../src/blendExport', async (importOriginal) => {
       real.acceptExport(pending, blender.root, signal),
     discardExport: (pending: BlendExport.PendingExport) =>
       real.discardExport(pending, blender.root),
-    renewExport: (file: string) => real.renewExport(file, blender.root),
-    touchScope: (scope: string) => real.touchScope(scope, blender.root),
-    sweepOwnExports: (
-      scope: string,
-      _root: unknown,
-      now: number | undefined,
-      shown: (file: string) => boolean,
-    ) => real.sweepOwnExports(scope, blender.root, now, shown),
-    sweepAbandonedScopes: (scope: string | undefined) =>
-      real.sweepAbandonedScopes(scope, blender.root),
+    exportDir: () => blender.root,
+    deleteExports: (_root: unknown, keep: (file: string) => boolean) =>
+      real.deleteExports(blender.root, keep),
   };
 });
 
@@ -137,6 +121,7 @@ vi.mock('vscode', () => ({
     setStatusBarMessage: vi.fn(),
     showErrorMessage: vi.fn(),
     showWarningMessage: vi.fn(),
+    showInformationMessage: vi.fn(),
     withProgress: vi.fn(),
     tabGroups: {
       get all() {
@@ -149,7 +134,7 @@ vi.mock('vscode', () => ({
 }));
 
 import { DocxEditorProvider } from '../src/docxEditor';
-import { BlendEditorProvider, tendExports } from '../src/blendEditor';
+import { BlendEditorProvider, deleteBlenderExports } from '../src/blendEditor';
 import { ExeEditorProvider } from '../src/exeEditor';
 import { ExportCancelled, acceptExport, prepareExport } from '../src/blendExport';
 import { rename } from 'node:fs/promises';
@@ -1067,19 +1052,15 @@ describe('View in 3D', () => {
   });
 });
 
-describe('tendExports', () => {
-  const DAY = 24 * 60 * 60 * 1000;
+describe('deleteBlenderExports', () => {
   const SCOPE = '0123456789abcdef01234567';
 
-  /** An export made the way the page makes one, its lease last renewed `leaseMs` ago. */
-  async function exported(name: string, leaseMs = 0): Promise<{ model: string; record: string }> {
+  /** An export made the way the page makes one. */
+  async function exported(name: string): Promise<string> {
     const pending = await prepareExport(join(dir, name), SCOPE);
     writeFileSync(pending.incoming, 'glTF');
     await acceptExport(pending);
-    const record = join(dirname(pending.model), '.markcopy-export.json');
-    const when = new Date(Date.now() - leaseMs);
-    utimesSync(record, when, when);
-    return { model: pending.model, record };
+    return pending.model;
   }
   const tabFor = async (path: string, viewType = 'markcopy.stlPreview') => {
     const vs = await import('vscode');
@@ -1088,59 +1069,56 @@ describe('tendExports', () => {
       group: { viewColumn: 1 },
     };
   };
+  const confirm = async (answer: string | undefined) => {
+    const vs = await import('vscode');
+    vi.mocked(vs.window.showWarningMessage)
+      .mockReset()
+      .mockResolvedValue(answer as never);
+    vi.mocked(vs.window.showInformationMessage).mockReset().mockResolvedValue(undefined);
+    return vs;
+  };
 
-  // No preview has been drawn for the tab, which is how VS Code restores one in
-  // the background: only the tab speaks for the model.
-  it('renews the lease of an export a tab shows, though no preview was ever resolved for it', async () => {
-    const { model, record } = await exported('tend-shown.blend', 2 * DAY);
-    host.tabs = [await tabFor(model)];
+  it('warns first, in a modal, and deletes nothing when it is cancelled', async () => {
+    const model = await exported('cmd-cancel.blend');
+    const vs = await confirm(undefined);
 
-    await tendExports(SCOPE);
+    await deleteBlenderExports();
 
-    expect(Date.now() - statSync(record).mtimeMs).toBeLessThan(60_000);
+    const [message, options, button] = vi.mocked(vs.window.showWarningMessage).mock
+      .calls[0] as unknown as [string, { modal: boolean; detail: string }, string];
+    expect(message).toContain('Delete');
+    expect(options.modal).toBe(true);
+    expect(options.detail).toMatch(/other VS Code window/);
+    expect(options.detail).toMatch(/View in 3D/);
+    expect(button).toBe('Delete');
     expect(existsSync(model)).toBe(true);
+    expect(vi.mocked(vs.window.showInformationMessage)).not.toHaveBeenCalled();
   });
 
-  it('deletes an export past its lease that no tab shows, and keeps one that is shown', async () => {
-    const shown = await exported('tend-keep.blend', 2 * DAY);
-    const unshown = await exported('tend-drop.blend', 2 * DAY);
-    host.tabs = [await tabFor(shown.model)];
+  it('deletes the exports once confirmed, keeps a model a tab shows, and says what it did', async () => {
+    const gone = await exported('cmd-gone.blend');
+    const shown = await exported('cmd-shown.blend');
+    host.tabs = [await tabFor(shown)];
+    const vs = await confirm('Delete');
 
-    await tendExports(SCOPE);
+    await deleteBlenderExports();
 
-    expect(existsSync(shown.model)).toBe(true);
-    expect(existsSync(unshown.model)).toBe(false);
-    expect(existsSync(dirname(unshown.model))).toBe(false);
+    expect(existsSync(gone)).toBe(false);
+    expect(existsSync(shown)).toBe(true);
+    const said = String(vi.mocked(vs.window.showInformationMessage).mock.calls[0][0]);
+    expect(said).toMatch(/Deleted 1 exported 3D model/);
+    expect(said).toMatch(/MB/);
+    expect(said).toMatch(/1 still shown/);
   });
 
-  it('keeps an export whose lease is fresh when no tab shows it', async () => {
-    const { model } = await exported('tend-fresh.blend', 60_000);
-    await tendExports(SCOPE);
-    expect(existsSync(model)).toBe(true);
-  });
+  it('says there is nothing to delete, without asking, when there is no export folder', async () => {
+    const vs = await confirm('Delete');
 
-  it('touches the heartbeat of its scope, and makes no scope when the window has none', async () => {
-    await exported('tend-beat.blend');
-    const alive = join(blender.root, SCOPE, '.markcopy-alive');
-    expect(existsSync(alive)).toBe(true);
-    rmSync(alive);
+    await deleteBlenderExports();
 
-    await tendExports(SCOPE);
-    expect(existsSync(alive)).toBe(true);
-
-    await tendExports(undefined);
-    expect(readdirSync(blender.root)).toEqual([SCOPE]);
-  });
-
-  it('ignores tabs of files that are not exports', async () => {
-    const plain = join(dir, 'plain.glb');
-    writeFileSync(plain, 'glTF');
-    const unshown = await exported('tend-other.blend', 2 * DAY);
-    host.tabs = [await tabFor(plain), await tabFor(join(dir, 'notes.md'), 'markcopy.preview')];
-
-    await expect(tendExports(SCOPE)).resolves.toBeUndefined();
-
-    expect(readFileSync(plain, 'utf8')).toBe('glTF');
-    expect(existsSync(unshown.model)).toBe(false);
+    expect(vi.mocked(vs.window.showWarningMessage)).not.toHaveBeenCalled();
+    expect(String(vi.mocked(vs.window.showInformationMessage).mock.calls[0][0])).toMatch(
+      /nothing|no exported/i,
+    );
   });
 });
