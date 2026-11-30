@@ -31,6 +31,7 @@ import {
   isIncomingExport,
   findBlender,
   acceptExport,
+  MODEL_NAME_ATTEMPTS,
   deleteExports,
   discardExport,
   prepareExport,
@@ -718,6 +719,86 @@ describe('export folder', () => {
       await expect(stat(second.incoming)).rejects.toThrow();
     });
 
+    it('returns the path it published to', async () => {
+      const pending = await prepareExport(SOURCE, SCOPE, root);
+      await writeFile(pending.incoming, 'x');
+      expect(await acceptExport(pending, root)).toBe(pending.model);
+    });
+
+    describe('a file of the reader at the model path', () => {
+      const publish = async (text: string): Promise<string> => {
+        const pending = await prepareExport(SOURCE, SCOPE, root);
+        await writeFile(pending.incoming, text);
+        return acceptExport(pending, root);
+      };
+
+      it('is never overwritten: the new model gets a -2 name the record names', async () => {
+        const first = await publish('first');
+        expect((await deleteExports(root)).deleted).toBe(1);
+        await writeFile(first, 'my own file');
+
+        const second = await publish('second');
+        expect(second).toBe(first.replace(/\.glb$/, '-2.glb'));
+        expect(await readFile(first, 'utf8')).toBe('my own file');
+        expect(await readFile(second, 'utf8')).toBe('second');
+        const record = JSON.parse(await readFile(join(dirname(first), RECORD), 'utf8'));
+        expect(record.file).toBe(basename(second));
+        expect(record.size).toBe(6);
+        expect(await exportSource(second, root)).toBe(SOURCE);
+
+        // A third export replaces the second in place; the reader's file stays.
+        expect(await publish('third')).toBe(second);
+        expect(await readFile(second, 'utf8')).toBe('third');
+
+        expect(await deleteExports(root)).toMatchObject({ deleted: 1, kept: 0, changed: 0 });
+        await expect(stat(second)).rejects.toThrow();
+        expect(await readFile(first, 'utf8')).toBe('my own file');
+      });
+
+      it('skips a -2 name that is taken too', async () => {
+        const first = await publish('first');
+        await deleteExports(root);
+        await writeFile(first, 'mine');
+        await writeFile(first.replace(/\.glb$/, '-2.glb'), 'mine too');
+
+        const out = await publish('new');
+        expect(out).toBe(first.replace(/\.glb$/, '-3.glb'));
+        expect(await readFile(first.replace(/\.glb$/, '-2.glb'), 'utf8')).toBe('mine too');
+      });
+
+      it('replaces an existing MarkCopy model in place', async () => {
+        const first = await publish('first');
+        expect(await publish('second')).toBe(first);
+        expect(await readFile(first, 'utf8')).toBe('second');
+        expect(await readdir(dirname(first))).toEqual([RECORD, basename(first)].sort());
+      });
+
+      it('does not overwrite a file when the record has no fingerprint', async () => {
+        const first = await publish('first');
+        const recordPath = join(dirname(first), RECORD);
+        const { size, mtimeMs, ino, ...old } = JSON.parse(await readFile(recordPath, 'utf8'));
+        expect([size, mtimeMs, ino]).toHaveLength(3);
+        await writeFile(recordPath, JSON.stringify(old));
+
+        const second = await publish('second');
+        expect(second).not.toBe(first);
+        expect(await readFile(first, 'utf8')).toBe('first');
+      });
+
+      it('throws naming the folder when no free name is left', async () => {
+        const first = await publish('first');
+        await deleteExports(root);
+        await writeFile(first, 'mine');
+        for (let n = 2; n < 2 + MODEL_NAME_ATTEMPTS; n++) {
+          await writeFile(first.replace(/\.glb$/, `-${n}.glb`), 'mine');
+        }
+        const pending = await prepareExport(SOURCE, SCOPE, root);
+        await writeFile(pending.incoming, 'new');
+        await expect(acceptExport(pending, root)).rejects.toThrow(dirname(first));
+        expect(await readFile(first, 'utf8')).toBe('mine');
+      });
+    });
+
     it('leaves another file in the folder alone', async () => {
       const pending = await prepareExport(SOURCE, SCOPE, root);
       const picture = join(dirname(pending.model), 'a-view.png');
@@ -982,8 +1063,7 @@ describe('deleteExports', () => {
   ): Promise<string> {
     const pending = await prepareExport(source, scope, dir);
     await writeFile(pending.incoming, Buffer.alloc(size, 1));
-    await acceptExport(pending, dir);
-    return pending.model;
+    return acceptExport(pending, dir);
   }
 
   /** Give a file the age of one a dead export left behind. */
@@ -1002,7 +1082,7 @@ describe('deleteExports', () => {
     await age(halfOne, INCOMING_STALE_MS + 60_000);
     await age(halfTwo, INCOMING_STALE_MS + 60_000);
 
-    expect(await deleteExports(root)).toEqual({ deleted: 2, bytes: 30, kept: 0 });
+    expect(await deleteExports(root)).toEqual({ deleted: 2, bytes: 30, kept: 0, changed: 0 });
     // The records and the folders stay: the next export reuses them.
     expect(await readdir(dirname(one))).toEqual([RECORD]);
     expect(await readdir(dirname(two))).toEqual([RECORD]);
@@ -1029,11 +1109,11 @@ describe('deleteExports', () => {
     await writeFile(pending.incoming, 'glTF');
 
     // The command runs in the middle of the export: a record, and no model yet.
-    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0 });
+    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0, changed: 0 });
     await acceptExport(pending, root);
 
     expect(await exportSource(pending.model, root)).toBe(source);
-    expect(await deleteExports(root)).toEqual({ deleted: 1, bytes: 4, kept: 0 });
+    expect(await deleteExports(root)).toEqual({ deleted: 1, bytes: 4, kept: 0, changed: 0 });
     await expect(stat(pending.model)).rejects.toThrow();
   });
 
@@ -1054,7 +1134,7 @@ describe('deleteExports', () => {
     const picture = join(dirname(model), 'mine.png');
     await writeFile(picture, 'PNG');
 
-    expect(await deleteExports(root)).toMatchObject({ deleted: 1, kept: 0 });
+    expect(await deleteExports(root)).toMatchObject({ deleted: 1, kept: 0, changed: 0 });
     expect(await readFile(picture, 'utf8')).toBe('PNG');
     expect((await readdir(dirname(model))).sort()).toEqual([RECORD, 'mine.png']);
     expect(await readdir(root)).toEqual([SCOPE]);
@@ -1065,7 +1145,7 @@ describe('deleteExports', () => {
     const other = await exported();
     const result = await deleteExports(root, (file) => file === shown);
 
-    expect(result).toEqual({ deleted: 1, bytes: 4, kept: 1 });
+    expect(result).toEqual({ deleted: 1, bytes: 4, kept: 1, changed: 0 });
     expect((await readdir(dirname(shown))).sort()).toEqual([RECORD, 'a.glb']);
     expect(await readdir(dirname(other))).toEqual([RECORD]);
     expect(await exportSource(shown, root)).toBeDefined();
@@ -1083,7 +1163,7 @@ describe('deleteExports', () => {
       return real.rm(path, options);
     });
 
-    expect(await deleteExports(root)).toEqual({ deleted: 1, bytes: 4, kept: 1 });
+    expect(await deleteExports(root)).toEqual({ deleted: 1, bytes: 4, kept: 1, changed: 0 });
     expect((await readdir(dirname(busy))).sort()).toEqual([RECORD, 'a.glb']);
     expect(await readdir(dirname(free))).toEqual([RECORD]);
   });
@@ -1092,12 +1172,17 @@ describe('deleteExports', () => {
     const file = await exported();
     await rm(file);
     await mkdir(file);
-    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 1 });
+    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 1, changed: 0 });
     expect((await readdir(dirname(file))).sort()).toEqual([RECORD, 'a.glb']);
   });
 
   it('does nothing when there is no root', async () => {
-    expect(await deleteExports(join(root, 'absent'))).toEqual({ deleted: 0, bytes: 0, kept: 0 });
+    expect(await deleteExports(join(root, 'absent'))).toEqual({
+      deleted: 0,
+      bytes: 0,
+      kept: 0,
+      changed: 0,
+    });
   });
 
   it('does nothing at all when the root is a link to another folder', async () => {
@@ -1108,7 +1193,7 @@ describe('deleteExports', () => {
     // A junction on Windows, which needs no privilege; a symlink elsewhere.
     await symlink(target, root, 'junction');
 
-    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0 });
+    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0, changed: 0 });
     expect((await stat(kept)).isFile()).toBe(true);
   });
 
@@ -1116,7 +1201,7 @@ describe('deleteExports', () => {
     const kept = await exported(outside);
     await symlink(dirname(dirname(kept)), scopeDir(), 'junction');
 
-    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0 });
+    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0, changed: 0 });
     expect((await stat(kept)).isFile()).toBe(true);
   });
 
@@ -1125,7 +1210,7 @@ describe('deleteExports', () => {
     await mkdir(scopeDir());
     await symlink(dirname(kept), join(scopeDir(), 'export-link01'), 'junction');
 
-    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0 });
+    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0, changed: 0 });
     expect((await stat(kept)).isFile()).toBe(true);
     expect(await readdir(scopeDir())).toEqual(['export-link01']);
   });
@@ -1173,7 +1258,7 @@ describe('deleteExports', () => {
       folders.push(folder);
     }
 
-    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0 });
+    expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0, changed: 0 });
     expect((await stat(victim)).isFile()).toBe(true);
     for (const folder of folders) {
       expect((await readdir(folder)).sort()).toEqual([RECORD, 'notes.txt']);
@@ -1188,7 +1273,7 @@ describe('deleteExports', () => {
 
       // The reader makes an unrelated file at the same path.
       await writeFile(model, 'my own notes');
-      expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 1 });
+      expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0, changed: 1 });
       expect(await readFile(model, 'utf8')).toBe('my own notes');
     });
 
@@ -1199,7 +1284,7 @@ describe('deleteExports', () => {
       expect([size, mtimeMs, ino].every((n) => typeof n === 'number')).toBe(true);
       await writeFile(recordPath, JSON.stringify(old));
 
-      expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 1 });
+      expect(await deleteExports(root)).toEqual({ deleted: 0, bytes: 0, kept: 0, changed: 1 });
       expect(await readFile(model)).toHaveLength(4);
     });
 
@@ -1209,7 +1294,7 @@ describe('deleteExports', () => {
       const record = JSON.parse(await readFile(recordPath, 'utf8'));
       await writeFile(recordPath, JSON.stringify({ ...record, size: -1 }));
 
-      expect(await deleteExports(root)).toMatchObject({ deleted: 0, kept: 1 });
+      expect(await deleteExports(root)).toMatchObject({ deleted: 0, kept: 0, changed: 1 });
       expect(await readFile(model)).toHaveLength(4);
     });
 
@@ -1228,7 +1313,7 @@ describe('deleteExports', () => {
       expect(after.scope).toBe(SCOPE);
       expect(await readdir(dirname(model))).toEqual([RECORD, basename(model)].sort());
 
-      expect(await deleteExports(root)).toEqual({ deleted: 1, bytes: 9, kept: 0 });
+      expect(await deleteExports(root)).toEqual({ deleted: 1, bytes: 9, kept: 0, changed: 0 });
     });
 
     it('does not fail the export when the fingerprint cannot be written', async () => {
@@ -1238,7 +1323,7 @@ describe('deleteExports', () => {
       await rm(join(dirname(pending.model), RECORD));
       await mkdir(join(dirname(pending.model), RECORD));
 
-      await expect(acceptExport(pending, root)).resolves.toBeUndefined();
+      await expect(acceptExport(pending, root)).resolves.toBe(pending.model);
       expect(await readFile(pending.model, 'utf8')).toBe('x');
       expect((await readdir(dirname(pending.model))).sort()).toEqual(
         [RECORD, basename(pending.model)].sort(),

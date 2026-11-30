@@ -117,11 +117,17 @@ export async function deleteBlenderExports(
     busy();
     return;
   }
-  const { deleted, bytes, kept } = outcome;
+  const { deleted, bytes, kept, changed } = outcome;
   const mb = (bytes / (1024 * 1024)).toFixed(1);
-  const left = kept > 0 ? ` ${kept} still shown or in use here, so kept.` : '';
+  const left =
+    (kept > 0
+      ? ` ${kept} kept because ${kept === 1 ? 'it is' : 'they are'} open or busy here.`
+      : '') +
+    (changed > 0
+      ? ` ${changed} left alone because ${changed === 1 ? 'it is' : 'they are'} not the file${changed === 1 ? '' : 's'} MarkCopy exported (changed or replaced since).`
+      : '');
   void vscode.window.showInformationMessage(
-    deleted === 0 && kept === 0
+    deleted === 0 && kept === 0 && changed === 0
       ? 'There are no exported 3D models to delete.'
       : `Deleted ${deleted} exported 3D model${deleted === 1 ? '' : 's'} (${mb} MB).${left}`,
   );
@@ -356,11 +362,11 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
       async (_progress, token) => {
         token.onCancellationRequested(() => controller.abort());
         let pending: PendingExport | undefined;
-        let modelPath: string | undefined;
+        const published = new Set<string>();
         try {
           pending = await prepareExport(sourcePath, await this.scope());
-          modelPath = pending.model;
-          this.publishing.add(modelPath);
+          published.add(pending.model);
+          this.publishing.add(pending.model);
           await exportGlb({
             blender,
             input: sourcePath,
@@ -378,9 +384,13 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
           }
           // Not while the delete command runs: it could not know of this model.
           await this.cleaning;
-          await acceptExport(pending, undefined, controller.signal);
-          const { model } = pending;
+          const model = await acceptExport(pending, undefined, controller.signal);
           pending = undefined;
+          // It may be a different name, when a file of the reader's was in the way.
+          if (!published.has(model)) {
+            published.add(model);
+            this.publishing.add(model);
+          }
           await this.show(model);
           return undefined;
         } catch (err) {
@@ -392,8 +402,8 @@ export class BlendEditorProvider extends FileInfoEditorProvider implements vscod
           }
           return err instanceof Error ? err.message : String(err);
         } finally {
-          if (modelPath !== undefined) {
-            this.publishing.delete(modelPath);
+          for (const path of published) {
+            this.publishing.delete(path);
           }
         }
       },

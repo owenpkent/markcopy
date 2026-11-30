@@ -732,9 +732,60 @@ function isPending(pending: PendingExport, root: string): boolean {
 
 const RENAME_RETRIES = 5;
 const RENAME_RETRY_MS = 100;
+/** How many `<stem>-N.glb` names `acceptExport` tries when a file of the reader's is at the model's path. */
+export const MODEL_NAME_ATTEMPTS = 100;
+
+/** Whether nothing is at `path` (an ENOENT from lstat). Any other failure counts as taken. */
+async function isFree(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
 
 /**
- * Put a finished export where it is shown from, in place of the one before it.
+ * The path `acceptExport` publishes to: the model's own path while nothing is
+ * there or the file there is the instance MarkCopy published (the record's
+ * fingerprint matches); otherwise the first free `<stem>-N.glb` beside it, so
+ * a file the reader put at a former export path is never overwritten.
+ */
+async function publishTarget(folder: string, model: string): Promise<string> {
+  let info;
+  try {
+    info = await lstat(model);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return model;
+    }
+    throw error;
+  }
+  const record = await readRecord(folder);
+  if (
+    info.isFile() &&
+    record !== undefined &&
+    record.file.toLowerCase() === basename(model).toLowerCase() &&
+    record.print !== undefined &&
+    samePrint(record.print, printOf(info))
+  ) {
+    return model;
+  }
+  const stem = basename(model).replace(/\.glb$/i, '');
+  for (let n = 2; n < 2 + MODEL_NAME_ATTEMPTS; n++) {
+    const candidate = join(folder, `${stem}-${n}.glb`);
+    if (await isFree(candidate)) {
+      return candidate;
+    }
+  }
+  throw new Error(
+    `A file of yours is in the way of the exported model, and no free name was found beside it. Move or rename it in ${folder}.`,
+  );
+}
+
+/**
+ * Put a finished export where it is shown from, in place of the one before it,
+ * and return the path it was put at.
  *
  * A rename, so whatever reads the model gets the old file or the new one and
  * never part of each, and so a failure leaves the earlier model as it was.
@@ -743,28 +794,38 @@ const RENAME_RETRY_MS = 100;
  * the export is given up. `signal` is asked before every try: an export
  * cancelled while it waits to try again rejects with `ExportCancelled` and
  * the earlier model stays.
+ *
+ * Only MarkCopy's own earlier model is replaced. If a file that is not the
+ * instance MarkCopy published is at the model's path (the reader saved one
+ * there after a cleanup), the export goes to the first free `<stem>-N.glb`
+ * beside it and the record is changed to name that file.
  */
 export async function acceptExport(
   pending: PendingExport,
   root: string = exportDir(),
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<string> {
   const folder = exportFolderOf(pending.incoming, root);
   if (folder === undefined || !isPending(pending, root)) {
     throw new Error('The exported model is not where MarkCopy keeps exports.');
   }
+  let target: string | undefined;
   for (let attempt = 0; ; attempt++) {
     if (signal?.aborted) {
       throw new ExportCancelled();
     }
     try {
-      await rename(pending.incoming, pending.model);
-      await recordPrint(folder, pending.model);
-      return;
+      target ??= await publishTarget(folder, pending.model);
+      await rename(pending.incoming, target);
+      await recordPrint(folder, target);
+      return target;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       const busy = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
       if (!busy || attempt >= RENAME_RETRIES) {
+        if (target === undefined) {
+          throw error;
+        }
         const why = error instanceof Error ? error.message : String(error);
         throw new Error(`The exported model could not be put in place: ${why}`, {
           cause: error,
@@ -776,10 +837,11 @@ export async function acceptExport(
 }
 
 /**
- * Add the fingerprint of the model just put in place to its folder's record,
- * written to a temporary name and renamed over the record so a reader sees the
- * old record or the new one. Quietly: if it fails the export still succeeds, and
- * the model is one `deleteExports` leaves alone, which is the safe direction.
+ * Add the model just put in place (its name and fingerprint) to its folder's
+ * record, written to a temporary name and renamed over the record so a reader
+ * sees the old record or the new one. Quietly: if it fails the export still
+ * succeeds, and the model is one `deleteExports` leaves alone, which is the
+ * safe direction.
  */
 async function recordPrint(folder: string, model: string): Promise<void> {
   const recordPath = join(folder, RECORD_NAME);
@@ -794,7 +856,7 @@ async function recordPrint(folder: string, model: string): Promise<void> {
     if (typeof parsed !== 'object' || parsed === null) {
       return;
     }
-    const text = JSON.stringify({ ...(parsed as object), ...printOf(info) });
+    const text = JSON.stringify({ ...(parsed as object), file: basename(model), ...printOf(info) });
     if (Buffer.byteLength(text) > RECORD_MAX_BYTES) {
       return;
     }
@@ -885,6 +947,8 @@ export interface DeleteResult {
   bytes: number;
   /** Models left because `keep` said so, or because they would not delete (Windows, a viewer reading it). */
   kept: number;
+  /** Models left because the file is not the instance MarkCopy published (changed or replaced), or the record has no fingerprint. */
+  changed: number;
 }
 
 /**
@@ -925,8 +989,10 @@ async function deleteExportFolder(
       }
     }
     if (size !== undefined) {
-      if (!matches || keep(model)) {
+      if (!matches) {
         // No fingerprint, or a file that is not the one MarkCopy published.
+        result.changed++;
+      } else if (keep(model)) {
         result.kept++;
       } else if (await removeModel(model)) {
         result.deleted++;
@@ -983,7 +1049,7 @@ export async function deleteExports(
   root: string = exportDir(),
   keep: (file: string) => boolean = () => false,
 ): Promise<DeleteResult> {
-  const result: DeleteResult = { deleted: 0, bytes: 0, kept: 0 };
+  const result: DeleteResult = { deleted: 0, bytes: 0, kept: 0, changed: 0 };
   if (!(await isOwnDirectory(root))) {
     return result;
   }

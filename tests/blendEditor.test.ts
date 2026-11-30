@@ -1236,7 +1236,21 @@ describe('deleteBlenderExports', () => {
     const said = String(vi.mocked(vs.window.showInformationMessage).mock.calls[0][0]);
     expect(said).toMatch(/Deleted 1 exported 3D model/);
     expect(said).toMatch(/MB/);
-    expect(said).toMatch(/1 still shown/);
+    expect(said).toMatch(/1 kept because it is open or busy here/);
+    expect(said).not.toMatch(/left alone/);
+  });
+
+  it('says a model is left alone, not in use, when it is not the file MarkCopy exported', async () => {
+    const replaced = await exported('cmd-replaced.blend');
+    writeFileSync(replaced, 'my own file');
+    const vs = await confirm('Delete');
+
+    await deleteBlenderExports();
+
+    expect(existsSync(replaced)).toBe(true);
+    const said = String(vi.mocked(vs.window.showInformationMessage).mock.calls[0][0]);
+    expect(said).toMatch(/1 left alone because it is not the file MarkCopy exported/);
+    expect(said).not.toMatch(/open or busy/);
   });
 
   it('keeps a model open in the text editor, in a diff, or in a notebook tab', async () => {
