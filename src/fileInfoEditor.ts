@@ -58,7 +58,7 @@ const HASH_BYTES_PER_SECOND = 8 * 1024 * 1024;
 
 // The settings these pages are drawn from. `fileInfo.confirm` is here so that
 // turning it off reads a file whose page is waiting, without reopening it.
-const REDRAW_SETTINGS = [
+export const REDRAW_SETTINGS = [
   'markcopy.theme',
   'markcopy.styleProfile',
   'markcopy.wrapCode',
@@ -92,6 +92,7 @@ export abstract class FileInfoEditorProvider extends OoxmlEditorProvider {
     result: Extract<FileInfoResult, { ok: true }>,
     fileName: string,
     digest: Digest,
+    uri: vscode.Uri,
   ): RenderResult;
 
   /**
@@ -188,7 +189,7 @@ export abstract class FileInfoEditorProvider extends OoxmlEditorProvider {
       throw result.expected ? new ReadError(result.message) : new Error(result.message);
     }
     return {
-      page: this.renderInfo(result, fileName, result.digest),
+      page: this.renderInfo(result, fileName, result.digest, uri),
       warnings: result.info.warnings.length,
     };
   }

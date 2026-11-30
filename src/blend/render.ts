@@ -26,6 +26,12 @@ export interface RenderOptions {
   sha256?: string;
   /** Why there is no hash, to show in its place. */
   hashNote?: string;
+  /**
+   * Whether to offer View in 3D: `ready` with a button, `no-blender` with a note on
+   * what to install. Left out when the file is not local, the workspace is not
+   * trusted, the read was partial, or the file holds no objects.
+   */
+  view3d?: 'ready' | 'no-blender';
 }
 
 const note = (text: string): string => `<p class="mc-exe-note">${escapeHtml(text)}</p>`;
@@ -92,6 +98,18 @@ function contentsSection(info: BlendInfo): string {
   );
 }
 
+/** The line under the page's title that offers View in 3D, or nothing. */
+function view3dLine(view3d: RenderOptions['view3d']): string {
+  if (view3d === 'ready') {
+    return '<p class="mc-blend-actions"><button type="button" class="mc-info-read" data-mc-action="view-3d">View in 3D</button> <span class="mc-exe-note">Blender exports the scene to a temporary GLB, which opens in the 3D preview.</span></p>';
+  }
+  return view3d === 'no-blender'
+    ? note(
+        'Install Blender, or set markcopy.blend.blenderPath, and a View in 3D button appears here.',
+      )
+    : '';
+}
+
 export function renderBlendHtml(info: BlendInfo, options: RenderOptions): string {
   let thumbnail = '';
   if (info.thumbnail) {
@@ -102,7 +120,7 @@ export function renderBlendHtml(info: BlendInfo, options: RenderOptions): string
   const parts: string[] = [
     pageHead(
       printable(options.fileName),
-      [`<p>${escapeHtml(`Blender ${info.version} file`)}</p>`],
+      [`<p>${escapeHtml(`Blender ${info.version} file`)}</p>`, view3dLine(options.view3d)],
       thumbnail,
     ),
   ];

@@ -21,10 +21,11 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Previews of local documents work in Restricted Mode. Compiling LaTeX and the external media and PDF tools (ffmpeg, a Chromium browser) need a trusted workspace.",
+      "description": "Previews of local documents work in Restricted Mode. Compiling LaTeX and the external media, PDF and 3D tools (ffmpeg, a Chromium browser, Blender) need a trusted workspace.",
       "restrictedConfigurations": [
         "markcopy.allowRemoteImages",
         "markcopy.video.ffmpegPath",
+        "markcopy.blend.blenderPath",
         "markcopy.pdf.browserPath",
         "markcopy.tex.compile",
         "markcopy.tex.engine",
@@ -161,6 +162,11 @@
       {
         "command": "markcopy.fileInfo.openAsPackage",
         "title": "MarkCopy: Open as Package Info",
+        "category": "MarkCopy"
+      },
+      {
+        "command": "markcopy.deleteBlenderExports",
+        "title": "MarkCopy: Delete Exported 3D Models from Blender Files",
         "category": "MarkCopy"
       },
       {
@@ -1149,6 +1155,12 @@
           "default": "",
           "scope": "machine",
           "markdownDescription": "Path to the `ffmpeg` executable used to build a playable preview copy. Leave empty to detect one automatically (PATH, then the usual install locations). `ffprobe` is taken from the same folder.\n\nThis setting is machine-scoped: it can only be set in your own user settings, never by a workspace, because its value is launched as a program."
+        },
+        "markcopy.blend.blenderPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Path to the `blender` executable used by **View in 3D** on a Blender file page. Leave empty to detect one automatically (PATH, then the usual install locations).\n\nThis setting is machine-scoped: it can only be set in your own user settings, never by a workspace, because its value is launched as a program."
         },
         "markcopy.tex.compile": {
           "type": "string",

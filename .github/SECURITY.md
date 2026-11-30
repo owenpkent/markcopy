@@ -84,18 +84,19 @@ The same file is what is published to the Marketplace and Open VSX, using tokenl
 
 ## Threat model
 
-MarkCopy declares limited support in VS Code Restricted Mode (`capabilities.untrustedWorkspaces.supported: "limited"`). Previews work, but every code path that launches an external program (LaTeX compilers, ffmpeg and ffprobe, the Chromium PDF renderer) checks `workspace.isTrusted` and refuses in an untrusted workspace. `markcopy.allowRemoteImages`, `markcopy.video.ffmpegPath`, `markcopy.pdf.browserPath` and the `markcopy.tex.compile`, `engine`, `enginePath` and `rootFile` settings are listed as restricted configurations. Files opened in a trusted workspace are still treated as untrusted input.
+MarkCopy declares limited support in VS Code Restricted Mode (`capabilities.untrustedWorkspaces.supported: "limited"`). Previews work, but every code path that launches an external program (LaTeX compilers, ffmpeg and ffprobe, the Chromium PDF renderer, Blender for View in 3D) checks `workspace.isTrusted` and refuses in an untrusted workspace. `markcopy.allowRemoteImages`, `markcopy.video.ffmpegPath`, `markcopy.blend.blenderPath`, `markcopy.pdf.browserPath` and the `markcopy.tex.compile`, `engine`, `enginePath` and `rootFile` settings are listed as restricted configurations. Files opened in a trusted workspace are still treated as untrusted input.
 
 MarkCopy renders untrusted content (any Markdown, CSV/TSV, spreadsheet, Word document, presentation, executable, package or installer, PDF, STL model, or image you open) into a webview. It can render Mermaid diagrams from fenced code, parses PDFs with pdf.js, and parses STL meshes with Three.js, and decodes GIFs with the browser. The areas that matter are script execution in the preview, diagram rendering, PDF parsing, unpacking and parsing a workbook, parsing a mesh whose header declares its own size, writing an edited CSV cell back to the file, and running a browser to render a PDF export.
 
 LaTeX preview adds a more privileged parser boundary: it runs an installed TeX
 engine against the opened source and its included files. Video, GIF, and image previews hand
-media to Chromium and can optionally run ffprobe and ffmpeg. Word export parses
+media to Chromium and can optionally run ffprobe and ffmpeg. A Blender file page can,
+on a click in a trusted workspace, run an installed Blender to export a scene. Word export parses
 webview-produced XHTML and writes an OOXML package, including external links.
 
 ## Webview messages
 
-A webview is untrusted: it renders content from files you did not write, so the messages it posts to the extension host are treated as input, not as commands. Each preview has a `parse<Surface>Message` function in `src/messages/` (no `vscode` import) that accepts exactly the message shapes its handler acts on and returns `undefined` for anything else; the host handlers switch over the parsed result only. Messages that write a setting go through per-surface allow-lists in `src/messages/settings.ts`: the Markdown, CSV, spreadsheet, deck and Word previews may write `theme`, `syncScroll`, `autoPreview`, `math` and `footnotes`; the video viewer `theme`, `video.loop`, `video.autoplay` and `video.review`; the image viewer `theme`, `image.background` and `image.review`; the PDF, LaTeX, GIF and STL viewers `theme` only. Each key is checked together with the type or enumerated value it takes. Settings that name an executable (`video.ffmpegPath`, `pdf.browserPath`, `tex.enginePath`) are not on any list, so a page cannot point the host at a program. A CSV cell edit is refused past column 500,000 rather than padding a row to that width, and a toast message must be a string.
+A webview is untrusted: it renders content from files you did not write, so the messages it posts to the extension host are treated as input, not as commands. Each preview has a `parse<Surface>Message` function in `src/messages/` (no `vscode` import) that accepts exactly the message shapes its handler acts on and returns `undefined` for anything else; the host handlers switch over the parsed result only. Messages that write a setting go through per-surface allow-lists in `src/messages/settings.ts`: the Markdown, CSV, spreadsheet, deck and Word previews may write `theme`, `syncScroll`, `autoPreview`, `math` and `footnotes`; the video viewer `theme`, `video.loop`, `video.autoplay` and `video.review`; the image viewer `theme`, `image.background` and `image.review`; the PDF, LaTeX, GIF and STL viewers `theme` only. Each key is checked together with the type or enumerated value it takes. Settings that name an executable (`video.ffmpegPath`, `blend.blenderPath`, `pdf.browserPath`, `tex.enginePath`) are not on any list, so a page cannot point the host at a program. A CSV cell edit is refused past column 500,000 rather than padding a row to that width, and a toast message must be a string.
 
 Messages in the other direction are checked too. Every webview's `message` listener first asks `fromHost()` (`src/webview/fromHost.ts`) whether the event came from the extension host, which VS Code delivers from the webview's outer frame: the event's origin must equal the page's own, or its source must be the parent window. Anything else is dropped before its payload is read. The video viewer never takes a media address from a message: the host writes the file's webview URI and the URI its ffmpeg proxy will have (the proxy's name is fixed per panel before any encode) into the page as `data-mc-src` and `data-mc-proxy-src`, and the `load` message only says which of the two to play, as the audio viewer already did for its one file. The PDF viewer, which the PDF editor, the LaTeX preview and the screenshot harness all host, reads its worker script's address from an attribute the host wrote into the page, not from a message, so the one URL it fetches is never message-supplied; a page without the attribute shows an error instead of fetching.
 
@@ -282,6 +283,53 @@ A package or installer is a file whose purpose is to run code on a machine, so t
 - **Signatures are not verified.** The page reports who the file names as its signer (a certificate name, or for an RPM an OpenPGP key ID) and that nothing was checked: not the signature, the hash, the chain, revocation or expiry. An Android package signed only with scheme v2 or later shows the scheme without a signer. These are claims the file makes about itself, not a verdict on whether to trust it.
 - **Two runtime dependencies were added.** `fzstd` (zstd decompression) and `xz-decompress` (xz decompression, with WebAssembly embedded in the package) are both MIT licensed and have no dependencies of their own. They are used only for a Debian package's control archive, and both run under the output cap above.
 - **Read-only.** The preview never writes to the file.
+
+## Blender file preview and View in 3D
+
+The Blender file page (`src/blendEditor.ts`, `src/blend/`) is the executable and package preview's
+sibling: the file is read as bytes in the worker with the same confirmation page and limits, and
+nothing in it is run. **Open in Default App** stays on, because the default app for a `.blend` file
+is Blender, which runs a file's scripts only when its own **Auto Run Python Scripts** preference
+(off by default) allows it.
+
+The **View in 3D** button is the one place MarkCopy starts Blender, and it does so only on a click,
+only for a file on a local disk (`file:` scheme), and only when `workspace.isTrusted`. The button is
+decided when the page is drawn and the host checks again when the message arrives, so a page cannot
+start Blender by posting `viewIn3d` in a workspace that has not been trusted.
+
+- **The program is the user's.** Blender is the machine-scoped `markcopy.blend.blenderPath`
+  executable (restricted in an untrusted workspace, and on no webview allow-list, so a page cannot
+  point the host at a program) or fixed discovery: the bare name on `PATH` (never the workspace
+  folder), then the usual install folders. A configured path is not probed and fails at launch with a
+  message naming the setting.
+- **No shell, a fixed command line.** Blender is started with an argument vector, never through a
+  shell, as `--background --factory-startup --disable-autoexec --python-exit-code 1 <file>
+--python-expr <fixed expression> -- <output>`. `--factory-startup` ignores the user's add-ons and
+  preferences, and `--disable-autoexec` keeps the file's own scripts and drivers from running. The
+  expression is a constant in `src/blendExport.ts`; the output path reaches it through Blender's
+  argument list after `--`, not by being pasted into code.
+- **Bounded.** The whole run has a five-minute limit, after which Blender is killed (and killed hard
+  after a short grace period). Only the last 16 KiB of what it prints is kept, and only its last line,
+  with control and bidirectional-override characters removed and cut to 300 characters, is shown.
+- **A private temporary folder.** Exports go under `markcopy-blend` in the system temp folder
+  (`markcopy-blend-<uid>` where accounts have a numeric id, so two accounts sharing `/tmp` each have
+  their own), made with mode 0700 and refused if it is not a directory, is a symlink or is owned by
+  another user (the checks of the video proxy folder). Inside it each window has a scope folder (a
+  random name kept in the window's workspace state), and a `.blend` has one export folder in that,
+  named for a hash of the scope and the `.blend`'s path, with one model in it at a fixed path, so two
+  windows never write to each other's model. Each folder is made with the same checks. Blender writes to a hidden
+  `.incoming-<random>.glb` file beside it, and a finished export is renamed over the model, so a
+  failed or refused one never replaces what a tab is showing. A failed or cancelled export deletes
+  only the file it was writing. Nothing is deleted automatically, when a tab closes or later; see the next item.
+- **Exports are deleted only by a command, and it deletes exports and nothing else.** MarkCopy never deletes a model on its own: no timer, no startup sweep, no lease or heartbeat, and no window deletes another window's files behind its back. The command `markcopy.deleteBlenderExports` asks first in a modal (a 3D preview tab in another window that shows one of these models loses its file) and then calls `deleteExports`, which refuses a path that is not a real directory of the user's own at every level (the root, each scope folder and each export folder, checked with `lstat`; a link or another user's is skipped, never followed) and looks only at names that `newExportScope` and `prepareExport` make. Each export folder holds a small record, `.markcopy-export.json`, of the one file MarkCopy made in it and the `.blend` it came from. The command removes only the file the record names, which must be a bare `.glb` name and never a path, and only while it is the instance MarkCopy published: when `acceptExport` puts a model in place it stores the model's `size`, `mtimeMs` and `ino` in the record (written to a temporary name and renamed over it), and `deleteExports` deletes the model only if the record has all three and the file's current `lstat` matches them, so a file the user made at that path afterwards, or a model from a record without a fingerprint, is kept (counted as changed for a fingerprint that no longer matches and as unrecorded for a missing or malformed one, apart from models kept because they are open or busy). `acceptExport` applies the same test before it renames onto the model's path: a file there that is not the published instance is never overwritten, and the export goes to a free `<stem>-N.glb` named in the record instead. The target is worked out again before every try and a free name is taken with a hard link, so a file saved there while a try waited is not overwritten either; the record names the new file before it is published, so it is never lost. It also deletes any `.incoming-<16 hex>.glb` older than an hour. A model a tab of the window shows, or one that will not delete, is kept. The record and the folders are never deleted: they stay on disk, under the user's private temp folder, and the record holds `file`, `source` (the `.blend`'s absolute path), `scope` and the fingerprint; `source` is believed only when the scope and source hash to the folder's name, so a record edited to name another file is ignored. That is a consistency check, not a secret. No folder is removed, and nothing recursively, so a picture saved beside the model from the 3D view is left where it was put. In one window the command and an export are serialized: an export waits for a running cleanup before it puts its model in place.
+- **Blender is not sandboxed.** MarkCopy does not limit what Blender does while it loads the file. It
+  parses the file with its own code (the scene, linked libraries, packed data), which is a larger
+  and different attack surface than MarkCopy's own byte reader, and `--disable-autoexec` covers
+  scripts and drivers, not a flaw in Blender itself. That is why View in 3D is a deliberate click on a
+  trusted workspace and why the page says what it does. Use a current Blender, and open the button
+  only for files you would be willing to open in Blender.
+- **The model is untrusted too.** The GLB goes through the 3D preview's own checks and CSP (see
+  [STL preview](#stl-preview)).
 
 ## CSV grid and cell editing
 

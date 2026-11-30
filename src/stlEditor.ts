@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { openInDefaultApp, revealInOs } from './revealInOs';
 import { getNonce } from './previewShell';
 import { applyMarkcopySetting } from './settingsScope';
+import { exportSource, isExportFolder, isIncomingExport } from './blendExport';
 import { basename, saveFrame } from './videoEditor';
 import { parseStlMessage } from './messages/stl';
 import { isStlSetting } from './messages/settings';
@@ -40,6 +41,25 @@ export { isStlSetting };
 export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
   public static readonly viewType = 'markcopy.stlPreview';
 
+  // The open previews, by the document each shows, and how to have one read its
+  // file again.
+  private static readonly reloaders = new Map<string, Set<() => void>>();
+
+  /**
+   * Have every preview in this window that shows `uri` read it again. True
+   * when there was one.
+   *
+   * For a model that was replaced on disk: View in 3D on a Blender file writes
+   * each export over the one before it (src/blendEditor.ts). A model the
+   * preview then refuses leaves the one on screen where it is, with the reason
+   * in the readout.
+   */
+  public static reload(uri: vscode.Uri): boolean {
+    const reloaders = StlEditorProvider.reloaders.get(uri.toString());
+    reloaders?.forEach((reload) => reload());
+    return reloaders !== undefined && reloaders.size > 0;
+  }
+
   constructor(private readonly context: vscode.ExtensionContext) {}
 
   openCustomDocument(uri: vscode.Uri): vscode.CustomDocument {
@@ -73,6 +93,25 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
     // page cannot name a path of its own for the host to read.
     const siblings = new Map<string, vscode.Uri>();
 
+    // The model is read when the page says it is ready, and again when it is
+    // replaced on disk (`reload`). Two reads can be under way at once and
+    // finish in either order, and the one that started first may have read the
+    // file as it was before. Only the read started last is allowed to say
+    // anything to the page; what an earlier one found, a model or an error, is
+    // dropped.
+    let latest = 0;
+    // A comparison read that finishes after a newer load of the model has begun
+    // says nothing: that load may have posted an error, which a late `compare`
+    // reply would replace with counts for a model that is no longer there.
+    const startedAt = (): (() => boolean) => {
+      const mine = latest;
+      return () => mine === latest;
+    };
+    const load = (): Promise<void> => {
+      const mine = ++latest;
+      return this.sendLoad(webview, document.uri, siblings, () => mine === latest);
+    };
+
     webview.onDidReceiveMessage(async (raw) => {
       const msg = parseStlMessage(raw);
       if (!msg) {
@@ -80,24 +119,35 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
       }
       switch (msg.type) {
         case 'ready':
-          await this.sendLoad(webview, document.uri, siblings);
+          await load();
           break;
         case 'compare': {
           const sibling = siblings.get(msg.name);
           if (sibling) {
-            await this.sendCompare(webview, sibling, msg.name);
+            await this.sendCompare(webview, sibling, msg.name, startedAt());
           }
           break;
         }
         case 'compareBrowse':
-          await this.browseCompare(webview, document.uri);
+          await this.browseCompare(webview, document.uri, startedAt());
           break;
         case 'revealInOS':
           revealInOs(document.uri);
           break;
-        case 'saveFrame':
-          await saveFrame(document.uri, msg.name, msg.data, webview);
+        case 'saveFrame': {
+          // The dialog opens beside the model, except for a model MarkCopy
+          // exported from a Blender file: that one sits in a temporary folder,
+          // so the place offered is beside the .blend it came from.
+          const source =
+            document.uri.scheme === 'file' ? await exportSource(document.uri.fsPath) : undefined;
+          await saveFrame(
+            source === undefined ? document.uri : vscode.Uri.file(source),
+            msg.name,
+            msg.data,
+            webview,
+          );
           break;
+        }
         case 'openAsText':
           // Always the host's own document, in the plain text editor.
           await vscode.commands.executeCommand('vscode.openWith', document.uri, 'default');
@@ -123,13 +173,24 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
         .get<string>('theme', 'auto');
       void webview.postMessage({ type: 'setTheme', value });
     });
-    panel.onDidDispose(() => themeListener.dispose());
+    const key = document.uri.toString();
+    const reload = (): void => void load();
+    const reloaders = StlEditorProvider.reloaders.get(key) ?? new Set();
+    StlEditorProvider.reloaders.set(key, reloaders.add(reload));
+    panel.onDidDispose(() => {
+      reloaders.delete(reload);
+      if (reloaders.size === 0 && StlEditorProvider.reloaders.get(key) === reloaders) {
+        StlEditorProvider.reloaders.delete(key);
+      }
+      themeListener.dispose();
+    });
   }
 
   private async sendLoad(
     webview: vscode.Webview,
     uri: vscode.Uri,
     siblings: Map<string, vscode.Uri>,
+    current: () => boolean = () => true,
   ): Promise<void> {
     // The name and full path ride on every reply, errors included, so the menu's
     // Copy as > File Name and Full Path still work for a file that failed to load.
@@ -137,6 +198,9 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
     const path = uri.fsPath;
     try {
       const model = await readModel(uri);
+      if (!current()) {
+        return;
+      }
       if ('error' in model) {
         void webview.postMessage({
           type: 'error',
@@ -150,8 +214,12 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
       // The folder listing is a convenience for the Compare with menu; a folder
       // that cannot be listed (a virtual file system, a permission) just means
       // an empty menu with Browse in it.
+      const found = await findSiblings(uri).catch(() => []);
+      if (!current()) {
+        return;
+      }
       siblings.clear();
-      for (const [label, sibling] of await findSiblings(uri).catch(() => [])) {
+      for (const [label, sibling] of found) {
         siblings.set(label, sibling);
       }
       const cfg = vscode.workspace.getConfiguration('markcopy', uri);
@@ -170,6 +238,9 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
         siblings: [...siblings.keys()],
       });
     } catch (err) {
+      if (!current()) {
+        return;
+      }
       // Into the viewport as well as the toast: a blank 3D canvas with the
       // explanation in a notification that has already faded is how someone
       // concludes the preview is broken rather than the file.
@@ -186,7 +257,12 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
   // The second model of a comparison. It goes through exactly the checks the
   // first one did; a refusal is a toast, since the first model is still on
   // screen and should stay there.
-  private async sendCompare(webview: vscode.Webview, uri: vscode.Uri, name: string): Promise<void> {
+  private async sendCompare(
+    webview: vscode.Webview,
+    uri: vscode.Uri,
+    name: string,
+    current: () => boolean = () => true,
+  ): Promise<void> {
     if (modelFormat(uri) === 'gcode') {
       // Toolpaths have no model to lay over another; say so without reading it.
       void webview.postMessage({
@@ -197,6 +273,9 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
     }
     try {
       const model = await readModel(uri);
+      if (!current()) {
+        return;
+      }
       if ('error' in model) {
         void webview.postMessage({ type: 'toast', message: model.error });
         return;
@@ -209,6 +288,9 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
         ...model.materials,
       });
     } catch (err) {
+      if (!current()) {
+        return;
+      }
       void webview.postMessage({
         type: 'toast',
         message: `Could not read ${name} (${String(err)}).`,
@@ -216,7 +298,11 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
     }
   }
 
-  private async browseCompare(webview: vscode.Webview, uri: vscode.Uri): Promise<void> {
+  private async browseCompare(
+    webview: vscode.Webview,
+    uri: vscode.Uri,
+    current: () => boolean,
+  ): Promise<void> {
     const picked = await vscode.window.showOpenDialog({
       canSelectMany: false,
       defaultUri: vscode.Uri.joinPath(uri, '..'),
@@ -224,8 +310,14 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
       openLabel: 'Compare',
       title: `Compare ${basename(uri)} with`,
     });
+    // A refresh during the dialog replaced this model: read nothing for it.
+    if (!current()) {
+      return;
+    }
     if (picked?.[0]) {
-      await this.sendCompare(webview, picked[0], basename(picked[0]));
+      // Taken when Browse was asked for: a load that began during the dialog may
+      // have posted an error, which this model must not draw over.
+      await this.sendCompare(webview, picked[0], basename(picked[0]), current);
     }
   }
 
@@ -503,10 +595,9 @@ async function readModel(uri: vscode.Uri): Promise<ReadModel> {
   // happened five times over by then, in the extension host, where it
   // takes the whole window down rather than one preview.
   const stat = await vscode.workspace.fs.stat(uri);
-  if (stat.size > MAX_STL_BYTES) {
-    return {
-      error: `${name} is ${mib(stat.size)}, above MarkCopy's ${mib(MAX_STL_BYTES)} limit for ${label} previews.`,
-    };
+  const tooBig = modelSizeProblem(name, stat.size, label);
+  if (tooBig !== undefined) {
+    return { error: tooBig };
   }
 
   const bytes = await vscode.workspace.fs.readFile(uri);
@@ -562,6 +653,19 @@ async function readModel(uri: vscode.Uri): Promise<ReadModel> {
     // string end to end. toBytes() in src/webview/stlInfo.ts decodes it.
     bytes: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64'),
   };
+}
+
+/**
+ * What the preview says of a model too big for it to read, or undefined for one
+ * it will read. `label` is the format's name as the message gives it ("GLB").
+ *
+ * Exported for the Blender file page, which asks before it puts a new export in
+ * the place of the one a tab is showing.
+ */
+export function modelSizeProblem(name: string, size: number, label: string): string | undefined {
+  return size > MAX_STL_BYTES
+    ? `${name} is ${mib(size)}, above MarkCopy's ${mib(MAX_STL_BYTES)} limit for ${label} previews.`
+    : undefined;
 }
 
 // A name safe to put in a message: no controls, no more than 60 characters.
@@ -639,9 +743,15 @@ async function findSiblings(uri: vscode.Uri): Promise<Array<[string, vscode.Uri]
     } catch {
       return; // No such folder, which is the usual case for versions/.
     }
+    // Only in a folder MarkCopy exports into: a reader's own file with such a
+    // name, anywhere else, is a model like any other.
+    const exporting = folder.scheme === 'file' && isExportFolder(folder.fsPath);
     for (const [entry, type] of entries.slice(0, MAX_SIBLING_ENTRIES)) {
       const isFile = (type & vscode.FileType.File) !== 0;
-      if (isFile && isModelFile(entry) && !(prefix === '' && entry === own)) {
+      // Not a file MarkCopy is still exporting to (src/blendExport.ts): it is
+      // not a model yet, and its name is gone the moment it is one.
+      const staged = exporting && isIncomingExport(entry);
+      if (isFile && !staged && isModelFile(entry) && !(prefix === '' && entry === own)) {
         found.set(prefix + entry, vscode.Uri.joinPath(folder, entry));
       }
     }

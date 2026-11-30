@@ -43,7 +43,7 @@ import { htmlToPptx, reportSummary as pptxReportSummary, type PptxReport } from 
 import { XlsxEditorProvider } from './xlsxEditor';
 import { PptxEditorProvider } from './pptxEditor';
 import { DocxEditorProvider } from './docxEditor';
-import { BlendEditorProvider } from './blendEditor';
+import { BlendEditorProvider, deleteBlenderExports } from './blendEditor';
 import { ExeEditorProvider } from './exeEditor';
 import { readFileInfo } from './fileInfoEditor';
 import { KeyFileEditorProvider } from './keyFileEditor';
@@ -137,6 +137,12 @@ export function activate(context: vscode.ExtensionContext): void {
   // Same story for LaTeX build directories, which are larger and more numerous.
   void sweepTexRoot();
 
+  const blendProvider = new BlendEditorProvider(
+    context,
+    (docUri, bodyHtml) => void exportPdf(context, docUri, bodyHtml),
+    (docUri, bodyXhtml) => void exportDocx(docUri, bodyXhtml),
+    (docUri, bodyXhtml) => void exportPptx(docUri, bodyXhtml),
+  );
   context.subscriptions.push(
     // PDF files open in the MarkCopy PDF preview (a read-only custom editor).
     vscode.window.registerCustomEditorProvider(
@@ -231,19 +237,12 @@ export function activate(context: vscode.ExtensionContext): void {
     // Blender files open as a page of what they hold (a read-only custom
     // editor). Read as bytes, never run: a .blend can carry scripts, and none
     // of them is loaded.
-    vscode.window.registerCustomEditorProvider(
-      BlendEditorProvider.viewType,
-      new BlendEditorProvider(
-        context,
-        (docUri, bodyHtml) => void exportPdf(context, docUri, bodyHtml),
-        (docUri, bodyXhtml) => void exportDocx(docUri, bodyXhtml),
-        (docUri, bodyXhtml) => void exportPptx(docUri, bodyXhtml),
-      ),
-      {
-        supportsMultipleEditorsPerDocument: false,
-        webviewOptions: { retainContextWhenHidden: true },
-      },
-    ),
+    vscode.window.registerCustomEditorProvider(BlendEditorProvider.viewType, blendProvider, {
+      supportsMultipleEditorsPerDocument: false,
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
+    // Stops an export in flight and deletes the models it left when the extension deactivates.
+    blendProvider,
 
     // Key and signature text files (.pem, .key, .asc) are offered the same
     // page through Reopen Editor With, and still open as text by default.
@@ -473,6 +472,12 @@ export function activate(context: vscode.ExtensionContext): void {
         ? vscode.commands.executeCommand('vscode.openWith', target, PackageEditorProvider.viewType)
         : undefined;
     }),
+
+    // Exported Blender models are never deleted automatically; this is how a
+    // reader reclaims the space.
+    vscode.commands.registerCommand('markcopy.deleteBlenderExports', () =>
+      deleteBlenderExports(blendProvider),
+    ),
 
     vscode.commands.registerCommand('markcopy.openSettings', () => {
       vscode.commands.executeCommand('workbench.action.openSettings', '@ext:OwenPKent.markcopy');

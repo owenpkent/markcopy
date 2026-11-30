@@ -80,6 +80,7 @@ const TYPES = {
     'openLink',
     'selectSheet',
     'readFile',
+    'viewIn3d',
   ],
   pdf: [
     'ready',
