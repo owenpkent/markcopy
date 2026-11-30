@@ -1,11 +1,12 @@
 import { EventEmitter } from 'node:events';
 import type * as FsPromises from 'node:fs/promises';
 import { spawn } from 'node:child_process';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   mkdir,
   mkdtemp,
   link,
+  open,
   readdir,
   readFile,
   rename,
@@ -15,6 +16,7 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
+import { constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
@@ -535,7 +537,17 @@ describe('exportFileName', () => {
 });
 
 const RECORD = '.markcopy-export.json';
-const SOURCE = resolve(tmpdir(), 'proj', 'a.blend');
+// Where the .blend sources live: made once per file, so no path here is built
+// from the shared temp folder itself.
+let sources = '';
+let SOURCE = '';
+beforeAll(async () => {
+  sources = await mkdtemp(join(tmpdir(), 'markcopy-blendsrc-'));
+  SOURCE = join(sources, 'proj', 'a.blend');
+});
+afterAll(async () => {
+  await rm(sources, { recursive: true, force: true });
+});
 const SCOPE = '0123456789abcdef01234567';
 const OTHER_SCOPE = 'fedcba9876543210fedcba98';
 
@@ -588,7 +600,7 @@ describe('export folder', () => {
     it('gives the same name for the same path and another for another', () => {
       expect(exportFolderName(SOURCE, SCOPE)).toBe(exportFolderName(SOURCE, SCOPE));
       expect(exportFolderName(SOURCE, SCOPE)).not.toBe(
-        exportFolderName(resolve(tmpdir(), 'proj', 'b.blend'), SCOPE),
+        exportFolderName(join(sources, 'proj', 'b.blend'), SCOPE),
       );
     });
 
@@ -638,14 +650,21 @@ describe('export folder', () => {
     it('gives the same model and another incoming file the second time, and leaves the record alone', async () => {
       const first = await prepareExport(SOURCE, SCOPE, root);
       const record = join(dirname(first.model), RECORD);
-      const before = await readFile(record, 'utf8');
-      const modified = (await stat(record)).mtimeMs;
+      // One handle for the text and the time, so what is checked is what is read.
+      const snapshot = async (): Promise<{ text: string; modified: number }> => {
+        const handle = await open(record, 'r');
+        try {
+          return { text: await handle.readFile('utf8'), modified: (await handle.stat()).mtimeMs };
+        } finally {
+          await handle.close();
+        }
+      };
+      const before = await snapshot();
 
       const second = await prepareExport(SOURCE, SCOPE, root);
       expect(second.model).toBe(first.model);
       expect(second.incoming).not.toBe(first.incoming);
-      expect(await readFile(record, 'utf8')).toBe(before);
-      expect((await stat(record)).mtimeMs).toBe(modified);
+      expect(await snapshot()).toEqual(before);
       expect(await readdir(root)).toEqual([SCOPE]);
     });
 
@@ -699,7 +718,7 @@ describe('export folder', () => {
     });
 
     it('leaves a path too long for the record out of it', async () => {
-      const long = resolve(tmpdir(), 'proj', `${'n'.repeat(17_000)}.blend`);
+      const long = join(sources, 'proj', `${'n'.repeat(17_000)}.blend`);
       const pending = await prepareExport(long, SCOPE, root);
       expect(JSON.parse(await readFile(join(dirname(pending.model), RECORD), 'utf8'))).toEqual({
         file: exportFileName(basename(long)),
@@ -821,9 +840,10 @@ describe('export folder', () => {
         const stray = {
           incoming: join(other, 'x', '.incoming-ab.glb'),
           model: join(other, 'x', 'a.glb'),
+          base: 'a.glb',
         };
         await expect(acceptExport(stray, root)).rejects.toThrow(notHere);
-        const moved = { incoming: pending.incoming, model: join(other, 'a.glb') };
+        const moved = { incoming: pending.incoming, model: join(other, 'a.glb'), base: 'a.glb' };
         await expect(acceptExport(moved, root)).rejects.toThrow(notHere);
       } finally {
         await rm(other, { recursive: true, force: true });
@@ -1001,9 +1021,15 @@ describe('export folder', () => {
       const picture = join(folder, 'a-view.png');
       await writeFile(picture, 'PNG');
 
-      await discardExport({ incoming: outside, model: join(dirname(outside), 'a.glb') }, root);
-      await discardExport({ incoming: picture, model: pending.model }, root);
-      await discardExport({ incoming: pending.model, model: pending.model }, root);
+      await discardExport(
+        { incoming: outside, model: join(dirname(outside), 'a.glb'), base: 'a.glb' },
+        root,
+      );
+      await discardExport({ incoming: picture, model: pending.model, base: pending.base }, root);
+      await discardExport(
+        { incoming: pending.model, model: pending.model, base: pending.base },
+        root,
+      );
 
       expect(await readFile(outside, 'utf8')).toBe('keep me');
       expect(await readFile(picture, 'utf8')).toBe('PNG');
@@ -1046,7 +1072,7 @@ describe('export folder', () => {
         const raised = root[0].toUpperCase() + root.slice(1);
 
         await acceptExport(
-          { incoming: lower(pending.incoming), model: lower(pending.model) },
+          { incoming: lower(pending.incoming), model: lower(pending.model), base: pending.base },
           raised,
         );
         expect(await readFile(pending.model, 'utf8')).toBe('glTF');
@@ -1078,7 +1104,7 @@ describe('export folder', () => {
       const pending = await prepareExport(SOURCE, SCOPE, root);
       await writeFile(pending.model, 'glTF');
       const record = join(dirname(pending.model), RECORD);
-      const elsewhere = resolve(tmpdir(), 'elsewhere', 'a.blend');
+      const elsewhere = join(sources, 'elsewhere', 'a.blend');
       await writeFile(record, JSON.stringify({ file: 'a.glb', source: elsewhere, scope: SCOPE }));
       expect(await exportSource(pending.model, root)).toBeUndefined();
       // The scope has to be the one the folder is named for as well.
@@ -1122,7 +1148,7 @@ describe('deleteExports', () => {
     await rm(outside, { recursive: true, force: true });
   });
 
-  const newSource = (): string => resolve(tmpdir(), `proj${++sourceCount}`, 'a.blend');
+  const newSource = (): string => join(sources, `proj${++sourceCount}`, 'a.blend');
   const scopeDir = (scope: string = SCOPE): string => join(root, scope);
   /** A real export, made the way the provider makes one, with `size` bytes of model. */
   async function exported(
@@ -1551,5 +1577,116 @@ describe('deleteExports', () => {
       expect(await exportSource(next, root)).toBe(source);
       expect(await deleteExports(root)).toMatchObject({ deleted: 1, unrecorded: 0 });
     });
+
+    it('names every file it publishes to in the record, so a later failure leaves the last one findable', async () => {
+      const source = newSource();
+      const first = await prepareExport(source, SCOPE, root);
+      await writeFile(first.incoming, 'old');
+      await acceptExport(first, root);
+      await deleteExports(root);
+      await writeFile(first.model, 'mine');
+      const pending = await prepareExport(source, SCOPE, root);
+      await writeFile(pending.incoming, 'new');
+      const folder = dirname(pending.model);
+      const second = first.model.replace(/\.glb$/, '-2.glb');
+      const third = first.model.replace(/\.glb$/, '-3.glb');
+      const named = async (): Promise<string> =>
+        JSON.parse(await readFile(join(folder, RECORD), 'utf8')).file;
+      const real = await vi.importActual<typeof FsPromises>('node:fs/promises');
+      const seen: string[] = [];
+      vi.mocked(link)
+        .mockImplementationOnce(async () => {
+          seen.push(await named());
+          // The name just chosen is taken while the link is made.
+          await writeFile(second, 'taken meanwhile');
+          throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' });
+        })
+        .mockImplementationOnce(async (from, to) => {
+          seen.push(await named());
+          return real.link(from, to);
+        });
+
+      // Record writes: -2 (1), -3 (2), then the fingerprint (3), which fails.
+      await failRecordWrite(3);
+      let out: string;
+      try {
+        out = await acceptExport(pending, root);
+      } finally {
+        await restoreRename();
+      }
+      expect(out).toBe(third);
+      expect(seen).toEqual([basename(second), basename(third)]);
+      expect(await named()).toBe(basename(third));
+      expect(await exportSource(third, root)).toBe(source);
+    });
+
+    it('restores the record as it was when every publish fails', async () => {
+      const source = newSource();
+      const first = await prepareExport(source, SCOPE, root);
+      await writeFile(first.incoming, 'old');
+      await acceptExport(first, root);
+      await deleteExports(root);
+      await writeFile(first.model, 'mine');
+      const pending = await prepareExport(source, SCOPE, root);
+      await writeFile(pending.incoming, 'new');
+      const recordPath = join(dirname(pending.model), RECORD);
+      const before = await readFile(recordPath, 'utf8');
+      vi.mocked(link).mockRejectedValue(Object.assign(new Error('x'), { code: 'EBUSY' }));
+      try {
+        await expect(acceptExport(pending, root)).rejects.toThrow('could not be put in place');
+      } finally {
+        vi.mocked(link)
+          .mockReset()
+          .mockImplementation((await vi.importActual<typeof FsPromises>('node:fs/promises')).link);
+      }
+      expect(await readFile(recordPath, 'utf8')).toBe(before);
+    });
+
+    it('keeps a number that is part of the source name when a name is taken', async () => {
+      const source = join(sources, 'pumps', 'pump-2025.blend');
+      const first = await prepareExport(source, SCOPE, root);
+      expect(basename(first.model)).toBe('pump-2025.glb');
+      await writeFile(first.incoming, 'old');
+      await acceptExport(first, root);
+      await deleteExports(root);
+      await writeFile(first.model, 'mine');
+      const pending = await prepareExport(source, SCOPE, root);
+      await writeFile(pending.incoming, 'new');
+      const second = await acceptExport(pending, root);
+      expect(basename(second)).toBe('pump-2025-2.glb');
+
+      // The record now names the -2 file, which is taken with no fingerprint to prove it ours.
+      const again = await prepareExport(source, SCOPE, root);
+      expect(basename(again.model)).toBe('pump-2025-2.glb');
+      await writeFile(again.incoming, 'again');
+      await writeFile(second, 'reader replaced it');
+      expect(basename(await acceptExport(again, root))).toBe('pump-2025-3.glb');
+    });
+  });
+
+  describe('the export record read', () => {
+    it('refuses a record larger than the limit, however large it looked before', async () => {
+      const pending = await prepareExport(newSource(), SCOPE, root);
+      await writeFile(pending.incoming, 'x');
+      const recordPath = join(dirname(pending.model), RECORD);
+      const text = await readFile(recordPath, 'utf8');
+      // The record grows after it was made, past what is read.
+      await writeFile(recordPath, text + ' '.repeat(20_000));
+      expect(await exportSource(pending.model, root)).toBeUndefined();
+      await expect(acceptExport(pending, root)).rejects.toThrow('could not be recorded');
+      await expect(stat(pending.model)).rejects.toThrow();
+    });
+
+    it.skipIf(constants.O_NOFOLLOW === undefined)(
+      'refuses a record that is a symlink',
+      async () => {
+        const pending = await prepareExport(newSource(), SCOPE, root);
+        const recordPath = join(dirname(pending.model), RECORD);
+        const real = join(dirname(pending.model), 'real-record.json');
+        await rename(recordPath, real);
+        await symlink(real, recordPath, 'file');
+        expect(await exportSource(pending.model, root)).toBeUndefined();
+      },
+    );
   });
 });

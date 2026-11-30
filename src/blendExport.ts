@@ -16,8 +16,8 @@
 // Nothing here imports `vscode`, so it is all unit-testable.
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { readdirSync } from 'node:fs';
-import { link, readdir, readFile, rename, rm, stat, lstat, writeFile } from 'node:fs/promises';
+import { constants, readdirSync } from 'node:fs';
+import { link, open, readdir, rename, rm, stat, lstat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, posix, resolve, win32 } from 'node:path';
 import { clip, printable } from './binary/text';
@@ -616,6 +616,36 @@ function parsePrint(value: { size?: unknown; mtimeMs?: unknown; ino?: unknown })
 }
 
 /**
+ * The text of the regular file at `path`, read through one handle so the file
+ * checked is the file read. A symlink is refused where O_NOFOLLOW exists, and
+ * more than `max` bytes is refused however large the file was when last seen.
+ */
+async function readBoundedFile(path: string, max: number): Promise<string> {
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size > max) {
+      throw new Error('The file is not one MarkCopy can use.');
+    }
+    const buffer = Buffer.alloc(max + 1);
+    let length = 0;
+    while (length <= max) {
+      const { bytesRead } = await handle.read(buffer, length, max + 1 - length, null);
+      if (bytesRead === 0) {
+        break;
+      }
+      length += bytesRead;
+    }
+    if (length > max) {
+      throw new Error('The file is larger than MarkCopy will read.');
+    }
+    return buffer.toString('utf8', 0, length);
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
  * The record in `folder`, or undefined when there is none that can be trusted.
  *
  * Whatever it says is held to what `prepareExport` could have written: a bare
@@ -625,11 +655,7 @@ function parsePrint(value: { size?: unknown; mtimeMs?: unknown; ino?: unknown })
 async function readRecord(folder: string): Promise<ExportRecord | undefined> {
   try {
     const path = join(folder, RECORD_NAME);
-    const info = await lstat(path);
-    if (!info.isFile() || info.size > RECORD_MAX_BYTES) {
-      return undefined;
-    }
-    const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
+    const parsed: unknown = JSON.parse(await readBoundedFile(path, RECORD_MAX_BYTES));
     if (typeof parsed !== 'object' || parsed === null) {
       return undefined;
     }
@@ -672,6 +698,8 @@ export interface PendingExport {
   incoming: string;
   /** The model's fixed path, which `acceptExport` moves the finished file to. */
   model: string;
+  /** The source's own export file name (`pump.glb`), which fallback names `pump-2.glb` are made from. */
+  base: string;
 }
 
 /**
@@ -717,6 +745,7 @@ export async function prepareExport(
   return {
     incoming: join(folder, `.incoming-${randomBytes(8).toString('hex')}.glb`),
     model: join(folder, record.file),
+    base: exportFileName(basename(source)),
   };
 }
 
@@ -726,7 +755,11 @@ function isPending(pending: PendingExport, root: string): boolean {
   return (
     folder !== undefined &&
     INCOMING.test(basename(pending.incoming)) &&
-    samePath(dirname(pending.model), folder)
+    samePath(dirname(pending.model), folder) &&
+    typeof pending.base === 'string' &&
+    pending.base === basename(pending.base) &&
+    pending.base === win32.basename(pending.base) &&
+    /\.glb$/i.test(pending.base)
   );
 }
 
@@ -758,7 +791,7 @@ interface PublishTarget {
  * fingerprint matches); otherwise the first free `<stem>-N.glb` beside it, so
  * a file the reader put at a former export path is never overwritten.
  */
-async function publishTarget(folder: string, model: string): Promise<PublishTarget> {
+async function publishTarget(folder: string, model: string, base: string): Promise<PublishTarget> {
   let info;
   try {
     info = await lstat(model);
@@ -778,11 +811,9 @@ async function publishTarget(folder: string, model: string): Promise<PublishTarg
   ) {
     return { path: model, replace: true };
   }
-  // From the base name, so a model at `gush-2.glb` is followed by `gush-3.glb`,
-  // not `gush-2-2.glb`.
-  const stem = basename(model)
-    .replace(/\.glb$/i, '')
-    .replace(/-\d+$/, '');
+  // From the source's own export name, so a model at `gush-2.glb` is followed
+  // by `gush-3.glb`, and `pump-2025.glb` by `pump-2025-2.glb`.
+  const stem = base.replace(/\.glb$/i, '');
   for (let n = 2; n < 2 + MODEL_NAME_ATTEMPTS; n++) {
     const candidate = join(folder, `${stem}-${n}.glb`);
     if (await isFree(candidate)) {
@@ -838,6 +869,8 @@ export async function acceptExport(
   }
   // The record as this export found it, for putting back if it fails.
   let original: string | undefined;
+  // The file name the record names now, so every publish to a new name points it there.
+  let named: string | undefined;
   try {
     for (let attempt = 0; ; attempt++) {
       if (signal?.aborted) {
@@ -846,14 +879,18 @@ export async function acceptExport(
       let target: string | undefined;
       let recording = false;
       try {
-        const chosen = await publishTarget(folder, pending.model);
+        const chosen = await publishTarget(folder, pending.model, pending.base);
         target = chosen.path;
         // Replacing its own model, the record already names the file, and its
         // fingerprint is what proves the file is ours on a retry: leave it.
         recording = !chosen.replace;
         try {
           if (!chosen.replace) {
-            original ??= await pointRecord(folder, target);
+            if (named !== basename(target)) {
+              const before = await pointRecord(folder, target);
+              original ??= before;
+              named = basename(target);
+            }
           }
         } catch (error) {
           const why = error instanceof Error ? error.message : String(error);
@@ -942,11 +979,9 @@ async function pointRecord(
   fingerprint = false,
 ): Promise<string | undefined> {
   const recordPath = join(folder, RECORD_NAME);
-  const old = await lstat(recordPath);
-  if (!old.isFile() || old.size > RECORD_MAX_BYTES) {
-    throw new Error('The export record is not a file MarkCopy can use.');
-  }
-  const text = await readFile(recordPath, 'utf8');
+  const text = await readBoundedFile(recordPath, RECORD_MAX_BYTES).catch((error: unknown) => {
+    throw new Error('The export record is not a file MarkCopy can use.', { cause: error });
+  });
   const parsed: unknown = JSON.parse(text);
   if (typeof parsed !== 'object' || parsed === null) {
     throw new Error('The export record is not readable.');

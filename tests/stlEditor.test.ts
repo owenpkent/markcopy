@@ -5,7 +5,7 @@
 // for resolveCustomEditor to run, as in tests/videoEditor.test.ts.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 
 // Where a test's exports live: the real export code, in a folder of the test's own.
@@ -250,7 +250,7 @@ describe('the Compare with list', () => {
 
   it('leaves out a file an export is still being written to, in an export folder', async () => {
     const pending = await prepareExport(
-      resolve(tmpdir(), 'blend-src-dir', 'cmp.blend'),
+      join(exportsParent, 'blend-src-dir', 'cmp.blend'),
       '0123456789abcdef01234567',
       exportsRoot.path,
     );
@@ -679,7 +679,7 @@ describe('StlEditorProvider', () => {
 
   it('offers a place beside the .blend for a model exported from one, from the record on disk', async () => {
     showSaveDialog.mockResolvedValue(undefined);
-    const blend = resolve(tmpdir(), 'blend-src-dir', 'part.blend');
+    const blend = join(exportsParent, 'blend-src-dir', 'part.blend');
     const pending = await prepareExport(blend, '0123456789abcdef01234567', exportsRoot.path);
     writeFileSync(pending.incoming, 'glTF');
     await acceptExport(pending, exportsRoot.path);
