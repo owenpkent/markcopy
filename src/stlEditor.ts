@@ -129,7 +129,7 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
           break;
         }
         case 'compareBrowse':
-          await this.browseCompare(webview, document.uri, startedAt);
+          await this.browseCompare(webview, document.uri, startedAt());
           break;
         case 'revealInOS':
           revealInOs(document.uri);
@@ -301,7 +301,7 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
   private async browseCompare(
     webview: vscode.Webview,
     uri: vscode.Uri,
-    startedAt: () => () => boolean,
+    current: () => boolean,
   ): Promise<void> {
     const picked = await vscode.window.showOpenDialog({
       canSelectMany: false,
@@ -311,8 +311,9 @@ export class StlEditorProvider implements vscode.CustomReadonlyEditorProvider {
       title: `Compare ${basename(uri)} with`,
     });
     if (picked?.[0]) {
-      // Taken once a file is picked: a load during the dialog is not a stale read.
-      await this.sendCompare(webview, picked[0], basename(picked[0]), startedAt());
+      // Taken when Browse was asked for: a load that began during the dialog may
+      // have posted an error, which this model must not draw over.
+      await this.sendCompare(webview, picked[0], basename(picked[0]), current);
     }
   }
 
