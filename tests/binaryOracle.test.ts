@@ -6,12 +6,14 @@ import { describe, expect, it } from 'vitest';
 import { bytesSource } from '../src/binary/reader';
 import { readPe, renderPeHtml } from '../src/pe';
 import { readPackage, renderPackageHtml } from '../src/pkg';
+import { propertySection } from '../src/pkg/model';
 import {
   checkNoSecrets,
   checkPage,
   CostError,
   memoryInUse,
   PageError,
+  shownText,
   startCost,
 } from '../fuzz/targets/binaryOracle';
 import { iconBitmap, buildPe } from './pe/fixture';
@@ -130,41 +132,61 @@ describe('checkNoSecrets', () => {
   const HALF = 'q6urq6urq6';
   const MARKER = 'q6urq6urq6urq6urq6ur';
   const REST = MARKER.slice(HALF.length);
+  /** The LUKS1 master key digest, which luks1() fills with the marker byte. */
+  const digest = (file: Uint8Array) => Buffer.from(file.subarray(112, 132)).toString('base64');
 
-  async function page(file: Uint8Array) {
+  /** The LUKS reader and renderer, or a broken reader that adds the digest to its result. */
+  async function read(file: Uint8Array, leaks = false) {
     const info = await readPackage(bytesSource(file), 'x.luks');
+    if (leaks) {
+      info.sections.push(...propertySection('Key', [['Master key digest', digest(file)]]));
+    }
     const html = renderPackageHtml(info, { fileName: 'x.luks', fileSize: file.length, sha256: '' });
     return { info, html };
   }
 
-  it('passes a field whose halves the reader joined by dropping a control byte', async () => {
-    const file = luks1({ hash: `${HALF}\f${REST}` });
-    const { info, html } = await page(file);
-    expect(html).toContain(MARKER);
-    expect(() => checkNoSecrets('x', info.format, html, file, info)).not.toThrow();
+  /** The check as the pkg target runs it, rereading with the same reader. */
+  async function check(file: Uint8Array, options: { leaks?: boolean; planted?: string } = {}) {
+    const { info, html } = await read(file, options.leaks);
+    const reread = async (other: Uint8Array) => {
+      const again = await read(other, options.leaks);
+      return shownText(again.html, again.info);
+    };
+    const shown = options.planted === undefined ? html : `${html}<td>${options.planted}</td>`;
+    return checkNoSecrets('x', info.format, shown, file, info, reread);
+  }
+
+  it('passes fields whose halves the reader joined by dropping a control byte', async () => {
+    const hash = luks1({ hash: `${HALF}\f${REST}` });
+    expect((await read(hash)).html).toContain(MARKER);
+    await expect(check(hash)).resolves.toBeUndefined();
+    // The cipher name is shown joined to the mode ("...-xts-plain64"), so no field is the file's text.
+    const cipher = luks1({ cipher: `${HALF}\f${REST}` });
+    expect((await read(cipher)).html).toContain(MARKER);
+    await expect(check(cipher)).resolves.toBeUndefined();
   });
 
-  it('fails a marker the page shows when the field it came from stopped at a NUL', async () => {
-    // The hash name ends at the NUL, so the second half is never part of the field. Joining the
-    // file's text across that NUL would excuse a marker that only a leak could have put there.
-    const file = luks1({ hash: `${HALF}\0${REST}` });
-    const { info, html } = await page(file);
-    expect(html).not.toContain(MARKER);
-    expect(() => checkNoSecrets('x', info.format, html, file, info)).not.toThrow();
-    expect(() => checkNoSecrets('x', info.format, `${html}<td>${MARKER}</td>`, file, info)).toThrow(
-      PageError,
-    );
-  });
-
-  it('fails a planted salt shown as hex or base64', async () => {
-    const file = luks1();
-    const { info, html } = await page(file);
-    expect(() => checkNoSecrets('x', info.format, html, file, info)).not.toThrow();
-    for (const leak of ['ABABABABABABABABABABABAB', MARKER]) {
-      expect(() => checkNoSecrets('x', info.format, `${html}<td>${leak}</td>`, file, info)).toThrow(
-        PageError,
-      );
+  it('fails a reader that puts the key digest in its result', async () => {
+    // The NUL ends the hash name, so its halves are never one field; a check that joins the file's
+    // text across it would take the digest's marker for the file's own.
+    for (const file of [luks1(), luks1({ hash: `${HALF}\0${REST}` })]) {
+      await expect(check(file)).resolves.toBeUndefined();
+      expect((await read(file, true)).html).toContain(digest(file));
+      await expect(check(file, { leaks: true })).rejects.toThrow(PageError);
     }
+  });
+
+  it('fails a marker planted in the page as hex or base64', async () => {
+    const file = luks1({ hash: `${HALF}\0${REST}` });
+    for (const planted of ['ABABABABABABABABABABABAB', MARKER]) {
+      await expect(check(file, { planted })).rejects.toThrow(PageError);
+    }
+  });
+
+  it('fails a marker the file does not hold as shown when it cannot reread', async () => {
+    const file = luks1({ hash: `${HALF}\f${REST}` });
+    const { info, html } = await read(file);
+    await expect(checkNoSecrets('x', info.format, html, file, info)).rejects.toThrow(PageError);
   });
 });
 

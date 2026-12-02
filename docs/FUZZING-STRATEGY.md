@@ -360,14 +360,15 @@ cipher and KDF IDs and OpenPGP key IDs are public identifiers the readers print 
 from the page first. The check was run against a planted leak, and found two false alarms on the way (a mutated 7z coder
 ID and an Alpine digest of `abab...`), both now excluded. The nightly run of 2026-12-02 found two more, in `pkg` and
 `pkg-luks`: an age plugin stanza type and a LUKS1 hash-spec field held base64 marker text split by control bytes, which
-the readers drop before showing a field, so the page joined the pieces into a run the raw file never held. Such a marker
-is now excused only when one word of one field the reader returned holds it (words split at spaces and the cut-off mark)
-and that word is the file's text with its control characters dropped (`printable`, over latin1, windows-1252 and
-UTF-16). A word cannot run past its field's end, so a marker whose halves sit on both sides of a field's NUL terminator
-still fails: `tests/binaryOracle.test.ts` plants one in a LUKS1 hash field as a positive control, which a whole-file
-comparison missed. The file is searched only when the page shows a marker, so a clean page costs what it did before
-(200 checks of `luks-luks1-slots.seed`, median of five batches: 25.3 ms before, 23.5 ms after, on one Windows machine).
-Both inputs are kept as seeds (`age-stanza-type-split-marker.seed`, `luks-luks1-hash-spec-split-marker.seed`), named so
+the readers drop before showing a field, so the page joined the pieces into a run the raw file never held. Rules about
+which text a field could show missed leaks in review (text joined across a field's NUL terminator excused a digest a
+broken reader added), so the check is now differential: when the page shows a marker the file does not hold as shown,
+the file is read and rendered again with every `0xab` byte changed to `0xcd`. A marker that is still shown was made from
+the file's text; one that went away came from the marker bytes, and fails. `tests/binaryOracle.test.ts` covers both
+false alarms (a control byte in the LUKS1 hash name, and in the cipher name the page joins to the mode) and three
+positive controls: a reader that adds the master key digest to its result, on a plain fixture and on one whose hash
+name has the marker's halves around a NUL, and a marker planted in the page as hex or base64. The second read happens
+only for a page that shows a marker the file does not hold, which a clean page never does. Both inputs are kept as seeds (`age-stanza-type-split-marker.seed`, `luks-luks1-hash-spec-split-marker.seed`), named so
 that `pkg-age` and `pkg-luks` take them too. It cannot see a leak in a text format whose input holds the
 same text (a PEM's base64), so for those it only covers the hex form.
 

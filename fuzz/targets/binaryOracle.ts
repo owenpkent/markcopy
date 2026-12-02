@@ -20,8 +20,6 @@
 // The limits are far above what any input the fuzzer can produce should need
 // (a real 900 MB installer reads in 25 ms), so a slow CI machine does not trip
 // them.
-import { printable } from '../../src/binary/text';
-
 export const MAX_MILLISECONDS = 3000;
 export const MAX_HTML_CHARS = 4 * 1024 * 1024;
 export const MAX_HEAP_GROWTH = 256 * 1024 * 1024;
@@ -128,35 +126,6 @@ function fileHolds(input: Uint8Array, text: string): boolean {
   return bytes.includes(text, 0, 'latin1') || bytes.includes(text, 0, 'utf16le');
 }
 
-const ELLIPSIS = String.fromCharCode(0x2026);
-
-/**
- * Whether a word of one field the reader returned shows `form` and is the file's own text with its
- * control characters dropped, as the readers drop them before showing a field (src/binary/text.ts).
- * A field holding "q6urq6", a control byte and "urq6" is shown as one run the raw bytes never hold.
- * A word is a field's text between spaces and a cut-off mark ("Plugin: name..."), so it never runs
- * past the field's own end (a NUL, a line break): text the reader stopped before does not count.
- * `hex` compares without case.
- */
-function fieldFromFile(input: Uint8Array, fields: string[], form: string, hex: boolean): boolean {
-  const fold = (text: string): string => (hex ? text.toLowerCase() : text);
-  const showing = fields
-    .flatMap((field) => field.split(ELLIPSIS).flatMap((part) => part.split(/\s+/)))
-    .map(fold)
-    .filter((word) => word.includes(form));
-  if (showing.length === 0) {
-    return false;
-  }
-  const bytes = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
-  // TextDecoder's 'latin1' is windows-1252 (0x86 is a dagger), which some readers use.
-  const cleaned = [
-    bytes.toString('latin1'),
-    new TextDecoder('latin1').decode(bytes),
-    bytes.toString('utf16le'),
-  ].map((text) => fold(printable(text)));
-  return showing.some((word) => cleaned.some((text) => text.includes(word)));
-}
-
 /**
  * Every string value (never a key) in what a reader returned. The page shows
  * decoded and cleaned text (a decompressed .PKGINFO, a version string with its
@@ -165,11 +134,6 @@ function fieldFromFile(input: Uint8Array, fields: string[], form: string, hex: b
  * only in the page was made by the renderer.
  */
 export function decodedStrings(value: unknown): string {
-  return stringValues(value).join('\n');
-}
-
-/** The string values in what a reader returned, one entry per field. */
-function stringValues(value: unknown): string[] {
   const out: string[] = [];
   const seen = new Set<object>();
   const visit = (v: unknown): void => {
@@ -185,7 +149,7 @@ function stringValues(value: unknown): string[] {
     }
   };
   visit(value);
-  return out;
+  return out.join('\n');
 }
 
 /**
@@ -239,42 +203,69 @@ export function checkPage(
 /** The formats that show only what a file states in the clear (src/pkg/labels.ts). */
 const CONTAINER = /7-Zip|RAR|KeePass|LUKS|\bage\b|OpenPGP|PKCS#12|PEM/;
 
+/** What a marker byte becomes when the file is read again (see checkNoSecrets). */
+const SWAPPED_BYTE = 0xcd;
+
 /**
- * Throws a PageError when the page of an encrypted container or key file shows the marker that
- * stands in for a salt, IV or key in the seeds. `format` is the format the reader gave the file.
+ * Rejects with a PageError when the page of an encrypted container or key file shows the marker
+ * that stands in for a salt, IV or key in the seeds. `format` is the format the reader gave the
+ * file. `reread` reads and renders another file the same way and returns its shownText; without
+ * it, any marker the file does not hold as shown is a finding.
  */
-export function checkNoSecrets(
+export async function checkNoSecrets(
   label: string,
   format: string,
   html: string,
   input: Uint8Array,
   decoded: unknown = undefined,
-): void {
+  reread?: (input: Uint8Array) => Promise<string>,
+): Promise<void> {
   if (!CONTAINER.test(format)) {
     return;
   }
-  if (holdsSecretRun(input)) {
-    const fields = stringValues(decoded);
-    // A method ID (7z), a cipher or KDF ID (KeePass) and a key ID (OpenPGP) are public identifiers the
-    // readers print as hex on purpose, and a mutated file can put the marker in one of those fields.
-    const shown = (html + '\n' + fields.join('\n'))
-      .replace(/<[^>]*>/g, ' ')
-      .replace(/method [0-9a-f]+|\(id [0-9a-f]+\)|key ID 0x[0-9A-Fa-f]+/g, ' ');
-    for (const form of SECRET_FORMS) {
-      const hex = form.startsWith('a');
-      if (!(hex ? shown.toLowerCase() : shown).includes(form)) {
+  if (!holdsSecretRun(input)) {
+    return;
+  }
+  const shown = shownText(html, decoded);
+  let swapped: string | undefined;
+  for (const form of SECRET_FORMS) {
+    const hex = form.startsWith('a');
+    const fold = (text: string): string => (hex ? text.toLowerCase() : text);
+    if (
+      !fold(shown).includes(form) ||
+      fileHolds(input, form) ||
+      fileHolds(input, form.toUpperCase())
+    ) {
+      continue;
+    }
+    // The file does not hold the marker as it is shown, but a reader cleans and joins text (a field
+    // whose control bytes are dropped shows "q6urq6", a control byte and "urq6" as one run). So the
+    // file is read again with every marker byte changed: a marker the page still shows was made from
+    // the file's text, and one that went with the bytes was key material.
+    if (reread !== undefined) {
+      swapped ??= await reread(withoutSecretBytes(input));
+      if (fold(swapped).includes(form)) {
         continue;
       }
-      // The file is searched only once the page shows the marker, which a clean page never does.
-      const fromFile =
-        fileHolds(input, form) ||
-        fileHolds(input, form.toUpperCase()) ||
-        fieldFromFile(input, fields, form, hex);
-      if (!fromFile) {
-        throw new PageError(
-          `${label}: the page shows key-material marker bytes (${hex ? 'hex' : 'base64'})`,
-        );
-      }
     }
+    throw new PageError(
+      `${label}: the page shows key-material marker bytes (${hex ? 'hex' : 'base64'})`,
+    );
   }
+}
+
+/**
+ * A page and its reader's result as the secrets check reads them: tags removed, and the public
+ * identifiers the readers print as hex on purpose (a 7z method ID, a KeePass cipher or KDF ID, an
+ * OpenPGP key ID) removed too, since a mutated file can put the marker in one of those fields.
+ */
+export function shownText(html: string, decoded: unknown): string {
+  return (html + '\n' + decodedStrings(decoded))
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/method [0-9a-f]+|\(id [0-9a-f]+\)|key ID 0x[0-9A-Fa-f]+/g, ' ');
+}
+
+/** `input` with every marker byte changed to another value, which no marker form is made of. */
+function withoutSecretBytes(input: Uint8Array): Uint8Array {
+  return input.map((byte) => (byte === SECRET_BYTE ? SWAPPED_BYTE : byte));
 }
