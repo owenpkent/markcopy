@@ -45,17 +45,36 @@ from 9 and 10 to 11 to fix
 [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249), a
 denial of service through globparts amplification. It is checked by the full
 unit and integration suites and by confirming that `vsce ls` packages the same file
-list, since `vsce` uses `minimatch` to apply `.vscodeignore`. Remove this override
-once those packages depend on `minimatch` 11 themselves.
+list, since `vsce` uses `minimatch` to apply `.vscodeignore`. Its floor is 11.0.10,
+past [GHSA-cf2h-pxjq-68xw](https://github.com/advisories/GHSA-cf2h-pxjq-68xw),
+[GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4) and
+[GHSA-hqmv-qgp3-jx75](https://github.com/advisories/GHSA-hqmv-qgp3-jx75). Remove this
+override once those packages depend on a patched `minimatch` 11 themselves.
 
 The root `package.json` override for `glob` moves the 10 and 13 copies under
 `@vscode/test-cli` (its own, its nested Mocha 11, and `c8` through `test-exclude`)
-to 14.0.3 to fix
+to 14 to fix
 [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4), an
-AbortSignal cancellation bypass. glob 14 requires `minimatch` 11, which the override
+AbortSignal cancellation bypass. Its floor is 14.0.7, past
+[GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c) (`ignore`
+patterns without the brace expansion limit). glob 14 requires `minimatch` 11, which the override
 above already supplies. The integration suite still discovers and runs every test
 file through the CLI. Remove this override when `@vscode/test-cli` resolves a
 patched `glob` on its own.
+
+The root `package.json` override for `tar` moves the copy that `cmake-js` pulls in
+for `@jazzer.js/core` (the fuzzing toolchain) from 7 to 8.0.5. tar 7 has many
+extraction advisories, among them symlink containment bypasses and PAX header
+injection such as [GHSA-mpg7-vg3p-wc3m](https://github.com/advisories/GHSA-mpg7-vg3p-wc3m),
+fixed only in 8.0.0 to 8.0.2. `cmake-js` 8.0.0 declares `tar ^7.5.6`, and its
+Node header download does not work with tar 8: it pipes into `tar.extract()` as a
+stream, which tar 8 replaced with a promise that needs `input` or `file`, so it fails
+with `dest.on is not a function`. Nothing in MarkCopy reaches that code. `cmake-js`
+runs only from `@jazzer.js/fuzzer`'s own `prebuild` script, for a native rebuild of
+the addon; the package has no install script and ships prebuilt addons for Windows
+x64, Linux and macOS (x64 and arm64), which local fuzzing and CI load. A native
+rebuild needs this override removed for that install. tar 8 needs Node 22, the CI
+version. Remove this override when `cmake-js` accepts tar 8.
 
 The `package.json` override for `mermaid` makes it use the project's own `katex`
 (`"$katex"` resolves to the direct dependency's version) instead of a nested copy
