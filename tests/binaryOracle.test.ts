@@ -7,6 +7,7 @@ import { bytesSource } from '../src/binary/reader';
 import { readPe, renderPeHtml } from '../src/pe';
 import { readPackage, renderPackageHtml } from '../src/pkg';
 import {
+  checkNoSecrets,
   checkPage,
   CostError,
   memoryInUse,
@@ -19,6 +20,7 @@ import { buildDeb } from './pkg/debFixture';
 import { buildElf } from './pkg/elfFixture';
 import { buildMsi } from './pkg/msiFixture';
 import { buildRpm } from './pkg/rpmFixture';
+import { luks1 } from './pkg/encryptionFixture';
 
 const none = new Uint8Array(0);
 
@@ -120,6 +122,49 @@ describe('checkPage', () => {
     }
     // A word that merely contains one is not one.
     expect(() => checkPage('x', '<td>NaNo, Infinityx</td>', none)).not.toThrow();
+  });
+});
+
+describe('checkNoSecrets', () => {
+  // The base64 marker the fixtures' 0xab salts and keys become, split in two.
+  const HALF = 'q6urq6urq6';
+  const MARKER = 'q6urq6urq6urq6urq6ur';
+  const REST = MARKER.slice(HALF.length);
+
+  async function page(file: Uint8Array) {
+    const info = await readPackage(bytesSource(file), 'x.luks');
+    const html = renderPackageHtml(info, { fileName: 'x.luks', fileSize: file.length, sha256: '' });
+    return { info, html };
+  }
+
+  it('passes a field whose halves the reader joined by dropping a control byte', async () => {
+    const file = luks1({ hash: `${HALF}\f${REST}` });
+    const { info, html } = await page(file);
+    expect(html).toContain(MARKER);
+    expect(() => checkNoSecrets('x', info.format, html, file, info)).not.toThrow();
+  });
+
+  it('fails a marker the page shows when the field it came from stopped at a NUL', async () => {
+    // The hash name ends at the NUL, so the second half is never part of the field. Joining the
+    // file's text across that NUL would excuse a marker that only a leak could have put there.
+    const file = luks1({ hash: `${HALF}\0${REST}` });
+    const { info, html } = await page(file);
+    expect(html).not.toContain(MARKER);
+    expect(() => checkNoSecrets('x', info.format, html, file, info)).not.toThrow();
+    expect(() => checkNoSecrets('x', info.format, `${html}<td>${MARKER}</td>`, file, info)).toThrow(
+      PageError,
+    );
+  });
+
+  it('fails a planted salt shown as hex or base64', async () => {
+    const file = luks1();
+    const { info, html } = await page(file);
+    expect(() => checkNoSecrets('x', info.format, html, file, info)).not.toThrow();
+    for (const leak of ['ABABABABABABABABABABABAB', MARKER]) {
+      expect(() => checkNoSecrets('x', info.format, `${html}<td>${leak}</td>`, file, info)).toThrow(
+        PageError,
+      );
+    }
   });
 });
 

@@ -360,9 +360,15 @@ cipher and KDF IDs and OpenPGP key IDs are public identifiers the readers print 
 from the page first. The check was run against a planted leak, and found two false alarms on the way (a mutated 7z coder
 ID and an Alpine digest of `abab...`), both now excluded. The nightly run of 2026-12-02 found two more, in `pkg` and
 `pkg-luks`: an age plugin stanza type and a LUKS1 hash-spec field held base64 marker text split by control bytes, which
-the readers drop before showing a field, so the page joined the pieces into a run the raw file never held. The text the
-check compares with is now the file both as it is and with its control characters dropped (`printable`), and both inputs
-are kept as `pkg` seeds (`age-stanza-type-split-marker.seed`, `luks1-hash-spec-split-marker.seed`). It cannot see a leak in a text format whose input holds the
+the readers drop before showing a field, so the page joined the pieces into a run the raw file never held. Such a marker
+is now excused only when one word of one field the reader returned holds it (words split at spaces and the cut-off mark)
+and that word is the file's text with its control characters dropped (`printable`, over latin1, windows-1252 and
+UTF-16). A word cannot run past its field's end, so a marker whose halves sit on both sides of a field's NUL terminator
+still fails: `tests/binaryOracle.test.ts` plants one in a LUKS1 hash field as a positive control, which a whole-file
+comparison missed. The file is searched only when the page shows a marker, so a clean page costs what it did before
+(200 checks of `luks-luks1-slots.seed`, median of five batches: 25.3 ms before, 23.5 ms after, on one Windows machine).
+Both inputs are kept as seeds (`age-stanza-type-split-marker.seed`, `luks-luks1-hash-spec-split-marker.seed`), named so
+that `pkg-age` and `pkg-luks` take them too. It cannot see a leak in a text format whose input holds the
 same text (a PEM's base64), so for those it only covers the hex form.
 
 The `polyglot` target on this branch also reads each new format's reader on its own to compare with the first reading.

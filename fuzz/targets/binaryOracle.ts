@@ -128,17 +128,33 @@ function fileHolds(input: Uint8Array, text: string): boolean {
   return bytes.includes(text, 0, 'latin1') || bytes.includes(text, 0, 'utf16le');
 }
 
+const ELLIPSIS = String.fromCharCode(0x2026);
+
 /**
- * Whether the file holds `text` once its control characters are dropped, as the readers drop
- * them from a field before showing it (src/binary/text.ts). A field holding "q6urq6", a control
- * byte and "urq6" is shown as one run that the raw bytes never hold.
+ * Whether a word of one field the reader returned shows `form` and is the file's own text with its
+ * control characters dropped, as the readers drop them before showing a field (src/binary/text.ts).
+ * A field holding "q6urq6", a control byte and "urq6" is shown as one run the raw bytes never hold.
+ * A word is a field's text between spaces and a cut-off mark ("Plugin: name..."), so it never runs
+ * past the field's own end (a NUL, a line break): text the reader stopped before does not count.
+ * `hex` compares without case.
  */
-function cleanedFileHolds(input: Uint8Array, text: string): boolean {
+function fieldFromFile(input: Uint8Array, fields: string[], form: string, hex: boolean): boolean {
+  const fold = (text: string): string => (hex ? text.toLowerCase() : text);
+  const showing = fields
+    .flatMap((field) => field.split(ELLIPSIS).flatMap((part) => part.split(/\s+/)))
+    .map(fold)
+    .filter((word) => word.includes(form));
+  if (showing.length === 0) {
+    return false;
+  }
   const bytes = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
-  return (
-    printable(bytes.toString('latin1')).includes(text) ||
-    printable(bytes.toString('utf16le')).includes(text)
-  );
+  // TextDecoder's 'latin1' is windows-1252 (0x86 is a dagger), which some readers use.
+  const cleaned = [
+    bytes.toString('latin1'),
+    new TextDecoder('latin1').decode(bytes),
+    bytes.toString('utf16le'),
+  ].map((text) => fold(printable(text)));
+  return showing.some((word) => cleaned.some((text) => text.includes(word)));
 }
 
 /**
@@ -149,6 +165,11 @@ function cleanedFileHolds(input: Uint8Array, text: string): boolean {
  * only in the page was made by the renderer.
  */
 export function decodedStrings(value: unknown): string {
+  return stringValues(value).join('\n');
+}
+
+/** The string values in what a reader returned, one entry per field. */
+function stringValues(value: unknown): string[] {
   const out: string[] = [];
   const seen = new Set<object>();
   const visit = (v: unknown): void => {
@@ -164,7 +185,7 @@ export function decodedStrings(value: unknown): string {
     }
   };
   visit(value);
-  return out.join('\n');
+  return out;
 }
 
 /**
@@ -232,20 +253,24 @@ export function checkNoSecrets(
   if (!CONTAINER.test(format)) {
     return;
   }
-  const readerText = decodedStrings(decoded);
   if (holdsSecretRun(input)) {
+    const fields = stringValues(decoded);
     // A method ID (7z), a cipher or KDF ID (KeePass) and a key ID (OpenPGP) are public identifiers the
     // readers print as hex on purpose, and a mutated file can put the marker in one of those fields.
-    const shown = (html + '\n' + readerText)
+    const shown = (html + '\n' + fields.join('\n'))
       .replace(/<[^>]*>/g, ' ')
       .replace(/method [0-9a-f]+|\(id [0-9a-f]+\)|key ID 0x[0-9A-Fa-f]+/g, ' ');
     for (const form of SECRET_FORMS) {
       const hex = form.startsWith('a');
-      const where = (hex ? shown.toLowerCase() : shown).indexOf(form);
-      const fromFile = [form, form.toUpperCase()].some(
-        (spelling) => fileHolds(input, spelling) || cleanedFileHolds(input, spelling),
-      );
-      if (where >= 0 && !fromFile) {
+      if (!(hex ? shown.toLowerCase() : shown).includes(form)) {
+        continue;
+      }
+      // The file is searched only once the page shows the marker, which a clean page never does.
+      const fromFile =
+        fileHolds(input, form) ||
+        fileHolds(input, form.toUpperCase()) ||
+        fieldFromFile(input, fields, form, hex);
+      if (!fromFile) {
         throw new PageError(
           `${label}: the page shows key-material marker bytes (${hex ? 'hex' : 'base64'})`,
         );
