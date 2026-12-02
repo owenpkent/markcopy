@@ -988,7 +988,9 @@ describe('View in 3D', () => {
       const page = await openPage('click-fail.blend');
 
       await page.post({ type: 'viewIn3d' });
-      await flush();
+      // Try Again runs the handler once more on its own. Wait until that export has
+      // opened its model, so it cannot finish late and land in the next test.
+      await vi.waitFor(async () => expect(await opened()).toHaveLength(1));
 
       expect(window.showErrorMessage).toHaveBeenCalledWith(
         'Blender could not export this file: Error: boom',
@@ -997,7 +999,6 @@ describe('View in 3D', () => {
       expect(existsSync(blender.exportGlb.mock.calls[0][0].output)).toBe(false);
       // Try Again ran the handler once more, and that one worked.
       expect(blender.exportGlb).toHaveBeenCalledTimes(2);
-      expect(await opened()).toHaveLength(1);
     });
 
     it('leaves the earlier model whole when a later export fails', async () => {
