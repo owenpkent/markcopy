@@ -66,8 +66,14 @@ The root `package.json` override for `tar` moves the copy that `cmake-js` pulls 
 for `@jazzer.js/core` (the fuzzing toolchain) from 7 to 8.0.5. tar 7 has many
 extraction advisories, among them symlink containment bypasses and PAX header
 injection such as [GHSA-mpg7-vg3p-wc3m](https://github.com/advisories/GHSA-mpg7-vg3p-wc3m),
-fixed only in 8.0.0 to 8.0.2. `cmake-js` declares `tar ^7.5.6` and calls only
-`tar.extract()`, which tar 8 still exports to CommonJS. tar 8 needs Node 22, the CI
+fixed only in 8.0.0 to 8.0.2. `cmake-js` 8.0.0 declares `tar ^7.5.6`, and its
+Node header download does not work with tar 8: it pipes into `tar.extract()` as a
+stream, which tar 8 replaced with a promise that needs `input` or `file`, so it fails
+with `dest.on is not a function`. Nothing in MarkCopy reaches that code. `cmake-js`
+runs only from `@jazzer.js/fuzzer`'s own `prebuild` script, for a native rebuild of
+the addon; the package has no install script and ships prebuilt addons for Windows
+x64, Linux and macOS (x64 and arm64), which local fuzzing and CI load. A native
+rebuild needs this override removed for that install. tar 8 needs Node 22, the CI
 version. Remove this override when `cmake-js` accepts tar 8.
 
 The `package.json` override for `mermaid` makes it use the project's own `katex`
