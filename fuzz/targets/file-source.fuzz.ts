@@ -4,9 +4,8 @@ import { join } from 'node:path';
 import type { FileHandle } from 'node:fs/promises';
 import { fileSource } from '../../src/binary/file';
 import { bytesSource, ReadError, type ByteSource } from '../../src/binary/reader';
-import { runFileInfoTask, type FileInfoResult } from '../../src/fileInfoTask';
+import { readExe, runFileInfoTask, type FileInfoResult } from '../../src/fileInfoTask';
 import { readBlend } from '../../src/blend';
-import { readPe } from '../../src/pe';
 import { readPackage } from '../../src/pkg';
 import { withHeader as blendHeader } from './blend.fuzz';
 import { withHeader } from './pe.fuzz';
@@ -65,7 +64,7 @@ async function viaSource(kind: Kind, source: ByteSource, fileName: string): Prom
       return { ok: true, info: await readBlend(source) };
     }
     return kind === 'exe'
-      ? { ok: true, info: await readPe(source) }
+      ? { ok: true, info: await readExe(source, fileName) }
       : { ok: true, info: await readPackage(source, fileName) };
   } catch (err) {
     if (!(err instanceof ReadError)) {
