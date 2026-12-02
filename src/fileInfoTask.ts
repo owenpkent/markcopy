@@ -85,8 +85,12 @@ async function read(
 
 // The executable's own reading, then what its appended data reads as. The
 // second step never fails the first: a file that cannot be told is left as the
-// executable reading alone.
-async function readExe(source: Parameters<typeof readPe>[0], fileName: string): Promise<PeInfo> {
+// executable reading alone. Exported for the file-source fuzz target, which
+// reads the same way through other sources.
+export async function readExe(
+  source: Parameters<typeof readPe>[0],
+  fileName: string,
+): Promise<PeInfo> {
   const info = await readPe(source);
   if (info.overlay) {
     try {

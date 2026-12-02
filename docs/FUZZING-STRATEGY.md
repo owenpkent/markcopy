@@ -213,7 +213,10 @@ Ordered by risk; each step lands with its tests and its measurement.
 - Dictionaries `fuzz/dict/pe.dict` and `fuzz/dict/pkg.dict`.
 - The `blend` target for Blender files, with seeds and `fuzz/dict/blend.dict` (see "Blender files" below).
 - `file-source` differential target: `bytesSource` against a short-read file source
-  and against a second read, over the `pkg` and `pe` shapes.
+  and against a second read, over the `pkg` and `pe` shapes. An executable is read with
+  the task's own `readExe`, which adds the reading of an appended zip: until 2026-12-02 the
+  target called `readPe` alone, and the first input with an appended zip failed it
+  (`exe-appended-zip-choppy.seed`).
 - Unit tests for the guard branches listed in the coverage table (zstd frame limits,
   xar zlib header, rpm string budget and PGP lengths, msi property types, axml pool
   bounds, isolate start failure and non-OOM errors).
