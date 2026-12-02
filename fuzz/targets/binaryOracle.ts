@@ -20,6 +20,8 @@
 // The limits are far above what any input the fuzzer can produce should need
 // (a real 900 MB installer reads in 25 ms), so a slow CI machine does not trip
 // them.
+import { printable } from '../../src/binary/text';
+
 export const MAX_MILLISECONDS = 3000;
 export const MAX_HTML_CHARS = 4 * 1024 * 1024;
 export const MAX_HEAP_GROWTH = 256 * 1024 * 1024;
@@ -127,6 +129,19 @@ function fileHolds(input: Uint8Array, text: string): boolean {
 }
 
 /**
+ * Whether the file holds `text` once its control characters are dropped, as the readers drop
+ * them from a field before showing it (src/binary/text.ts). A field holding "q6urq6", a control
+ * byte and "urq6" is shown as one run that the raw bytes never hold.
+ */
+function cleanedFileHolds(input: Uint8Array, text: string): boolean {
+  const bytes = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
+  return (
+    printable(bytes.toString('latin1')).includes(text) ||
+    printable(bytes.toString('utf16le')).includes(text)
+  );
+}
+
+/**
  * Every string value (never a key) in what a reader returned. The page shows
  * decoded and cleaned text (a decompressed .PKGINFO, a version string with its
  * bidi controls stripped), which the raw bytes do not hold, so a word the
@@ -227,7 +242,10 @@ export function checkNoSecrets(
     for (const form of SECRET_FORMS) {
       const hex = form.startsWith('a');
       const where = (hex ? shown.toLowerCase() : shown).indexOf(form);
-      if (where >= 0 && !fileHolds(input, form) && !fileHolds(input, form.toUpperCase())) {
+      const fromFile = [form, form.toUpperCase()].some(
+        (spelling) => fileHolds(input, spelling) || cleanedFileHolds(input, spelling),
+      );
+      if (where >= 0 && !fromFile) {
         throw new PageError(
           `${label}: the page shows key-material marker bytes (${hex ? 'hex' : 'base64'})`,
         );
