@@ -358,7 +358,20 @@ never read into a result. The fixtures fill all of them with the byte `0xab`, so
 run of 12 or more of that byte and the page shows ten of them as hex, or twelve as base64, it fails. Method IDs, KeePass
 cipher and KDF IDs and OpenPGP key IDs are public identifiers the readers print as hex on purpose, so those are removed
 from the page first. The check was run against a planted leak, and found two false alarms on the way (a mutated 7z coder
-ID and an Alpine digest of `abab...`), both now excluded. It cannot see a leak in a text format whose input holds the
+ID and an Alpine digest of `abab...`), both now excluded. The nightly run of 2026-12-02 found two more, in `pkg` and
+`pkg-luks`: an age plugin stanza type and a LUKS1 hash-spec field held base64 marker text split by control bytes, which
+the readers drop before showing a field, so the page joined the pieces into a run the raw file never held. Rules about
+which text a field could show missed leaks in review (text joined across a field's NUL terminator excused a digest a
+broken reader added), so the check is now differential: when the page shows a marker the file does not hold as shown,
+the file is read and rendered again with every `0xab` byte changed to `0xcd`. Occurrences of each form are counted
+in both pages: markers still shown were made from the file's text, and if the second page shows fewer, the missing ones
+came from the marker bytes and the check fails, even when a public field shows the marker too.
+`tests/binaryOracle.test.ts` covers both false alarms (a control byte in the LUKS1 hash name, and in the cipher name the
+page joins to the mode) and these positive controls: a reader that adds the master key digest to its result, on a plain
+fixture, on one whose hash name has the marker's halves around a NUL, and on one whose hash name shows the marker as
+public text beside the digest; and a marker planted in the page as hex or base64. The second read happens
+only for a page that shows a marker the file does not hold, which a clean page never does. Both inputs are kept as seeds (`age-stanza-type-split-marker.seed`, `luks-luks1-hash-spec-split-marker.seed`), named so
+that `pkg-age` and `pkg-luks` take them too. It cannot see a leak in a text format whose input holds the
 same text (a PEM's base64), so for those it only covers the hex form.
 
 The `polyglot` target on this branch also reads each new format's reader on its own to compare with the first reading.
