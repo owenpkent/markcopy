@@ -168,8 +168,14 @@ describe('checkNoSecrets', () => {
 
   it('fails a reader that puts the key digest in its result', async () => {
     // The NUL ends the hash name, so its halves are never one field; a check that joins the file's
-    // text across it would take the digest's marker for the file's own.
-    for (const file of [luks1(), luks1({ hash: `${HALF}\0${REST}` })]) {
+    // text across it would take the digest's marker for the file's own. With a control byte instead,
+    // the hash name shows the marker as public text beside the leaked one, which must still fail.
+    const fixtures = [
+      luks1(),
+      luks1({ hash: `${HALF}\0${REST}` }),
+      luks1({ hash: `${HALF}\f${REST}` }),
+    ];
+    for (const file of fixtures) {
       await expect(check(file)).resolves.toBeUndefined();
       expect((await read(file, true)).html).toContain(digest(file));
       await expect(check(file, { leaks: true })).rejects.toThrow(PageError);

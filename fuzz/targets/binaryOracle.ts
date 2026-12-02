@@ -240,11 +240,12 @@ export async function checkNoSecrets(
     }
     // The file does not hold the marker as it is shown, but a reader cleans and joins text (a field
     // whose control bytes are dropped shows "q6urq6", a control byte and "urq6" as one run). So the
-    // file is read again with every marker byte changed: a marker the page still shows was made from
-    // the file's text, and one that went with the bytes was key material.
+    // file is read again with every marker byte changed: markers the page still shows were made from
+    // the file's text, and any that went with the bytes were key material. Occurrences are counted,
+    // so a leaked one is caught beside a public field that shows the marker too.
     if (reread !== undefined) {
       swapped ??= await reread(withoutSecretBytes(input));
-      if (fold(swapped).includes(form)) {
+      if (occurrences(fold(swapped), form) >= occurrences(fold(shown), form)) {
         continue;
       }
     }
@@ -263,6 +264,15 @@ export function shownText(html: string, decoded: unknown): string {
   return (html + '\n' + decodedStrings(decoded))
     .replace(/<[^>]*>/g, ' ')
     .replace(/method [0-9a-f]+|\(id [0-9a-f]+\)|key ID 0x[0-9A-Fa-f]+/g, ' ');
+}
+
+/** How many times `form` occurs in `text`, overlapping ones included. */
+function occurrences(text: string, form: string): number {
+  let count = 0;
+  for (let at = text.indexOf(form); at >= 0; at = text.indexOf(form, at + 1)) {
+    count++;
+  }
+  return count;
 }
 
 /** `input` with every marker byte changed to another value, which no marker form is made of. */
