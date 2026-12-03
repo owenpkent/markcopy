@@ -135,6 +135,10 @@ describe('readDisplayedText', () => {
       ['if ok:<br>    run()', 'if ok:\n    run()'],
       ['first<br><br>second', 'first\n\nsecond'],
       ['a<br>  b<br>c', 'a\n  b\nc'],
+      ['<div>first</div><div>second</div>', 'first\nsecond'],
+      ['<div>a</div>b<br>c', 'a\nb\nc'],
+      ['<div>first\n</div><div>second</div>', 'first\nsecond'],
+      ['x<div>y</div><br>z', 'x\ny\nz'],
     ];
     for (const [html, want] of rows) {
       const root = page(`<pre data-source-line="0" data-source-end="3">${html}</pre>`);

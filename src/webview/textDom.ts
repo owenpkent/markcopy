@@ -211,6 +211,8 @@ export function readDisplayedText(root: HTMLElement): DomText {
   const visibleCache: VisibilityCache = { concealed: new Map(), structural: new Map() };
   // Visible `<br>` elements by position: how many come just before each piece (by index).
   const brBefore = new Map<number, number>();
+  // Pieces that open a new block with no `<br>` before them: a line break the index added.
+  const blockBefore = new Set<number>();
   const charNode: number[] = [];
   const charOff: number[] = [];
   const out: string[] = [];
@@ -275,6 +277,9 @@ export function readDisplayedText(root: HTMLElement): DomText {
           (pendingBreak || (prevBlock !== null && block !== prevBlock)) &&
           out[length - 1] !== '\n'
         ) {
+          if (!pendingBreak) {
+            blockBefore.add(index);
+          }
           if (out[length - 1] === ' ') {
             out[length - 1] = '\n';
           } else {
@@ -387,7 +392,7 @@ export function readDisplayedText(root: HTMLElement): DomText {
         // Each `<br>` between the previous piece and this one, at its own place, however
         // the index normalised the whitespace around it.
         if (i > first) {
-          out += '\n'.repeat(brBefore.get(i) ?? 0);
+          out += '\n'.repeat((brBefore.get(i) ?? 0) + (blockBefore.has(i) ? 1 : 0));
         }
         const data = pieces[i].node.data;
         const from = i === first ? charOff[start] : 0;
