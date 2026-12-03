@@ -13,6 +13,8 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 ### Fixed
 
 - **A local image whose file name has a space or an accent now loads in the Markdown preview.** markdown-it percent-escapes an image destination, so `![](<my photo.png>)` and `![](café.png)` reached the host as `my%20photo.png` and `caf%C3%A9.png`, and the host looked those spellings up on disk without undoing the escapes. Links were decoded; images were not. `localImageRef` now decodes the path once, after splitting off any `?query` or `#fragment`, and links take the same decoded path, so an absolute Windows path written with backslashes (which arrive as `%5C`) is recognised as absolute too. (#306)
+- **A spreadsheet whose cells leave out their position no longer drifts to the right.** A `<c>` with no `r` attribute sits one past the cell before it, and the sheet reader kept that count running across rows, so the second row began where the first ended and each later row moved further right. The count now starts again with every row. (#307)
+- **A duration in a 1904-date workbook is no longer shifted by four years.** The 1904 offset was added to every value under a format numfmt calls a date format, and that includes elapsed formats, so 36 hours under `[h]:mm:ss` displayed as `35124:00:00`. The offset now applies only when the section of the format the value lands in shows a year, a month or a day, so a conditional format such as `[<1]h:mm;yyyy-mm-dd` shifts its dates and leaves its times alone. (#311)
 
 ### Maintenance
 
