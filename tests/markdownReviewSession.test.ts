@@ -303,6 +303,30 @@ describe('MarkdownReviewSession', () => {
     expect(reads.count).toBe(1);
   });
 
+  it('refuses a change that would push the sidecar past the limit, and keeps the file readable', async () => {
+    const base = newTextSidecarText('notes.md', 'aaaaaaaaaaaa');
+    // 16 bytes under the limit, padded with a YAML comment the reader ignores.
+    const room = MAX_TEXT_SIDECAR_BYTES - 16 - Buffer.byteLength(base, 'utf8');
+    const padded = `# ${'p'.repeat(room - 3)}\n${base}`;
+    expect(Buffer.byteLength(padded, 'utf8')).toBe(MAX_TEXT_SIDECAR_BYTES - 16);
+    files.set(SIDECAR, padded);
+    const { session, last, errors } = make();
+    await session.enable();
+    expect(last().readOnly).toBeNull();
+    await session.add(add());
+    expect(errors()).toHaveLength(1);
+    expect(errors()[0]).toMatchObject({ failed: 'add' });
+    expect(String(errors()[0].message)).toMatch(/larger than MarkCopy reads/);
+    // Nothing was written: not the sidecar, not the Markdown, and it still reads.
+    expect(files.get(SIDECAR)).toBe(padded);
+    expect(files.has(MARKDOWN)).toBe(false);
+    await session.enable();
+    expect(last().readOnly).toBeNull();
+    // An update that grows it is refused the same way.
+    await session.update({ type: 'reviewUpdate', id: 'n1', text: 'x' });
+    expect(files.get(SIDECAR)).toBe(padded);
+  });
+
   it('stops adding at the note limit', async () => {
     let yaml = newTextSidecarText('notes.md', 'aaaaaaaaaaaa').replace('notes: []\n', 'notes:\n');
     for (let i = 1; i <= MAX_TEXT_NOTES; i++) {

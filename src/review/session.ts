@@ -368,6 +368,17 @@ export abstract class NotesSession {
       this.error(result, failed);
       return;
     }
+    // A file the next read would refuse as too large must never be written: it would turn the
+    // notes it holds into a read-only page with none of them.
+    const limit = this.sidecarLimit;
+    if (limit !== undefined && Buffer.byteLength(result.text, 'utf8') > limit) {
+      this.editing = false;
+      this.error(
+        `That would make the notes file larger than MarkCopy reads (${limit / MIB} MiB), so nothing was saved`,
+        failed,
+      );
+      return;
+    }
     // A splice that misjudged the layout must never reach the disk.
     const candidate = this.load(result.text);
     if (!candidate.file || candidate.readOnly) {
