@@ -92,6 +92,35 @@ describe('readDisplayedText', () => {
     expect(d.quote).toMatchObject({ exact: 'two', prefix: 'one ' });
   });
 
+  it('shows text in a display: contents element that checkVisibility reports as not visible', () => {
+    (Element.prototype as unknown as { checkVisibility: unknown }).checkVisibility = function (
+      this: Element,
+    ) {
+      // As Chromium: an element with no box of its own is not "visible".
+      return getComputedStyle(this).display !== 'contents' && !this.classList.contains('gone');
+    };
+    try {
+      const root = page(
+        '<p data-source-line="0" data-source-end="1">a <span style="display: contents">shown <b>too</b></span> ' +
+          '<span class="gone">GONE</span> <span style="display: contents; visibility: hidden">HID</span> z</p>' +
+          '<div class="gone"><span style="display: contents">inside</span></div>',
+      );
+      expect(readDisplayedText(root).doc.text).toBe('a shown too z');
+    } finally {
+      delete (Element.prototype as unknown as { checkVisibility?: unknown }).checkVisibility;
+    }
+  });
+
+  it('builds a code quote from the visible text only, with its original spacing', () => {
+    const root = page(
+      '<pre data-source-line="0" data-source-end="3"><code>if ok:\n    first <span hidden>omitted</span>last\n</code></pre>',
+    );
+    const dom = readDisplayedText(root);
+    expect(dom.doc.text.trim()).toBe('if ok:\nfirst last');
+    const d = describeSelection(dom.doc, 0, dom.doc.text.trimEnd().length)!;
+    expect(dom.verbatim(d.start, d.end)).toBe('if ok:\n    first last');
+  });
+
   it('uses the browser checkVisibility when there is one', () => {
     const calls: Element[] = [];
     (Element.prototype as unknown as { checkVisibility: unknown }).checkVisibility = function (

@@ -85,8 +85,24 @@ function concealed(el: Element, cache: Map<Element, boolean>): boolean {
   let result: boolean;
   const check = (el as Element & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
   if (typeof check === 'function') {
-    // Chromium 121 and later (VS Code 1.90 ships 122): the browser's own answer.
-    result = !check.call(el, { visibilityProperty: true, contentVisibilityAuto: true });
+    // Chromium 121 and later (VS Code 1.90 ships 122): the browser's own answer, except for
+    // `display: contents`, which it reports as not visible although the text shows: that
+    // element is judged by its own visibility and its nearest ancestor with a box.
+    let style: CSSStyleDeclaration | undefined;
+    try {
+      style = getComputedStyle(el);
+    } catch {
+      style = undefined;
+    }
+    if (style?.display === 'contents') {
+      const parent = el.parentElement;
+      result =
+        style.visibility === 'hidden' ||
+        style.visibility === 'collapse' ||
+        (parent !== null && concealed(parent, cache));
+    } else {
+      result = !check.call(el, { visibilityProperty: true, contentVisibilityAuto: true });
+    }
   } else {
     // A DOM without it (jsdom): the same rules by hand, down from the nearest ancestor.
     let style: CSSStyleDeclaration | undefined;
@@ -329,10 +345,11 @@ export function readDisplayedText(root: HTMLElement): DomText {
       return offsetAt(container, offset);
     },
     verbatim(start, end) {
-      const range = this.rangeFor(start, end);
-      if (!range) {
+      if (start < 0 || end > length || end <= start) {
         return null;
       }
+      const first = charNode[start];
+      const last = charNode[end - 1];
       const pre = (node: Node): Node | null => {
         for (let p: Node | null = node; p && p !== root; p = p.parentNode) {
           if (p.nodeType === Node.ELEMENT_NODE && (p as Element).tagName === 'PRE') {
@@ -341,8 +358,21 @@ export function readDisplayedText(root: HTMLElement): DomText {
         }
         return null;
       };
-      const a = pre(range.startContainer);
-      return a !== null && a === pre(range.endContainer) ? range.toString() : null;
+      const a = pieces[first]?.node;
+      const b = pieces[last]?.node;
+      const block = a ? pre(a) : null;
+      if (!a || !b || block === null || block !== pre(b)) {
+        return null;
+      }
+      // From the indexed pieces only, so concealed text between the ends is not in it.
+      let out = '';
+      for (let i = first; i <= last; i++) {
+        const data = pieces[i].node.data;
+        const from = i === first ? charOff[start] : 0;
+        const to = i === last ? charOff[end - 1] + 1 : data.length;
+        out += data.slice(from, to);
+      }
+      return out;
     },
     rangeFor(start, end) {
       if (start < 0 || end > length || end <= start) {
