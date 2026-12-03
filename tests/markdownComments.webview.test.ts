@@ -147,17 +147,17 @@ describe('Add Comment in the Markdown preview', () => {
     expect(posted.some((m) => m.type === 'reviewReady')).toBe(false);
     select(para(0).firstChild!, 4, para(0).firstChild!, 9);
     expect(menuLabels()).not.toContain('Add Comment');
-    expect(menuLabels()).not.toContain('Comments');
+    expect(menuLabels()).not.toContain('Show Comments');
     await render({ kind: 'csv', docKey: 'file:///c.csv' });
     expect(posted.some((m) => m.type === 'reviewReady')).toBe(false);
   });
 
-  it('shows Add Comment for a selection inside the document, and Comments to toggle the panel', async () => {
+  it('shows Add Comment for a selection inside the document, and Show Comments to open the panel', async () => {
     await render();
     select(para(0).firstChild!, 4, para(0).firstChild!, 9);
     const labels = menuLabels();
     expect(labels).toContain('Add Comment');
-    expect(labels).toContain('Comments');
+    expect(labels).toContain('Show Comments');
   });
 
   it('hides it with nothing selected, outside a block, in viewer chrome, or across them', async () => {
@@ -428,7 +428,7 @@ describe('the comments panel and highlights', () => {
     // The menu toggle does.
     select(para(0).firstChild!, 4, para(0).firstChild!, 9);
     menuLabels();
-    clickMenu('Comments');
+    clickMenu('Show Comments');
     expect(document.querySelector<HTMLElement>('.mc-cm')!.hidden).toBe(false);
   });
 });

@@ -714,10 +714,11 @@ export function createComments(opts: CommentsOptions): Comments {
         return [];
       }
       return [
+        // A Show/Hide label like Start/Stop Auto-scroll beside it: a checkbox's tick
+        // pushes the label out of line with the plain items around it.
         {
-          kind: 'checkbox',
-          label: 'Comments',
-          checked: open,
+          kind: 'item',
+          label: open ? 'Hide Comments' : 'Show Comments',
           run: () => setOpen(!open),
         },
       ];
