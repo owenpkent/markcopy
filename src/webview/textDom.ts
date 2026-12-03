@@ -53,6 +53,17 @@ const BLOCK_TAGS = new Set([
   'UL',
 ]);
 
+/** A closed `<details>` shows only its `<summary>`: any other child of one is concealed. */
+function inClosedDetails(el: Element): boolean {
+  const parent = el.parentElement;
+  return (
+    parent !== null &&
+    parent.tagName === 'DETAILS' &&
+    !parent.hasAttribute('open') &&
+    el.tagName !== 'SUMMARY'
+  );
+}
+
 /** Whether an element is not displayed (`hidden`, `display: none`), with everything inside it. */
 function notDisplayed(el: Element): boolean {
   if (el.hasAttribute('hidden')) {
@@ -63,6 +74,41 @@ function notDisplayed(el: Element): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether text under `el` is concealed: `visibility: hidden`, a closed `<details>`, `content-visibility`. */
+function concealed(el: Element, cache: Map<Element, boolean>): boolean {
+  const known = cache.get(el);
+  if (known !== undefined) {
+    return known;
+  }
+  let result: boolean;
+  const check = (el as Element & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
+  if (typeof check === 'function') {
+    // Chromium 121 and later (VS Code 1.90 ships 122): the browser's own answer.
+    result = !check.call(el, { visibilityProperty: true, contentVisibilityAuto: true });
+  } else {
+    // A DOM without it (jsdom): the same rules by hand, down from the nearest ancestor.
+    let style: CSSStyleDeclaration | undefined;
+    try {
+      style = getComputedStyle(el);
+    } catch {
+      style = undefined;
+    }
+    const parent = el.parentElement;
+    result =
+      el.hasAttribute('hidden') ||
+      style?.display === 'none' ||
+      style?.visibility === 'hidden' ||
+      style?.visibility === 'collapse' ||
+      (parent !== null &&
+        parent.tagName === 'DETAILS' &&
+        !parent.hasAttribute('open') &&
+        el.tagName !== 'SUMMARY') ||
+      (parent !== null && concealed(parent, cache) && style?.visibility !== 'visible');
+  }
+  cache.set(el, result);
+  return result;
 }
 
 /** Whether `node` is inside content the text skips, or is itself a skipped element. */
@@ -107,6 +153,11 @@ export interface DomText {
   offsetAt(container: Node, offset: number): number;
   /** The Range covering `[start, end)` of `doc.text`, or null when it is empty or out of range. */
   rangeFor(start: number, end: number): Range | null;
+  /**
+   * The text of `[start, end)` as written, when both ends are in the same `<pre>` (its
+   * spacing and indentation, which `doc.text` collapses); null anywhere else.
+   */
+  verbatim(start: number, end: number): string | null;
   /** The text offset a point inside the page maps to, or null when it is not in displayed text. */
   offsetOfPoint(container: Node, offset: number): number | null;
 }
@@ -127,6 +178,7 @@ interface Piece {
  */
 export function readDisplayedText(root: HTMLElement): DomText {
   const pieces: Piece[] = [];
+  const visibleCache = new Map<Element, boolean>();
   const charNode: number[] = [];
   const charOff: number[] = [];
   const out: string[] = [];
@@ -138,7 +190,9 @@ export function readDisplayedText(root: HTMLElement): DomText {
     acceptNode(n) {
       if (
         n.nodeType === Node.ELEMENT_NODE &&
-        ((n as Element).matches(SKIPPED) || notDisplayed(n as Element))
+        ((n as Element).matches(SKIPPED) ||
+          notDisplayed(n as Element) ||
+          inClosedDetails(n as Element))
       ) {
         return NodeFilter.FILTER_REJECT;
       }
@@ -153,6 +207,15 @@ export function readDisplayedText(root: HTMLElement): DomText {
       continue;
     }
     const node = n as Text;
+    const holder = node.parentElement;
+    // Text directly inside a closed <details> is concealed too (the walker prunes its elements).
+    if (
+      holder &&
+      (concealed(holder, visibleCache) ||
+        (holder.tagName === 'DETAILS' && !holder.hasAttribute('open')))
+    ) {
+      continue;
+    }
     const data = node.data;
     const block = blockOf(node, root);
     const pre = insidePre(node, root);
@@ -264,6 +327,22 @@ export function readDisplayedText(root: HTMLElement): DomText {
         return null;
       }
       return offsetAt(container, offset);
+    },
+    verbatim(start, end) {
+      const range = this.rangeFor(start, end);
+      if (!range) {
+        return null;
+      }
+      const pre = (node: Node): Node | null => {
+        for (let p: Node | null = node; p && p !== root; p = p.parentNode) {
+          if (p.nodeType === Node.ELEMENT_NODE && (p as Element).tagName === 'PRE') {
+            return p;
+          }
+        }
+        return null;
+      };
+      const a = pre(range.startContainer);
+      return a !== null && a === pre(range.endContainer) ? range.toString() : null;
     },
     rangeFor(start, end) {
       if (start < 0 || end > length || end <= start) {

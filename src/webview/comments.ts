@@ -83,7 +83,12 @@ export function selectionDraft(
   if (!described) {
     return null;
   }
-  return { ...described, range: range.cloneRange() };
+  // Inside a code block the quote keeps its indentation and spacing as written; the
+  // collapsed text is only for matching.
+  const exact = dom.verbatim(described.start, described.end);
+  const quote =
+    exact !== null && exact.trim() !== '' ? { ...described.quote, exact } : described.quote;
+  return { quote, lines: described.lines, range: range.cloneRange() };
 }
 
 export interface CommentsOptions {

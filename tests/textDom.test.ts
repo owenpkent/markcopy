@@ -73,6 +73,62 @@ describe('readDisplayedText', () => {
     expect(r.endContainer.textContent).toBe('after, and ');
   });
 
+  it('leaves out visibility: hidden text and a closed details body, quote and context', () => {
+    const root = page(
+      '<p data-source-line="0" data-source-end="1">one <span style="visibility: hidden">HIDDEN</span>two ' +
+        '<span style="visibility: hidden"><b style="visibility: visible">shown</b></span> three</p>' +
+        '<details data-source-line="2" data-source-end="5"><summary>Title</summary>' +
+        'direct <em>CLOSEDBODY</em></details>' +
+        '<details open data-source-line="6" data-source-end="8"><summary>Open</summary>openbody</details>',
+    );
+    const dom = readDisplayedText(root);
+    expect(dom.doc.text).not.toMatch(/HIDDEN|CLOSEDBODY|direct/);
+    expect(dom.doc.text).toContain('one two');
+    expect(dom.doc.text).toContain('shown');
+    expect(dom.doc.text).toContain('Title');
+    expect(dom.doc.text).toContain('openbody');
+    const at = dom.doc.text.indexOf('two');
+    const d = describeSelection(dom.doc, at, at + 3)!;
+    expect(d.quote).toMatchObject({ exact: 'two', prefix: 'one ' });
+  });
+
+  it('uses the browser checkVisibility when there is one', () => {
+    const calls: Element[] = [];
+    (Element.prototype as unknown as { checkVisibility: unknown }).checkVisibility = function (
+      this: Element,
+    ) {
+      calls.push(this);
+      return !this.classList.contains('gone');
+    };
+    try {
+      const root = page(
+        '<p data-source-line="0" data-source-end="1">keep <span class="gone">GONE</span> this</p>',
+      );
+      expect(readDisplayedText(root).doc.text).toBe('keep this');
+      expect(calls.length).toBeGreaterThan(0);
+    } finally {
+      delete (Element.prototype as unknown as { checkVisibility?: unknown }).checkVisibility;
+    }
+  });
+
+  it('gives a code block selection back as written, indentation and all, and still anchors it', () => {
+    const root = page(
+      '<pre data-source-line="0" data-source-end="4"><code>if enabled:\n    save()\n</code></pre>',
+    );
+    const dom = readDisplayedText(root);
+    expect(dom.doc.text.trim()).toBe('if enabled:\nsave()');
+    const text = dom.doc.text;
+    const d = describeSelection(dom.doc, 0, text.trimEnd().length)!;
+    expect(dom.verbatim(d.start, d.end)).toBe('if enabled:\n    save()');
+    // A quote kept verbatim still finds its place: matching collapses the spacing.
+    const found = findQuote(dom.doc, { exact: 'if enabled:\n    save()' });
+    expect(found && [found.start, found.end]).toEqual([d.start, d.end]);
+    // Not in a code block: no verbatim form.
+    const para = page('<p data-source-line="0" data-source-end="1">a  b</p>');
+    const pd = readDisplayedText(para);
+    expect(pd.verbatim(0, 3)).toBeNull();
+  });
+
   it('keeps line breaks inside a code block', () => {
     const root = page('<pre data-source-line="0" data-source-end="3"><code>a\nb\n</code></pre>');
     expect(readDisplayedText(root).doc.text.trim()).toBe('a\nb');

@@ -145,6 +145,35 @@ const note = (id: string, exact: string, text = 'a note', extra: Record<string, 
   ...extra,
 });
 
+describe('a multi-line selection in a fenced code block', () => {
+  it('keeps the indentation in the saved quote, and the comment anchors on the page', async () => {
+    const source = 'Intro\n\n```py\nif enabled:\n    save()\n```\n';
+    await render({ source }, createMarkdownIt().render(source));
+    host(state([]));
+    const code = document.querySelector('pre code')!;
+    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n as Text);
+    const first = nodes.find((n) => /if/.test(n.data))!;
+    const last = nodes.filter((n) => /save/.test(n.data)).pop()!;
+    select(first, first.data.indexOf('if'), last, last.data.indexOf('save()') + 'save()'.length);
+    menuLabels(code as Element);
+    clickMenu('Add Comment');
+    const field = document.querySelector('.mc-cm textarea') as HTMLTextAreaElement;
+    field.value = 'Guard this';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const add = posted.find((m) => m.type === 'reviewAdd') as { quote: { exact: string } };
+    expect(add.quote.exact).toBe('if enabled:\n    save()');
+    // The host saved it as sent: the card is placed (not under "Text not found") and coloured.
+    host(state([note('n1', add.quote.exact, 'Guard this', { quote: add.quote, lines: [4, 6] })]));
+    expect(document.querySelector('.mc-cm-lost')).toBeNull();
+    expect(highlightSets['mc-comments'].map((r) => r.toString())).toEqual([
+      'if enabled:\n    save()',
+    ]);
+  });
+});
+
 describe('switching documents', () => {
   it("clears the old document's cards at once, and a Delete cannot reach the new one", async () => {
     await render({ docKey: 'file:///a.md' });

@@ -90,7 +90,7 @@ export function describeSelection(
   doc: AnchorDoc,
   start: number,
   end: number,
-): { quote: AnchorQuote; lines: AnchorLines } | null {
+): { quote: AnchorQuote; lines: AnchorLines; start: number; end: number } | null {
   const { text } = doc;
   let s = Math.max(0, start);
   let e = Math.min(text.length, end);
@@ -117,7 +117,8 @@ export function describeSelection(
   if (suffix) {
     quote.suffix = suffix;
   }
-  return { quote, lines: [first.first, Math.max(first.first, last.last)] };
+  // `start` and `end` are the trimmed offsets, so a caller can read the same span verbatim.
+  return { quote, lines: [first.first, Math.max(first.first, last.last)], start: s, end: e };
 }
 
 /**
