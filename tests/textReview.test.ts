@@ -467,3 +467,27 @@ describe('review fixes: initial files and huge quotes', () => {
     }
   });
 });
+
+describe('updateNoteText keeps a block scalar header comment', () => {
+  const doc = (textLines: string) =>
+    `version: 1\nsource: s.md\nmedia: text\nnotes:\n- id: n1\n  target: source\n  quote: {exact: x}\n  kind: note\n${textLines}  done: false\n  created: x\n`;
+
+  it('moves the comment after the new value and leaves every other byte alone', () => {
+    const before = doc('  text: |- # reviewer rationale\n    old line one\n    old line two\n');
+    const got = updateNoteText(before, 'n1', { text: 'New text' })!;
+    expect(got).toBe(doc('  text: New text # reviewer rationale\n'));
+    expect(loadSidecar(got).notes[0]).toMatchObject({ text: 'New text' });
+    // A folded scalar, and the comment kept after a wrapped (multi-line) new value.
+    const folded = doc('  text: >- # why\n    old\n');
+    expect(updateNoteText(folded, 'n1', { text: 'x'.repeat(100) })).toContain(' # why\n  done');
+    // Done alone does not touch the text or its comment.
+    expect(updateNoteText(before, 'n1', { done: true })).toBe(
+      before.replace('done: false', 'done: true'),
+    );
+  });
+
+  it('refuses rather than drop a comment it cannot carry', () => {
+    const before = doc('  text: # why\n    old\n');
+    expect(() => updateNoteText(before, 'n1', { text: 'New' })).toThrow(/comment/);
+  });
+});

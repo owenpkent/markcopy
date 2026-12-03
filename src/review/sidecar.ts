@@ -986,6 +986,13 @@ const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
 const withEol = (s: string, eol: string) => (eol === '\n' ? s : s.replace(/\n/g, eol));
 
 /** The start of the line holding `pos`. */
+/** The offset of the line end (before `\r` and `\n`) of the line holding `pos`. */
+function lineEndOf(text: string, pos: number): number {
+  const nl = text.indexOf('\n', pos);
+  const end = nl < 0 ? text.length : nl;
+  return end > pos && text[end - 1] === '\r' ? end - 1 : end;
+}
+
 const lineStart = (text: string, pos: number) =>
   pos <= 0 ? 0 : text.lastIndexOf('\n', pos - 1) + 1;
 
@@ -1199,7 +1206,25 @@ export function updateNoteText(text: string, id: string, update: NoteUpdate): st
     while (to > from && (text[to - 1] === '\n' || text[to - 1] === '\r')) {
       to--;
     }
-    edits.push({ from, to: Math.max(from, to), value: withEol(value, eol) });
+    let kept = '';
+    if (range) {
+      // A comment on the line of a block scalar's header (`text: |- # why`) belongs to the
+      // value being replaced; it moves to the end of the new value rather than vanish.
+      const header = text.slice(range[0], lineEndOf(text, range[0]));
+      const type = (pair.value as { type?: string }).type;
+      const comment =
+        /^[|>]/.test(header) && type?.startsWith('BLOCK_') ? /\s(#.*)$/.exec(header) : null;
+      if (comment) {
+        kept = ` ${comment[1].replace(/\s+$/, '')}`;
+      }
+      // A comment between the key and a value on the next line cannot be carried over.
+      if (text.slice(from, range[0]).includes('#')) {
+        throw new EditError(
+          'That note has a comment MarkCopy cannot keep when it changes the text',
+        );
+      }
+    }
+    edits.push({ from, to: Math.max(from, to), value: withEol(value, eol) + kept });
   }
   let out = text;
   if (appended) {
