@@ -13,31 +13,10 @@ function formatG(value: number): string {
 /** Python's `math.floor(v * 100 + 0.5)`: half up, not `round`. */
 const percent = (v: number): number => Math.floor(v * 100 + 0.5);
 
-// Python's `str.splitlines` breaks at these; `str.rstrip` strips these.
+// Python's `str.splitlines` breaks at these.
 const LS = String.fromCharCode(0x2028);
 const PS = String.fromCharCode(0x2029);
-const LINE_BREAK = new RegExp('\\r\\n|[\\n\\r\\v\\f\\x1c-\\x1e\\x85' + LS + PS + ']');
-const PY_SPACE_END = new RegExp(
-  '[\\t\\n\\v\\f\\r \\x1c-\\x1f\\x85\\xa0\\u1680\\u2000-\\u200a' +
-    LS +
-    PS +
-    '\\u202f\\u205f\\u3000]+$',
-);
-
-/**
- * The kit's `_md_escape`: a backslash before every ASCII punctuation character, then the
- * leading spaces and tabs as one `&#160;` per column (tabs at 4, Python's `expandtabs(4)`),
- * so an indented line keeps its indent and is not read as a code block.
- */
-function mdEscape(s: string): string {
-  const escaped = s.replace(/[!-/:-@[-`{-~]/g, (m) => `\\${m}`);
-  const body = escaped.replace(/^[ \t]+/, '');
-  let columns = 0;
-  for (const ch of escaped.slice(0, escaped.length - body.length)) {
-    columns += ch === ' ' ? 1 : 4 - (columns % 4);
-  }
-  return '&#160;'.repeat(columns) + body;
-}
+const LINE_BREAK = new RegExp('\r\n|[\n\r\v\f\x1c-\x1e\x85' + LS + PS + ']');
 
 /** A text note's lines: `L12` for one line, `L12-14` for a range (whole numbers, as the kit's `int()`). */
 const linesLabel = (lines: [number, number]): string =>
@@ -45,14 +24,20 @@ const linesLabel = (lines: [number, number]): string =>
     ? `L${Math.trunc(lines[0])}`
     : `L${Math.trunc(lines[0])}-${Math.trunc(lines[1])}`;
 
-/** `"> " + line` for each line of the quote, as the kit writes the blockquote. */
+/**
+ * The kit's `_md_quote_block`: the quote as a fenced code block inside the blockquote, every
+ * character verbatim, an empty line as a bare `>`. The fence is one backtick longer than the
+ * longest run in the text, at least three.
+ */
 function quoteLines(exact: string): string[] {
   const parts = exact.split(LINE_BREAK);
   // splitlines leaves no empty piece after a final break.
   if (parts.length > 0 && parts[parts.length - 1] === '') {
     parts.pop();
   }
-  return parts.map((q) => `> ${mdEscape(q)}`.replace(PY_SPACE_END, ''));
+  const longest = Math.max(0, ...(exact.match(/`+/g) ?? []).map((r) => r.length));
+  const fence = '`'.repeat(Math.max(3, longest + 1));
+  return [`> ${fence}`, ...parts.map((q) => (q ? `> ${q}` : '>')), `> ${fence}`];
 }
 
 /** One markdown section per note, led by a status line. Ends with one newline. */

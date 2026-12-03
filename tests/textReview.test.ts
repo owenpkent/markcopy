@@ -80,21 +80,22 @@ describe('text review files', () => {
     expect(md).toContain('## n1  L3  note');
     expect(md).toContain('## n2  L12-14  note');
     expect(md).toContain('## n4  no lines  note');
-    expect(md).toContain('> First paragraph\\.\n> Second paragraph\\, with a comma\\.\n');
-    // Leading spaces and tabs become non-breaking spaces, one per column (tabs at 4).
-    expect(md).toContain('> &#160;&#160;&#160;&#160;return obj\\.value\\(\\)');
-    expect(md).toContain('> &#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;x \\= 1');
-    // Every ASCII punctuation character is escaped, so quoted text reads back as itself.
-    expect(md).toContain('> \\_\\_init\\_\\_ and \\*args\\, ');
+    expect(md).toContain('> ```\n> First paragraph.\n> Second paragraph, with a comma.\n> ```\n');
+    // Verbatim: no escaping, indent and tabs kept.
+    expect(md).toContain('> ```\n> def f(obj):\n>     return obj.value()\n> \t\t  x = 1\n> ```');
+    // A blank line is a bare `>`; the fence is one backtick longer than the longest run.
+    expect(md).toContain(
+      '> ````\n> __init__ and *args, [link](url) # not a heading\n>\n> 1. not a list, run `ls` or ```fence```\n> ````',
+    );
     expect(md).not.toMatch(/fps|Pin:|Area:/);
   });
 
-  it('keeps blank lines and stripped edges in a quote as Python does', () => {
+  it('keeps a quote verbatim in a fence, trailing spaces and blank lines included', () => {
     const file = loadSidecar(
       `${head}notes:\n- id: n1\n  target: source\n  quote: {exact: "a  \\n\\nb \\n"}\n  kind: note\n  done: false\n  created: x\n`,
     ).file!;
-    // splitlines gives 'a  ', '', 'b '; rstrip takes the trailing spaces of each "> " line.
-    expect(reviewMarkdown(file)).toContain('> a\n>\n> b\n');
+    // splitlines gives 'a  ', '', 'b ' (no piece after the last break).
+    expect(reviewMarkdown(file)).toContain('> ```\n> a  \n>\n> b \n> ```\n');
   });
 
   it('accepts a text file with or without fps', () => {

@@ -83,10 +83,11 @@ notes:
   target: source
   quote: {exact: '__init__ and *args, [link](url) # not a heading
 
-      1. not a list'}
+
+      1. not a list, run `ls` or ```fence```'}
   lines: [26, 27]
   kind: note
-  text: Markdown punctuation is escaped in the export.
+  text: Markdown stays verbatim in a fenced block in the export.
   done: false
   applied_op: null
   checkpoint: null

@@ -72,10 +72,11 @@ notes:
   target: source
   quote: {exact: '__init__ and *args, [link](url) # not a heading
 
-      1. not a list'}
+
+      1. not a list, run `ls` or ```fence```'}
   lines: [26, 27]
   kind: note
-  text: Markdown punctuation is escaped in the export.
+  text: Markdown stays verbatim in a fenced block in the export.
   done: false
   applied_op: null
   checkpoint: null
@@ -86,7 +87,7 @@ notes:
   quote: {exact: "def f(obj):\n    return obj.value()\n\t\t  x = 1"}
   lines: [30, 32]
   kind: note
-  text: Indented lines keep their indent in the export.
+  text: Indented lines keep their indent in the fenced block.
   done: false
   applied_op: null
   checkpoint: null

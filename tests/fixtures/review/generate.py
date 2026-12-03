@@ -374,10 +374,10 @@ def texts() -> None:
     done["done"] = True
     add(rev, quote={"exact": LONG_QUOTE, "prefix": "x" * 32, "suffix": "y" * 32},
         lines=[22, 24], text="")
-    add(rev, quote={"exact": "__init__ and *args, [link](url) # not a heading\n1. not a list"},
-        lines=[26, 27], text="Markdown punctuation is escaped in the export.")
+    add(rev, quote={"exact": "__init__ and *args, [link](url) # not a heading\n\n1. not a list, run `ls` or ```fence```"},
+        lines=[26, 27], text="Markdown stays verbatim in a fenced block in the export.")
     add(rev, quote={"exact": "def f(obj):\n    return obj.value()\n\t\t  x = 1"},
-        lines=[30, 32], text="Indented lines keep their indent in the export.")
+        lines=[30, 32], text="Indented lines keep their indent in the fenced block.")
     finish(rev)
 
     # A text review with no notes yet: what Review.new saves.
