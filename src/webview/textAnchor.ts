@@ -194,11 +194,18 @@ function candidates(
       }
     }
     if (lines) {
+      // One window over all the hinted blocks, so a quote that crosses blocks is inside it.
+      let from = Infinity;
+      let to = -1;
       for (const b of doc.blocks) {
         if (b.last >= lines[0] && b.first <= lines[1]) {
-          for (const at of occurrences(hay, exact, b.start, b.end)) {
-            all.add(at);
-          }
+          from = Math.min(from, b.start);
+          to = Math.max(to, b.end);
+        }
+      }
+      if (to >= 0) {
+        for (const at of occurrences(hay, exact, from, to)) {
+          all.add(at);
         }
       }
     }

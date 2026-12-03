@@ -302,3 +302,27 @@ describe('findQuote past the candidate cap', () => {
     expect(findQuote(doc, { exact: 'x' })?.start).toBe(at(0));
   });
 });
+
+describe('findQuote for a quote that crosses blocks, past the cap', () => {
+  // 2,050 identical pairs of paragraphs; the comment is on both paragraphs of the last pair.
+  const paragraphs: string[] = [];
+  for (let i = 0; i < 2050; i++) {
+    paragraphs.push('alpha', 'beta');
+  }
+  const blocks: { start: number; end: number; first: number; last: number }[] = [];
+  let pos = 0;
+  paragraphs.forEach((p, i) => {
+    blocks.push({ start: pos, end: pos + p.length, first: i * 2 + 1, last: i * 2 + 1 });
+    pos += p.length + 1;
+  });
+  const doc = { text: paragraphs.join('\n'), blocks };
+
+  it('round-trips the saved note to the same offsets on the unchanged document', () => {
+    const start = blocks[4098].start;
+    const end = blocks[4099].end;
+    const saved = describeSelection(doc, start, end)!;
+    expect(saved.quote.exact).toBe('alpha\nbeta');
+    const m = findQuote(doc, saved.quote, saved.lines);
+    expect(m && [m.start, m.end]).toEqual([start, end]);
+  });
+});
