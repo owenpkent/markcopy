@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createMarkdownIt } from '../src/render';
 import { escapeAttr, escapeHtml } from '../src/escape';
+import { localImageRef } from '../src/preview-utils';
 
 describe('createMarkdownIt', () => {
   const md = createMarkdownIt();
@@ -31,6 +32,19 @@ describe('createMarkdownIt', () => {
     const html = md.render('```mermaid\nflowchart LR\n  A --> B\n```\n');
     expect(html).toContain('class="mermaid-src"');
     expect(html).toContain('flowchart LR');
+  });
+
+  it('carries the fence line range onto the rendered <pre>', () => {
+    const html = md.render('Intro\n\n```ts\nconst x = 1;\nconst y = 2;\n```\n\n```\nplain\n```\n');
+    expect(html).toContain('<pre data-source-line="2" data-source-end="6" class="hljs">');
+    expect(html).toContain('<pre data-source-line="7" data-source-end="10" class="hljs">');
+    // A fence inside a list is not a top-level block and carries none.
+    expect(md.render('- a\n\n  ```\n  x\n  ```\n')).not.toMatch(/<pre[^>]*data-source-line/);
+    // An indented code block too, and a mermaid placeholder keeps its class and style.
+    expect(md.render('    code\n')).toContain('<pre data-source-line="0" data-source-end="1"');
+    expect(md.render('```mermaid\nA-->B\n```\n')).toMatch(
+      /<pre data-source-line="0" data-source-end="3" class="mermaid-src" style="display:none">/,
+    );
   });
 
   it('highlights a fenced code block with highlight.js', () => {
@@ -175,6 +189,20 @@ describe('createMarkdownIt', () => {
       resolveImage: (src: string) => `webview:${src}`,
     });
     expect(html).toContain('src="webview:media/x.png"');
+  });
+
+  // The renderer escapes a destination before the hook sees it; localImageRef
+  // is what turns that back into the name on disk (see src/extension.ts).
+  it('hands env.resolveImage a path that localImageRef decodes to the file name', () => {
+    const seen: string[] = [];
+    const env = {
+      resolveImage: (src: string) => {
+        seen.push(localImageRef(src)?.path ?? src);
+        return src;
+      },
+    };
+    md.render('![a](<my photo.png>)\n\n![b](café.png)\n\n![c](my%20photo.png)\n', env);
+    expect(seen).toEqual(['my photo.png', 'café.png', 'my photo.png']);
   });
 
   it('routes a raw HTML <img> src through env.resolveImage too', () => {

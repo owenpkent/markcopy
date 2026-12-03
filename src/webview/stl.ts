@@ -1144,7 +1144,13 @@ function renderStats(): void {
 // ---------------------------------------------------------------------------
 // Loading
 // ---------------------------------------------------------------------------
+// Counts the models asked for. Reading one can take seconds, and a second can
+// be asked for meanwhile (the file was replaced on disk); a model that is no
+// longer the one asked for last is dropped when it is ready, not shown.
+let loadGeneration = 0;
+
 function loadModel(msg: LoadMessage): void {
+  const generation = ++loadGeneration;
   fileName = msg.name;
   documentIsGcode = msg.format === 'gcode';
   filePath = msg.path ?? '';
@@ -1175,11 +1181,24 @@ function loadModel(msg: LoadMessage): void {
   // Unpacking and reading a slicer project, a GLB or a STEP file runs to
   // seconds for a few million triangles, all on this thread. Say so first, and
   // give the browser a frame to paint it before the parse holds the thread.
-  progress = (text) => showStats([text]);
+  // A build for a model asked for before this one can still report after this
+  // one is on screen; its words are not the readout's any more.
+  progress = (text) => {
+    if (generation === loadGeneration) {
+      showStats([text]);
+    }
+  };
   showStats([`Reading ${msg.name}…`]);
   const format = msg.format;
   window.setTimeout(
-    () => void build(format, msg.name, raw, css, objExtras(msg)).then(showPrimary),
+    () =>
+      void build(format, msg.name, raw, css, objExtras(msg)).then((built) => {
+        if (generation === loadGeneration) {
+          showPrimary(built);
+        } else if (typeof built !== 'string') {
+          disposeModel(built);
+        }
+      }),
     16,
   );
 }
@@ -2297,6 +2316,11 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
   } else if (msg?.type === 'error') {
     fileName = msg.name ?? fileName;
     filePath = msg.path ?? filePath;
+    // A build still running for the model this replaces must not draw over the
+    // failure once it settles, and neither must a queued comparison, whose
+    // `setOther` would replace the error with triangle counts.
+    loadGeneration++;
+    compareGeneration++;
     showError(msg.message, msg.openAsText === true);
   } else if (msg?.type === 'toast') {
     toast(msg.message);
