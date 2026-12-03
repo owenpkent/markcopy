@@ -53,11 +53,26 @@ const BLOCK_TAGS = new Set([
   'UL',
 ]);
 
+/** Whether an element is not displayed (`hidden`, `display: none`), with everything inside it. */
+function notDisplayed(el: Element): boolean {
+  if (el.hasAttribute('hidden')) {
+    return true;
+  }
+  try {
+    return getComputedStyle(el).display === 'none';
+  } catch {
+    return false;
+  }
+}
+
 /** Whether `node` is inside content the text skips, or is itself a skipped element. */
 export function inSkipped(node: Node | null, root: Node): boolean {
   let n: Node | null = node;
   while (n && n !== root) {
-    if (n.nodeType === Node.ELEMENT_NODE && (n as Element).matches(SKIPPED)) {
+    if (
+      n.nodeType === Node.ELEMENT_NODE &&
+      ((n as Element).matches(SKIPPED) || notDisplayed(n as Element))
+    ) {
       return true;
     }
     n = n.parentNode;
@@ -121,7 +136,10 @@ export function readDisplayedText(root: HTMLElement): DomText {
 
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
     acceptNode(n) {
-      if (n.nodeType === Node.ELEMENT_NODE && (n as Element).matches(SKIPPED)) {
+      if (
+        n.nodeType === Node.ELEMENT_NODE &&
+        ((n as Element).matches(SKIPPED) || notDisplayed(n as Element))
+      ) {
         return NodeFilter.FILTER_REJECT;
       }
       return NodeFilter.FILTER_ACCEPT;

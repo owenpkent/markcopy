@@ -49,6 +49,30 @@ describe('readDisplayedText', () => {
     expect(readDisplayedText(root).doc.text).toBe('Shown text');
   });
 
+  it('leaves out hidden subtrees, so they never reach a quote or its context', () => {
+    const root = page(
+      '<p data-source-line="0" data-source-end="1">before <span hidden>SECRET</span>' +
+        '<span style="display: none">gone <b>too</b></span>after, and <em>more</em> text.</p>',
+    );
+    const dom = readDisplayedText(root);
+    expect(dom.doc.text).toBe('before after, and more text.');
+    // A selection across the hidden span, and the context beside it.
+    const from = dom.doc.text.indexOf('before');
+    const picked = describeSelection(dom.doc, from, dom.doc.text.indexOf('and'));
+    expect(picked?.quote.exact).toBe('before after,');
+    const inner = describeSelection(
+      dom.doc,
+      dom.doc.text.indexOf('after'),
+      dom.doc.text.indexOf(','),
+    );
+    expect(inner?.quote).toMatchObject({ exact: 'after', prefix: 'before ' });
+    expect(JSON.stringify(picked)).not.toMatch(/SECRET|gone/);
+    // The range's ends sit in shown text (it spans the hidden span, which is not displayed).
+    const r = dom.rangeFor(from, from + 'before after'.length)!;
+    expect(r.startContainer.textContent).toBe('before ');
+    expect(r.endContainer.textContent).toBe('after, and ');
+  });
+
   it('keeps line breaks inside a code block', () => {
     const root = page('<pre data-source-line="0" data-source-end="3"><code>a\nb\n</code></pre>');
     expect(readDisplayedText(root).doc.text.trim()).toBe('a\nb');
