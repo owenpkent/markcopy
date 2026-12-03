@@ -33,6 +33,7 @@ class FakeAudioContext {
     right[20] = -1;
     return Promise.resolve({
       numberOfChannels: 2,
+      sampleRate: 48_000,
       duration: 120,
       getChannelData: (c: number) => (c === 0 ? left : right),
     });
@@ -172,6 +173,29 @@ describe('waveform', () => {
     const canvas = document.getElementById('mc-wave-canvas');
     expect(canvas?.getAttribute('aria-hidden')).toBe('true');
     expect(canvas?.hasAttribute('tabindex')).toBe(false);
+  });
+
+  it('shows a meter per channel from the same decode, and latches a clip until clicked', async () => {
+    const { audio, clock } = await boot();
+    const meters = document.getElementById('mc-meters') as HTMLElement;
+    expect(meters.hidden).toBe(true);
+    await vi.waitFor(() => expect(canvasShown()).toBe(true));
+    expect(meters.hidden).toBe(false);
+    expect(document.getElementById('mc-meters-canvas')?.getAttribute('aria-hidden')).toBe('true');
+    expect(meters.title).toBe('');
+    // The right channel's full-scale sample sits in the first 20 ms window.
+    Object.defineProperty(audio, 'paused', { configurable: true, get: () => false });
+    clock.time = 0.01;
+    audio.dispatchEvent(new Event('play'));
+    expect(meters.title).toContain('Clipping');
+    Object.defineProperty(audio, 'paused', { configurable: true, get: () => true });
+    meters.click();
+    expect(meters.title).toBe('');
+  });
+
+  it('keeps the meters hidden when the waveform is skipped or cannot decode', async () => {
+    await boot(200 * 1024 * 1024);
+    expect(document.getElementById('mc-meters')?.hidden).toBe(true);
   });
 
   it('skips decoding above the size cap and says why', async () => {

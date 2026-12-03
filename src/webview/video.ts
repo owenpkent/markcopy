@@ -6,7 +6,9 @@
 // does not need to be. The <video> element is handed a webview-resource URI and
 // streams the file straight off disk, seeking with range requests, so a 2 GB
 // clip costs the same in memory as a 2 MB one.
-import { positionReadout } from './audioInfo';
+import { METER_RATE, positionReadout } from './audioInfo';
+import { createMeters } from './audioMeters';
+import { unpackLevels } from '../meterCodec';
 import { attachSeekBar, setSeekFill } from './seekBar';
 import { createMenu, revealLabel, type MenuEntry } from './menu';
 import {
@@ -942,6 +944,77 @@ scrubBox.append(timeEl, seekSlider, remainEl);
 controlBar.append(playBtn, volumeBox, scrubBox, fullscreenBtn);
 document.body.insertBefore(controlBar, statusEl);
 
+// The channel meters, above the control bar. The host measures the levels with
+// ffmpeg (src/videoMeters.ts) and posts them once; until then, and for a file with
+// no audio or no ffmpeg, the strip stays hidden and takes no room.
+const metersEl = document.createElement('div');
+metersEl.id = 'mc-meters';
+document.body.insertBefore(metersEl, controlBar);
+const meters = createMeters(metersEl, video);
+for (const name of ['play', 'pause', 'seeked', 'ended']) {
+  video.addEventListener(name, () => meters.wake());
+}
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => meters.draw()).observe(metersEl);
+}
+if (typeof MutationObserver !== 'undefined') {
+  new MutationObserver(() => meters.draw()).observe(document.body, {
+    attributes: true,
+    attributeFilter: ['class', 'data-mc-theme'],
+  });
+}
+
+/** A `meters` message's levels, or undefined for anything malformed. */
+function readMeters(msg: { channels?: unknown; rate?: unknown; data?: unknown }) {
+  if (msg.rate !== METER_RATE || typeof msg.data !== 'string' || typeof msg.channels !== 'number') {
+    return undefined;
+  }
+  let binary: string;
+  try {
+    binary = atob(msg.data);
+  } catch {
+    return undefined;
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const levels = unpackLevels(bytes, msg.channels);
+  return levels && levels.length <= 32 && levels[0].peak.length > 0 ? levels : undefined;
+}
+
+function onMeters(msg: { channels?: unknown; rate?: unknown; data?: unknown }): void {
+  const levels = readMeters(msg);
+  if (!levels) {
+    return;
+  }
+  metersNote.hidden = true;
+  meterCanvas.hidden = false;
+  meters.setEnvelopes(levels);
+  // The stage gives up the strip's height (canvas, border and the gap above it).
+  document.body.style.setProperty('--mc-meters-h', `${meters.heightPx() + 10}px`);
+}
+
+// In Restricted Mode the host may not run ffmpeg, so the strip says why it is
+// empty instead of staying silently absent. Real levels replace the note.
+const metersNote = document.createElement('p');
+metersNote.id = 'mc-meters-note';
+metersNote.textContent = 'Channel meters need a trusted workspace.';
+metersNote.hidden = true;
+metersEl.append(metersNote);
+const meterCanvas = metersEl.querySelector('canvas') as HTMLCanvasElement;
+
+function onMetersUntrusted(): void {
+  if (meters.heightPx() > 0) {
+    return;
+  }
+  meterCanvas.hidden = true;
+  metersNote.hidden = false;
+  metersEl.hidden = false;
+  const h = Math.ceil(metersEl.getBoundingClientRect().height);
+  document.body.style.setProperty('--mc-meters-h', `${(h || 30) + 10}px`);
+}
+
 // The seek thumb's width in px, matching `.mc-video-seek` in src/videoEditor.ts.
 const SEEK_THUMB = 12;
 
@@ -1272,7 +1345,9 @@ window.addEventListener('message', (event: MessageEvent) => {
     | ProxyMessage
     | { type: 'error'; message: string }
     | { type: 'setTheme'; value: string }
-    | { type: 'toast'; message: string };
+    | { type: 'toast'; message: string }
+    | { type: 'meters'; channels?: unknown; rate?: unknown; data?: unknown }
+    | { type: 'metersUntrusted' };
   if (!msg || review.onMessage(msg)) {
     return;
   }
@@ -1286,6 +1361,10 @@ window.addEventListener('message', (event: MessageEvent) => {
     applyTheme(msg.value);
   } else if (msg.type === 'toast') {
     toast(msg.message);
+  } else if (msg.type === 'meters') {
+    onMeters(msg);
+  } else if (msg.type === 'metersUntrusted') {
+    onMetersUntrusted();
   }
 });
 

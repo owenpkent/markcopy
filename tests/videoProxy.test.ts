@@ -246,7 +246,13 @@ describe('parseProbe', () => {
         height: 1080,
         r_frame_rate: '24/1',
       },
-      { index: 1, codec_type: 'audio', codec_name: 'pcm_s24le' },
+      {
+        index: 1,
+        codec_type: 'audio',
+        codec_name: 'pcm_s24le',
+        channels: 6,
+        sample_rate: '48000',
+      },
     ],
     format: { duration: '5.000000' },
   });
@@ -261,6 +267,8 @@ describe('parseProbe', () => {
       hasAlpha: true,
       hasAudio: true,
       audioCodec: 'pcm_s24le',
+      audioChannels: 6,
+      audioSampleRate: 48_000,
       codec: 'prores',
       profile: '4444',
     });
@@ -275,6 +283,8 @@ describe('parseProbe', () => {
 
   it('reads the average rate beside the nominal one, and asks for both', () => {
     expect(probeArgs('a.mp4').join(' ')).toContain('r_frame_rate,avg_frame_rate');
+    // The meter pass needs the audio stream's layout.
+    expect(probeArgs('a.mp4').join(' ')).toContain('channels,sample_rate');
     const avg = (raw: unknown) =>
       parseProbe(
         JSON.stringify({

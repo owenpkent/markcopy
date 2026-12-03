@@ -1,0 +1,85 @@
+// The video preview's channel meter pass: ffmpeg decodes the file's first audio
+// track to raw 32-bit float PCM on stdout, MeterStream turns it into a peak and an
+// RMS value per 20 ms window per channel as it arrives, and the result is packed one
+// byte per value (src/meterCodec.ts) for the page. Nothing is written to disk and
+// the PCM is never held whole. The pass runs on one thread (`-threads 1`) so a long
+// file costs one core for a while rather than the whole machine. Free of `vscode`.
+import { packLevels } from './meterCodec';
+import { MAX_METER_CHANNELS, MeterStream, STREAM_METER_RATE } from './meterStream';
+import { run } from './videoProxy';
+
+/** The meters message the host posts to the video page. */
+export interface MetersMessage {
+  type: 'meters';
+  channels: number;
+  /** Windows per second. */
+  rate: number;
+  /** packLevels() output, base64. */
+  data: string;
+}
+
+/** ffmpeg arguments for the PCM pass over `input`'s first audio stream. */
+export function meterArgs(input: string): string[] {
+  return [
+    '-nostdin',
+    '-v',
+    'error',
+    '-threads',
+    '1',
+    '-i',
+    input,
+    '-map',
+    '0:a:0',
+    '-vn',
+    '-sn',
+    '-dn',
+    '-c:a',
+    'pcm_f32le',
+    '-f',
+    'f32le',
+    'pipe:1',
+  ];
+}
+
+/** Whether a probed track can be metered: some channels, within the cap, and a rate. */
+export function canMeter(channels: number | undefined, sampleRate: number | undefined): boolean {
+  return (
+    Number.isInteger(channels) &&
+    (channels ?? 0) >= 1 &&
+    (channels ?? 0) <= MAX_METER_CHANNELS &&
+    Number.isFinite(sampleRate) &&
+    (sampleRate ?? 0) > 0
+  );
+}
+
+/**
+ * Measure `input`'s first audio track. Rejects if ffmpeg fails, exits non-zero,
+ * produces no audio, or `signal` aborts (which kills it).
+ */
+export async function measureLevels(
+  ffmpeg: string,
+  input: string,
+  channels: number,
+  sampleRate: number,
+  signal?: AbortSignal,
+  runTool: typeof run = run,
+): Promise<MetersMessage> {
+  const stream = new MeterStream(channels, sampleRate);
+  const result = await runTool(ffmpeg, meterArgs(input), {
+    signal,
+    onStdoutBytes: (chunk) => stream.push(chunk),
+  });
+  if (result.code !== 0) {
+    throw new Error(`ffmpeg exited with code ${result.code}`);
+  }
+  const levels = stream.finish();
+  if (stream.length === 0) {
+    throw new Error('no audio decoded');
+  }
+  return {
+    type: 'meters',
+    channels,
+    rate: STREAM_METER_RATE,
+    data: Buffer.from(packLevels(levels)).toString('base64'),
+  };
+}

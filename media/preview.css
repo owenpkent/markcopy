@@ -3407,6 +3407,23 @@ body.mc-audio #mc-wave {
   touch-action: none;
   user-select: none;
 }
+/* Channel meters: one bar per channel, drawn on a canvas sized by its channel count. */
+body.mc-audio #mc-meters {
+  flex: none;
+  width: min(100%, 880px);
+  border: 1px solid var(--mc-border);
+  border-radius: 6px;
+  background: var(--mc-pre-bg);
+  user-select: none;
+}
+body.mc-audio #mc-meters[title]:not([title='']) {
+  cursor: pointer;
+}
+body.mc-audio #mc-meters-canvas {
+  display: block;
+  width: 100%;
+}
+body.mc-audio #mc-meters[hidden],
 body.mc-audio #mc-wave[hidden],
 body.mc-audio #mc-wave-canvas[hidden],
 body.mc-audio .mc-wave-status[hidden],

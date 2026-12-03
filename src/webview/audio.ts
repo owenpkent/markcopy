@@ -13,6 +13,7 @@ import {
   WAVEFORM_DECODE_BUDGET,
   WAVEFORM_SIZE_CAP,
   analyzeChannels,
+  meterEnvelopes,
   cycleSpeed,
   decodedBytes,
   describeAudioError,
@@ -32,6 +33,7 @@ import {
   type DetailRow,
 } from './audioInfo';
 import type { AudioDetails } from '../messages/audioDetails';
+import { createMeters } from './audioMeters';
 import { createReview, isTextEntry } from './videoReview';
 import { fromHost } from './fromHost';
 import { attachSeekBar, setSeekFill } from './seekBar';
@@ -98,6 +100,10 @@ waveStatus.setAttribute('role', 'status');
 waveStatus.hidden = true;
 waveEl.append(waveCanvas, waveStatus);
 
+// The channel meters under the waveform, fed from the same decode (src/webview/audioMeters.ts).
+const metersEl = box('div', 'mc-meters', '');
+const meters = createMeters(metersEl, audio);
+
 // The details panel: a two-column grid of rows, then the tags. textContent only.
 const detailsEl = box('section', 'mc-audio-details', '');
 detailsEl.setAttribute('aria-label', 'Audio details');
@@ -122,7 +128,7 @@ tagsGrid.className = 'mc-audio-grid';
 tagsGrid.hidden = true;
 detailsEl.append(detailsHead, detailsGrid, tagsHead, tagsGrid);
 
-stage.append(nameEl, infoEl, waveEl, detailsEl, errorEl, openEl);
+stage.append(nameEl, infoEl, waveEl, metersEl, detailsEl, errorEl, openEl);
 
 const toolbarEl = box('div', 'mc-toolbar', 'bottom:18px;');
 toolbarEl.setAttribute('role', 'toolbar');
@@ -663,22 +669,35 @@ waveEl.addEventListener('pointerleave', () => {
 });
 
 if (typeof ResizeObserver !== 'undefined') {
-  new ResizeObserver(() => drawWave()).observe(waveEl);
+  new ResizeObserver(() => {
+    drawWave();
+    meters.draw();
+  }).observe(waveEl);
 }
 // A theme change moves the --mc-* tokens: the markcopy.theme setting sets
 // data-mc-theme, and VS Code flips its own theme class on <body>.
 if (typeof MutationObserver !== 'undefined') {
-  new MutationObserver(() => drawWave()).observe(document.body, {
+  new MutationObserver(() => {
+    drawWave();
+    meters.draw();
+  }).observe(document.body, {
     attributes: true,
     attributeFilter: ['class', 'data-mc-theme'],
   });
 }
-audio.addEventListener('play', waveLoop);
+audio.addEventListener('play', () => {
+  waveLoop();
+  meters.wake();
+});
 audio.addEventListener('pause', () => {
   stopWaveLoop();
   drawWave();
+  meters.wake();
 });
-audio.addEventListener('seeked', drawWave);
+audio.addEventListener('seeked', () => {
+  drawWave();
+  meters.wake();
+});
 audio.addEventListener('timeupdate', drawWave);
 audio.addEventListener('durationchange', drawWave);
 
@@ -714,6 +733,7 @@ async function buildWaveform(src: string, bytes: number): Promise<void> {
   decoded = undefined;
   hoverX = -1;
   waveEl.hidden = true;
+  meters.setEnvelopes(undefined);
   setWaveStatus('');
   renderDetails();
   if (bytes > WAVEFORM_SIZE_CAP) {
@@ -763,6 +783,7 @@ async function buildWaveform(src: string, bytes: number): Promise<void> {
     }
     const facts: DecodedFacts = { duration: buffer.duration, channels: buffer.numberOfChannels };
     const result = await analyzeChannels(channels);
+    const levels = run === decodeRun ? await meterEnvelopes(channels, buffer.sampleRate) : [];
     // The decoded PCM is the big allocation: drop it before anything else happens.
     channels.length = 0;
     buffer = null;
@@ -781,6 +802,7 @@ async function buildWaveform(src: string, bytes: number): Promise<void> {
     setWaveStatus('');
     renderDetails();
     drawWave();
+    meters.setEnvelopes(levels);
   } catch {
     // Undecodable here (AAC without a decoder, a damaged file, a fetch refused): the
     // waveform is simply absent, and the player carries on.

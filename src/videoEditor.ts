@@ -7,6 +7,7 @@ import { applyMarkcopySetting } from './settingsScope';
 import { parseVideoMessage } from './messages/video';
 import { isViewerSetting } from './messages/settings';
 import { ReviewSession, type ProbeInfo } from './videoReview';
+import { canMeter, measureLevels, type MetersMessage } from './videoMeters';
 import {
   audioCodecLabel,
   canRemux,
@@ -112,6 +113,8 @@ export class VideoEditorProvider implements vscode.CustomReadonlyEditorProvider 
           await this.sendLoad(webview, document.uri, proxy.current);
           // Review mode follows the sidecar: one beside the video, or the setting.
           await review.onReady();
+          // The channel meters: measured once per panel, re-sent to a reloaded page.
+          void proxy.sendMeters();
           break;
         case 'revealInOS':
           revealInOs(document.uri);
@@ -181,8 +184,11 @@ export class VideoEditorProvider implements vscode.CustomReadonlyEditorProvider 
         .get<string>('theme', 'auto');
       void webview.postMessage({ type: 'setTheme', value });
     });
+    // Trusting the folder while the panel is open measures the meters at once.
+    const trustListener = vscode.workspace.onDidGrantWorkspaceTrust(() => void proxy.sendMeters());
     panel.onDidDispose(() => {
       themeListener.dispose();
+      trustListener.dispose();
       review.dispose();
       // The proxy is scratch, not an export: nothing offers to keep it, so the
       // panel closing is what it was scoped to.
@@ -292,7 +298,7 @@ export class VideoEditorProvider implements vscode.CustomReadonlyEditorProvider 
     position: fixed;
     /* --mc-notice-h is the sound notice's height, set by the webview while it is
        up, so the notice pushes the control bar up rather than covering it. */
-    inset: 0 0 calc(var(--mc-status-h) + var(--mc-notice-h, 0px) + var(--mc-bar-h)) 0;
+    inset: 0 0 calc(var(--mc-status-h) + var(--mc-notice-h, 0px) + var(--mc-bar-h) + var(--mc-meters-h, 0px)) 0;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -338,6 +344,25 @@ export class VideoEditorProvider implements vscode.CustomReadonlyEditorProvider 
     color: var(--mc-video-fg);
   }
   #mc-controls[hidden], body.mc-review #mc-controls { display: none; }
+  /* The channel meters, between the stage and the control bar. The webview sets
+     --mc-meters-h once the levels arrive; review mode has its own layout and
+     drops the strip, and an overlay (the stage hidden) hides it too. */
+  #mc-meters {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(var(--mc-status-h) + var(--mc-notice-h, 0px) + var(--mc-bar-h));
+    border: 1px solid var(--mc-border);
+    border-radius: 6px;
+    background: var(--mc-pre-bg);
+    user-select: none;
+  }
+  #mc-meters[title]:not([title='']) { cursor: pointer; }
+  #mc-meters-canvas { display: block; width: 100%; }
+  #mc-meters-canvas[hidden], #mc-meters-note[hidden] { display: none; }
+  #mc-meters-note { margin: 0; padding: 6px 12px; font-size: 12px; color: var(--mc-quote-fg); }
+  #mc-meters[hidden], body.mc-review #mc-meters, #mc-stage[hidden] ~ #mc-meters { display: none; }
+  body.mc-review { --mc-meters-h: 0px !important; }
   /* The time, the seek slider and the time left, one group that takes the room
      between the speaker and full screen. Both times always show. */
   .mc-video-scrub {
@@ -556,6 +581,9 @@ class ProxySession {
   // The sound offer is made at most once per panel, so a webview that reports
   // `playable` again (a reload, a second load) cannot nag after a Dismiss.
   private soundOffered = false;
+  // The channel meter pass: one per panel, its result kept for a reloaded page.
+  private meterAbort: AbortController | undefined;
+  private meters: MetersMessage | undefined;
 
   constructor(
     private readonly source: vscode.Uri,
@@ -786,9 +814,71 @@ class ProxySession {
     this.abort?.abort();
   }
 
+  /**
+   * Post the channel meter levels, measuring them first if this panel has not.
+   * Silent on every failure (no ffmpeg, an untrusted workspace, no audio track,
+   * the setting off, a decode error): the page simply shows no meters.
+   */
+  async sendMeters(): Promise<void> {
+    if (this.meters) {
+      void this.webview.postMessage(this.meters);
+      return;
+    }
+    if (this.meterAbort) {
+      // Already measuring; the result is posted when it lands.
+      return;
+    }
+    const cfg = vscode.workspace.getConfiguration('markcopy', this.source);
+    if (!cfg.get<boolean>('video.meters', true) || this.source.scheme !== 'file') {
+      return;
+    }
+    if (!vscode.workspace.isTrusted) {
+      // The one silent failure worth a word: everything else (no ffmpeg, no audio)
+      // is the file's or the machine's, but this one the reader can fix with a click.
+      // Granting trust calls this again, which replaces the note with the meters.
+      void this.webview.postMessage({ type: 'metersUntrusted' });
+      return;
+    }
+    const abort = new AbortController();
+    this.meterAbort = abort;
+    try {
+      const tools = await this.find(cfg);
+      if (!tools || this.disposed) {
+        return;
+      }
+      const probe = await this.probe(tools.ffprobe);
+      if (
+        !probe.hasAudio ||
+        !canMeter(probe.audioChannels, probe.audioSampleRate) ||
+        this.disposed
+      ) {
+        return;
+      }
+      const message = await measureLevels(
+        tools.ffmpeg,
+        this.source.fsPath,
+        probe.audioChannels ?? 0,
+        probe.audioSampleRate ?? 0,
+        abort.signal,
+      );
+      if (this.disposed) {
+        return;
+      }
+      this.meters = message;
+      void this.webview.postMessage(message);
+    } catch {
+      // No meters for this file; playback is unaffected.
+    } finally {
+      if (this.meterAbort === abort && !this.meters) {
+        this.meterAbort = undefined;
+      }
+    }
+  }
+
   async dispose(): Promise<void> {
     this.disposed = true;
     this.abort?.abort();
+    this.meterAbort?.abort();
     if (this.built) {
       await removeQuietly(this.built.path);
       this.built = undefined;
@@ -842,6 +932,8 @@ class ProxySession {
       hasAlpha: false,
       hasAudio: false,
       audioCodec: '',
+      audioChannels: 0,
+      audioSampleRate: 0,
       codec: '',
       profile: '',
     }));

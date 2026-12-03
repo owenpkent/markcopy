@@ -68,6 +68,9 @@ export interface SourceProbe {
   hasAudio: boolean;
   /** ffmpeg's name for the first audio stream's codec, e.g. `aac`. Empty when there is none. */
   audioCodec: string;
+  /** The first audio stream's channel count and sample rate in Hz, when ffprobe gave them (the meter pass needs both). */
+  audioChannels?: number;
+  audioSampleRate?: number;
   /** ffmpeg's codec name, e.g. `prores`. Empty when there is no video stream. */
   codec: string;
   /** ffmpeg's profile name, e.g. `4444`. Often absent. */
@@ -269,7 +272,7 @@ export function probeArgs(input: string): string[] {
     '-print_format',
     'json',
     '-show_entries',
-    'format=duration:stream=index,codec_type,codec_name,profile,pix_fmt,width,height,r_frame_rate,avg_frame_rate:stream_tags=alpha_mode',
+    'format=duration:stream=index,codec_type,codec_name,profile,pix_fmt,width,height,r_frame_rate,avg_frame_rate,channels,sample_rate:stream_tags=alpha_mode',
     '-i',
     input,
   ];
@@ -345,6 +348,8 @@ export function parseProbe(json: string): SourceProbe {
       (video?.tags as { alpha_mode?: unknown } | undefined)?.alpha_mode === '1',
     hasAudio: audio !== undefined,
     audioCodec: typeof audio?.codec_name === 'string' ? audio.codec_name : '',
+    audioChannels: firstNumber(audio?.channels),
+    audioSampleRate: firstNumber(audio?.sample_rate),
     codec: typeof video?.codec_name === 'string' ? video.codec_name : '',
     profile: typeof video?.profile === 'string' ? video.profile : '',
   };
@@ -837,6 +842,8 @@ interface RunOptions {
   /** Kill the process if `onStdout` goes this long without being called. */
   stallMs?: number;
   onStdout?: (chunk: string) => void;
+  /** Raw stdout bytes, undecoded, for a tool that writes binary (the meter pass's PCM). Wins over `onStdout`. */
+  onStdoutBytes?: (chunk: Buffer) => void;
 }
 
 /**
@@ -850,7 +857,7 @@ interface RunOptions {
 export function run(
   command: string,
   args: string[],
-  { signal, stallMs, onStdout }: RunOptions,
+  { signal, stallMs, onStdout, onStdoutBytes }: RunOptions,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     let child;
@@ -929,15 +936,21 @@ export function run(
       kill();
     }
 
-    child.stdout?.setEncoding('utf8');
-    child.stdout?.on('data', (chunk: string) => {
+    if (!onStdoutBytes) {
+      child.stdout?.setEncoding('utf8');
+    }
+    child.stdout?.on('data', (chunk: string | Buffer) => {
       armStall();
-      if (onStdout) {
+      if (onStdoutBytes) {
+        // PCM: decoding it as UTF-8 would corrupt it, and keeping it would hold
+        // the whole decoded track.
+        onStdoutBytes(chunk as Buffer);
+      } else if (onStdout) {
         // Handed straight on and dropped. The transcode streams `-progress`
         // here and reads each chunk as it lands; keeping the chunks too would
         // hold megabytes of superseded timestamps for the length of an encode
         // that nothing ever reads back.
-        onStdout(chunk);
+        onStdout(chunk as string);
       } else {
         stdout += chunk;
       }

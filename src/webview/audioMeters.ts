@@ -1,0 +1,259 @@
+// The channel meters of the audio and video previews: one horizontal bar per channel under the
+// waveform, a solid RMS bar inside a lighter peak bar, a peak-hold tick, a clip
+// light, and a dBFS scale. The levels come from meterEnvelopes() over the same
+// decode as the waveform, read at the element's currentTime, so playback itself
+// never passes through Web Audio. A clip light stays lit until the meters are
+// clicked or another file loads. The canvas is decorative (aria-hidden): the
+// details panel states the levels in text.
+import {
+  CLIP_THRESHOLD,
+  METER_FLOOR_DB,
+  METER_HOLD_S,
+  METER_TICKS,
+  channelLabels,
+  meterDb,
+  meterFall,
+  meterFraction,
+  meterIndex,
+  meterReadout,
+  windowLevels,
+  type MeterEnvelope,
+} from './audioInfo';
+
+const LANE = 12;
+const GAP = 6;
+const PAD = 8;
+const SCALE = 16;
+const LABEL_W = 34;
+const VALUE_W = 46;
+const CLIP_W = 8;
+// A jump of more than this between frames is a seek, not playback.
+const SEEK_JUMP_S = 0.25;
+
+interface ChannelState {
+  peak: number;
+  rms: number;
+  hold: number;
+  holdUntil: number;
+  clip: boolean;
+}
+
+export interface Meters {
+  /** Show meters for a fresh decode, or hide them with `undefined`. */
+  setEnvelopes(envelopes: MeterEnvelope[] | undefined): void;
+  /** Start the frame loop (playback started, or the playhead moved). */
+  wake(): void;
+  /** Redraw at the current state, for a resize or a theme change. */
+  draw(): void;
+  /** The canvas's CSS height for the current channels, 0 with no meters. */
+  heightPx(): number;
+}
+
+export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters {
+  const canvas = document.createElement('canvas');
+  canvas.id = 'mc-meters-canvas';
+  canvas.setAttribute('aria-hidden', 'true');
+  host.append(canvas);
+  host.hidden = true;
+
+  let envelopes: MeterEnvelope[] | undefined;
+  let states: ChannelState[] = [];
+  let labels: string[] = [];
+  let lastTime = 0;
+  let lastFrame = 0;
+  let raf = 0;
+
+  const color = (name: string): string =>
+    getComputedStyle(document.body).getPropertyValue(name).trim();
+  const height = (): number => PAD * 2 + states.length * LANE + (states.length - 1) * GAP + SCALE;
+  const anyClip = (): boolean => states.some((s) => s.clip);
+  const resting = (): boolean =>
+    states.every(
+      (s) => s.peak <= METER_FLOOR_DB && s.rms <= METER_FLOOR_DB && s.hold <= METER_FLOOR_DB,
+    );
+  const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+
+  function refreshTitle(): void {
+    host.title = anyClip() ? 'Clipping: click to clear the clip lights' : '';
+  }
+
+  function step(): void {
+    if (!envelopes) {
+      return;
+    }
+    const t = media.currentTime;
+    const frame = now();
+    const dt = lastFrame > 0 ? Math.min(0.1, (frame - lastFrame) / 1000) : 0;
+    lastFrame = frame;
+    const playing = !media.paused && !media.ended;
+    let from = meterIndex(lastTime);
+    const to = meterIndex(t);
+    if (t < lastTime || t - lastTime > SEEK_JUMP_S || from < 0) {
+      from = to;
+    }
+    lastTime = t;
+    for (let c = 0; c < states.length; c++) {
+      const s = states[c];
+      const level = playing && to >= 0 ? windowLevels(envelopes[c], from, to) : { peak: 0, rms: 0 };
+      const peakDb = meterDb(level.peak);
+      s.peak = meterFall(s.peak, peakDb, dt);
+      s.rms = meterFall(s.rms, meterDb(level.rms), dt);
+      if (peakDb >= s.hold) {
+        s.hold = peakDb;
+        s.holdUntil = frame + METER_HOLD_S * 1000;
+      } else if (frame > s.holdUntil) {
+        s.hold = meterFall(s.hold, s.peak, dt);
+      }
+      if (level.peak >= CLIP_THRESHOLD && !s.clip) {
+        s.clip = true;
+        refreshTitle();
+      }
+    }
+  }
+
+  function draw(): void {
+    if (!envelopes || host.hidden) {
+      return;
+    }
+    const ctx = canvas.getContext('2d');
+    const width = Math.floor(host.getBoundingClientRect().width || host.clientWidth);
+    if (!ctx || width <= 0) {
+      return;
+    }
+    const h = height();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.style.height = `${h}px`;
+    const pxW = Math.round(width * dpr);
+    const pxH = Math.round(h * dpr);
+    if (canvas.width !== pxW || canvas.height !== pxH) {
+      canvas.width = pxW;
+      canvas.height = pxH;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, h);
+
+    const fg = color('--mc-fg');
+    const muted = color('--mc-quote-fg');
+    const accent = color('--mc-accent');
+    const border = color('--mc-border');
+    const error = color('--mc-error-fg');
+    const x0 = PAD + LABEL_W;
+    const barW = Math.max(1, width - x0 - CLIP_W - 4 - VALUE_W - PAD);
+    const xOf = (db: number): number => x0 + meterFraction(db) * barW;
+
+    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.textBaseline = 'middle';
+    for (let c = 0; c < states.length; c++) {
+      const s = states[c];
+      const y = PAD + c * (LANE + GAP);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = muted;
+      ctx.textAlign = 'right';
+      ctx.fillText(labels[c], x0 - 8, y + LANE / 2);
+
+      ctx.fillStyle = border;
+      ctx.globalAlpha = 0.45;
+      ctx.fillRect(x0, y, barW, LANE);
+      ctx.fillStyle = accent;
+      ctx.fillRect(x0, y, xOf(s.peak) - x0, LANE);
+      ctx.globalAlpha = 1;
+      ctx.fillRect(x0, y + 2, xOf(s.rms) - x0, LANE - 4);
+      if (s.hold > METER_FLOOR_DB) {
+        ctx.fillStyle = s.hold >= 0 ? error : fg;
+        ctx.fillRect(Math.min(x0 + barW - 2, xOf(s.hold) - 1), y, 2, LANE);
+      }
+
+      const clipX = x0 + barW + 4;
+      ctx.fillStyle = s.clip ? error : border;
+      ctx.globalAlpha = s.clip ? 1 : 0.45;
+      ctx.fillRect(clipX, y, CLIP_W, LANE);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = s.clip ? error : fg;
+      ctx.textAlign = 'right';
+      ctx.fillText(meterReadout(s.hold), width - PAD, y + LANE / 2);
+    }
+
+    // The dBFS scale: a tick for every mark, a number wherever it fits.
+    const scaleY = PAD + states.length * LANE + (states.length - 1) * GAP + 3;
+    ctx.fillStyle = muted;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    let right = Infinity;
+    for (let i = METER_TICKS.length - 1; i >= 0; i--) {
+      const db = METER_TICKS[i];
+      const x = db <= METER_FLOOR_DB ? x0 : xOf(db);
+      ctx.fillRect(Math.round(x) - 0.5, scaleY, 1, 3);
+      const text = String(db);
+      const half = ctx.measureText(text).width / 2 + 3;
+      if (x + half <= right) {
+        ctx.fillText(text, Math.min(x0 + barW - half + 3, Math.max(x0 + half - 3, x)), scaleY + 4);
+        right = x - half;
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function stop(): void {
+    if (raf) {
+      window.cancelAnimationFrame?.(raf);
+      raf = 0;
+    }
+  }
+
+  function loop(): void {
+    step();
+    draw();
+    const playing = !media.paused && !media.ended;
+    if ((playing || !resting()) && window.requestAnimationFrame) {
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        loop();
+      });
+    } else {
+      lastFrame = 0;
+    }
+  }
+
+  function wake(): void {
+    if (!envelopes || raf) {
+      return;
+    }
+    loop();
+  }
+
+  host.addEventListener('click', () => {
+    if (!anyClip()) {
+      return;
+    }
+    for (const s of states) {
+      s.clip = false;
+    }
+    refreshTitle();
+    draw();
+  });
+
+  return {
+    setEnvelopes(next) {
+      stop();
+      envelopes = next && next.length > 0 ? next : undefined;
+      labels = channelLabels(envelopes?.length ?? 0);
+      states = (envelopes ?? []).map(() => ({
+        peak: METER_FLOOR_DB,
+        rms: METER_FLOOR_DB,
+        hold: METER_FLOOR_DB,
+        holdUntil: 0,
+        clip: false,
+      }));
+      lastTime = media.currentTime;
+      lastFrame = 0;
+      host.hidden = envelopes === undefined;
+      refreshTitle();
+      draw();
+      wake();
+    },
+    wake,
+    draw,
+    heightPx: () => (envelopes ? height() : 0),
+  };
+}

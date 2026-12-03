@@ -28,6 +28,8 @@ const watcher = vi.hoisted(() => ({
 const reviewSetting = vi.hoisted(() => ({ on: false }));
 // An error for the next readFile to throw, once: a transient failure on a file that is there.
 const readFailure = vi.hoisted(() => ({ next: undefined as Error | undefined }));
+// Workspace trust: whether it is granted, and who is waiting to hear that it was.
+const trust = vi.hoisted(() => ({ granted: true, listeners: [] as (() => void)[] }));
 
 vi.mock('vscode', () => {
   const asUri = (fsPath: string) => ({
@@ -51,7 +53,13 @@ vi.mock('vscode', () => {
     ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
     env: { openExternal: vi.fn(), clipboard: { writeText: vi.fn(async () => undefined) } },
     workspace: {
-      isTrusted: true,
+      get isTrusted() {
+        return trust.granted;
+      },
+      onDidGrantWorkspaceTrust: (listener: () => void) => {
+        trust.listeners.push(listener);
+        return { dispose: () => trust.listeners.splice(trust.listeners.indexOf(listener), 1) };
+      },
       getConfiguration: vi.fn(() => ({
         get: (key: string, fallback: unknown) =>
           key === 'video.transcode' ? 'auto' : key === 'video.review' ? reviewSetting.on : fallback,
@@ -105,7 +113,15 @@ vi.mock('../src/videoProxy', async (importOriginal) => ({
   ...tools,
 }));
 
+const meterTools = vi.hoisted(() => ({ measureLevels: vi.fn() }));
+
+vi.mock('../src/videoMeters', async (importOriginal) => ({
+  ...(await importOriginal<typeof VideoMeters>()),
+  ...meterTools,
+}));
+
 import { clampVolume, isViewerSetting, VideoEditorProvider } from '../src/videoEditor';
+import type * as VideoMeters from '../src/videoMeters';
 import { loadSidecar } from '../src/videoReview';
 import { reviewMarkdown } from '../src/review/markdown';
 import type * as vscode from 'vscode';
@@ -1007,5 +1023,108 @@ notes:
     await send({ type: 'reviewAdd', at: 5, text: 'mine' });
     expect(files.get(YAML)).toContain('- id: n2\n  target: source\n  at: 4.0\n');
     expect(files.get(YAML)).toContain('- id: n3\n');
+  });
+});
+
+describe('VideoEditorProvider channel meters', () => {
+  const meters = { type: 'meters', channels: 2, rate: 50, data: 'AAAA' };
+
+  async function open(probe: Record<string, unknown>) {
+    vi.clearAllMocks();
+    tools.findFfmpeg.mockResolvedValue({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' });
+    tools.probeSource.mockResolvedValue({
+      durationSec: 5,
+      width: 1920,
+      height: 1080,
+      frameRate: 24,
+      avgFrameRate: 24,
+      hasAlpha: false,
+      hasAudio: true,
+      audioCodec: 'aac',
+      audioChannels: 2,
+      audioSampleRate: 48_000,
+      codec: 'h264',
+      profile: 'High',
+      ...probe,
+    });
+    meterTools.measureLevels.mockResolvedValue(meters);
+    const provider = new VideoEditorProvider({
+      extensionUri: { path: '/ext', fsPath: '/ext' },
+    } as unknown as vscode.ExtensionContext);
+    const document = provider.openCustomDocument({
+      scheme: 'file',
+      path: '/videos/clip.mp4',
+      fsPath: '/videos/clip.mp4',
+    } as vscode.Uri);
+    const harness = createPanel();
+    await provider.resolveCustomEditor(document, harness.panel);
+    return harness;
+  }
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('measures once on ready and sends the same levels to a reloaded page', async () => {
+    const { posted, send } = await open({});
+    await send({ type: 'ready' });
+    await settle();
+    expect(meterTools.measureLevels).toHaveBeenCalledWith(
+      'ffmpeg',
+      '/videos/clip.mp4',
+      2,
+      48_000,
+      expect.any(AbortSignal),
+    );
+    expect(posted.filter((m) => m.type === 'meters')).toEqual([meters]);
+    await send({ type: 'ready' });
+    await settle();
+    expect(meterTools.measureLevels).toHaveBeenCalledTimes(1);
+    expect(posted.filter((m) => m.type === 'meters')).toHaveLength(2);
+  });
+
+  it('sends nothing for a file with no audio or an unknown channel count', async () => {
+    for (const probe of [{ hasAudio: false }, { audioChannels: 0 }, { audioSampleRate: 0 }]) {
+      const { posted, send } = await open(probe);
+      await send({ type: 'ready' });
+      await settle();
+      expect(meterTools.measureLevels).not.toHaveBeenCalled();
+      expect(posted.some((m) => m.type === 'meters')).toBe(false);
+    }
+  });
+
+  it('stays silent when the pass fails, and tries again on the next ready', async () => {
+    const { posted, send } = await open({});
+    meterTools.measureLevels.mockRejectedValueOnce(new Error('ffmpeg exited with code 1'));
+    await send({ type: 'ready' });
+    await settle();
+    expect(posted.some((m) => m.type === 'meters')).toBe(false);
+    await send({ type: 'ready' });
+    await settle();
+    expect(meterTools.measureLevels).toHaveBeenCalledTimes(2);
+    expect(posted.filter((m) => m.type === 'meters')).toHaveLength(1);
+  });
+
+  it('says why in an untrusted workspace, and measures once trust is granted', async () => {
+    trust.granted = false;
+    // Panels from earlier tests are never closed; only this one should hear the grant.
+    trust.listeners.length = 0;
+    try {
+      const { posted, send } = await open({});
+      await send({ type: 'ready' });
+      await settle();
+      expect(tools.findFfmpeg).not.toHaveBeenCalled();
+      expect(posted.filter((m) => m.type === 'metersUntrusted')).toHaveLength(1);
+      expect(posted.some((m) => m.type === 'meters')).toBe(false);
+
+      trust.granted = true;
+      for (const listener of [...trust.listeners]) {
+        listener();
+      }
+      await settle();
+      expect(meterTools.measureLevels).toHaveBeenCalledTimes(1);
+      expect(posted.filter((m) => m.type === 'meters')).toEqual([meters]);
+    } finally {
+      trust.granted = true;
+      trust.listeners.length = 0;
+    }
   });
 });

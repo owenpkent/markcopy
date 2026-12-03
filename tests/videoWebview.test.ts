@@ -583,3 +583,52 @@ describe('video webview failed build', () => {
     expect(posted).toHaveBeenCalledWith({ type: 'proxyStart' });
   });
 });
+
+describe('video webview channel meters', () => {
+  it('shows a strip for a well-formed meters message and makes room for it', async () => {
+    await import('../src/webview/video');
+    const meters = document.getElementById('mc-meters') as HTMLElement;
+    expect(meters.hidden).toBe(true);
+    // Two channels, two windows: peak then RMS bytes per channel.
+    const data = btoa(String.fromCharCode(255, 200, 150, 100, 10, 20, 5, 5));
+    fromHost({ type: 'meters', channels: 2, rate: 50, data });
+    expect(meters.hidden).toBe(false);
+    expect(meters.querySelector('canvas')?.getAttribute('aria-hidden')).toBe('true');
+    expect(document.body.style.getPropertyValue('--mc-meters-h')).toMatch(/^\d+px$/);
+  });
+
+  it('ignores a malformed meters message', async () => {
+    await import('../src/webview/video');
+    const meters = document.getElementById('mc-meters') as HTMLElement;
+    for (const bad of [
+      { type: 'meters', channels: 2, rate: 50, data: btoa('abc') },
+      { type: 'meters', channels: 2, rate: 25, data: btoa('abcd') },
+      { type: 'meters', channels: 0, rate: 50, data: btoa('abcd') },
+      { type: 'meters', channels: 2, rate: 50, data: '%%%' },
+      { type: 'meters', channels: 2, rate: 50, data: '' },
+      { type: 'meters', channels: '2', rate: 50, data: btoa('abcd') },
+    ]) {
+      fromHost(bad);
+      expect(meters.hidden).toBe(true);
+    }
+  });
+
+  it('says meters need trust in Restricted Mode, then swaps in the levels', async () => {
+    await import('../src/webview/video');
+    const meters = document.getElementById('mc-meters') as HTMLElement;
+    const note = document.getElementById('mc-meters-note') as HTMLElement;
+    const canvas = meters.querySelector('canvas') as HTMLCanvasElement;
+    fromHost({ type: 'metersUntrusted' });
+    expect(meters.hidden).toBe(false);
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toBe('Channel meters need a trusted workspace.');
+    expect(canvas.hidden).toBe(true);
+    expect(document.body.style.getPropertyValue('--mc-meters-h')).toMatch(/^\d+px$/);
+
+    const data = btoa(String.fromCharCode(200, 150, 20, 5));
+    fromHost({ type: 'meters', channels: 1, rate: 50, data });
+    expect(note.hidden).toBe(true);
+    expect(canvas.hidden).toBe(false);
+    expect(meters.hidden).toBe(false);
+  });
+});

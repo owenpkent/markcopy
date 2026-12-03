@@ -5,11 +5,22 @@
 import { describe, it, expect } from 'vitest';
 import {
   CLIP_THRESHOLD,
+  METER_FALL_DB_PER_S,
+  METER_FLOOR_DB,
+  METER_RATE,
   PEAK_BUCKETS,
   WAVEFORM_DECODE_BUDGET,
   WAVEFORM_SIZE_CAP,
   analyzeChannels,
+  channelLabels,
   decodedBytes,
+  meterDb,
+  meterEnvelopes,
+  meterFall,
+  meterFraction,
+  meterIndex,
+  meterReadout,
+  windowLevels,
   detailRows,
   detailsMarkdown,
   formatBitRate,
@@ -103,6 +114,65 @@ describe('analyzeChannels', () => {
     const result = await analyzeChannels([], 10, noYield);
     expect(result.peaks).toEqual([]);
     expect(result.rms).toBe(0);
+  });
+});
+
+describe('channel meters', () => {
+  it('keeps a peak and an RMS per window for every channel', async () => {
+    // 100 Hz sample rate at 50 windows a second: two samples per window.
+    const left = Float32Array.from([0.5, -0.5, 0.25, 0, 1]);
+    const right = Float32Array.from([0, 0, -0.1, 0.1, 0]);
+    const [l, r] = await meterEnvelopes([left, right], 100, 50, noYield);
+    expect(Array.from(l.peak)).toEqual([0.5, 0.25, 1]);
+    expect(l.rms[0]).toBeCloseTo(0.5);
+    expect(l.rms[1]).toBeCloseTo(Math.sqrt(0.0625 / 2));
+    expect(l.rms[2]).toBeCloseTo(1);
+    expect(r.peak[1]).toBeCloseTo(0.1);
+    expect(r.peak[0]).toBe(0);
+  });
+
+  it('copes with no channels and a bad sample rate', async () => {
+    expect(await meterEnvelopes([], 48_000, METER_RATE, noYield)).toEqual([]);
+    const [env] = await meterEnvelopes([new Float32Array(3)], NaN, METER_RATE, noYield);
+    expect(env.peak.length).toBe(3);
+  });
+
+  it('maps time to a window and takes the loudest across a span', () => {
+    expect(meterIndex(0)).toBe(0);
+    expect(meterIndex(1.019)).toBe(50);
+    expect(meterIndex(-1)).toBe(-1);
+    expect(meterIndex(NaN)).toBe(-1);
+    const env = {
+      peak: Float32Array.from([0.1, 0.9, 0.2]),
+      rms: Float32Array.from([0.05, 0.3, 0.1]),
+    };
+    expect(windowLevels(env, 0, 2).peak).toBeCloseTo(0.9);
+    expect(windowLevels(env, 2, 0).rms).toBeCloseTo(0.3);
+    expect(windowLevels(env, 2, 2).peak).toBeCloseTo(0.2);
+    expect(windowLevels(env, 5, 9)).toEqual({ peak: 0, rms: 0 });
+  });
+
+  it('jumps up at once and falls at the set rate, never below the floor', () => {
+    expect(meterFall(-30, -6, 0.016)).toBe(-6);
+    expect(meterFall(-6, -40, 0.5)).toBeCloseTo(-6 - METER_FALL_DB_PER_S * 0.5);
+    expect(meterFall(-6, -10, 1)).toBe(-10);
+    expect(meterFall(-50, -Infinity, 5)).toBe(METER_FLOOR_DB);
+    expect(meterDb(0)).toBe(METER_FLOOR_DB);
+    expect(meterDb(1)).toBe(0);
+  });
+
+  it('places levels along the bar and labels channels and readouts', () => {
+    expect(meterFraction(METER_FLOOR_DB)).toBe(0);
+    expect(meterFraction(-Infinity)).toBe(0);
+    expect(meterFraction(0)).toBe(1);
+    expect(meterFraction(3)).toBe(1);
+    expect(meterFraction(METER_FLOOR_DB / 2)).toBeCloseTo(0.5);
+    expect(channelLabels(1)).toEqual(['M']);
+    expect(channelLabels(2)).toEqual(['L', 'R']);
+    expect(channelLabels(6)).toEqual(['L', 'R', 'C', 'LFE', 'SL', 'SR']);
+    expect(channelLabels(3)).toEqual(['1', '2', '3']);
+    expect(meterReadout(-3.04)).toBe('-3.0');
+    expect(meterReadout(METER_FLOOR_DB)).toBe('-inf');
   });
 });
 

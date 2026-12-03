@@ -206,6 +206,139 @@ export async function analyzeChannels(
   };
 }
 
+// ---------------------------------------------------------------------------
+// Channel meters
+// ---------------------------------------------------------------------------
+// The meters play back levels taken from the same decode as the waveform, so the
+// <audio> element is never routed through Web Audio. Each channel keeps a peak and
+// an RMS value per short window; the page reads the windows the playhead has crossed
+// since its last frame and applies meter ballistics to them.
+
+/** Meter windows per second: 20 ms each, finer than a display frame. */
+export const METER_RATE = 50;
+/** The bottom of the meter scale, in dBFS. */
+export const METER_FLOOR_DB = -60;
+/** How fast a bar falls once the level drops, in dB per second. */
+export const METER_FALL_DB_PER_S = 20;
+/** How long the peak-hold tick stays before it follows the bar down. */
+export const METER_HOLD_S = 1.5;
+/** The scale marks drawn under the bars, in dBFS. */
+export const METER_TICKS = [-60, -48, -36, -24, -18, -12, -6, -3, 0];
+
+export interface MeterEnvelope {
+  /** Largest |sample| in each window, linear. */
+  peak: Float32Array;
+  /** Root mean square of each window, linear. */
+  rms: Float32Array;
+}
+
+/**
+ * Peak and RMS per `1 / rate` second window for every channel. Yields like
+ * analyzeChannels, so a long file does not block the page.
+ */
+export async function meterEnvelopes(
+  channels: ArrayLike<number>[],
+  sampleRate: number,
+  rate: number = METER_RATE,
+  yieldFn: () => Promise<void> = () => new Promise((resolve) => setTimeout(resolve, 0)),
+): Promise<MeterEnvelope[]> {
+  const length = channels.length > 0 ? channels[0].length : 0;
+  const size = Math.max(1, Math.round(sampleRate / rate) || 1);
+  const count = Math.ceil(length / size);
+  const out: MeterEnvelope[] = [];
+  let sinceYield = 0;
+  for (const data of channels) {
+    const peak = new Float32Array(count);
+    const rms = new Float32Array(count);
+    for (let w = 0; w < count; w++) {
+      const from = w * size;
+      const to = Math.min(length, from + size);
+      let hi = 0;
+      let sum = 0;
+      for (let i = from; i < to; i++) {
+        const x = data[i];
+        const a = x < 0 ? -x : x;
+        if (a > hi) {
+          hi = a;
+        }
+        sum += x * x;
+      }
+      peak[w] = hi;
+      rms[w] = to > from ? Math.sqrt(sum / (to - from)) : 0;
+      sinceYield += to - from;
+      if (sinceYield >= CHUNK_SAMPLES) {
+        sinceYield = 0;
+        await yieldFn();
+      }
+    }
+    out.push({ peak, rms });
+  }
+  return out;
+}
+
+/** The window that holds `seconds`, or -1 before the start or for a bad time. */
+export function meterIndex(seconds: number, rate: number = METER_RATE): number {
+  return Number.isFinite(seconds) && seconds >= 0 ? Math.floor(seconds * rate) : -1;
+}
+
+/** The loudest peak and RMS across windows `from..to` inclusive; zero outside the envelope. */
+export function windowLevels(
+  env: MeterEnvelope,
+  from: number,
+  to: number,
+): { peak: number; rms: number } {
+  const lo = Math.max(0, Math.min(from, to));
+  const hi = Math.min(env.peak.length - 1, Math.max(from, to));
+  let peak = 0;
+  let rms = 0;
+  for (let w = lo; w <= hi; w++) {
+    peak = Math.max(peak, env.peak[w]);
+    rms = Math.max(rms, env.rms[w]);
+  }
+  return { peak, rms };
+}
+
+/** A level as the meter shows it: dBFS, never below the floor. */
+export function meterDb(level: number): number {
+  return Math.max(METER_FLOOR_DB, toDb(level));
+}
+
+/**
+ * One frame of meter ballistics: the bar jumps up to a louder level at once and
+ * falls toward a quieter one at METER_FALL_DB_PER_S, never below the floor.
+ */
+export function meterFall(shownDb: number, targetDb: number, dtSeconds: number): number {
+  const target = Math.max(METER_FLOOR_DB, targetDb);
+  if (!(target < shownDb)) {
+    return target;
+  }
+  return Math.max(target, shownDb - METER_FALL_DB_PER_S * Math.max(0, dtSeconds));
+}
+
+/** Where a dBFS value sits along the bar, 0 at the floor and 1 at 0 dBFS. */
+export function meterFraction(db: number): number {
+  if (!(db > METER_FLOOR_DB)) {
+    return 0;
+  }
+  return Math.min(1, (db - METER_FLOOR_DB) / -METER_FLOOR_DB);
+}
+
+/** The short name of each channel, in the order Web Audio decodes them. */
+export function channelLabels(count: number): string[] {
+  const named: Record<number, string[]> = {
+    1: ['M'],
+    2: ['L', 'R'],
+    4: ['L', 'R', 'SL', 'SR'],
+    6: ['L', 'R', 'C', 'LFE', 'SL', 'SR'],
+  };
+  return named[count] ?? Array.from({ length: count }, (_, i) => String(i + 1));
+}
+
+/** The number beside a bar: the held peak to one place, or `-inf` at the floor. */
+export function meterReadout(db: number): string {
+  return db > METER_FLOOR_DB ? db.toFixed(1) : '-inf';
+}
+
 /** A linear level in dBFS, or -Infinity for silence. */
 export function toDb(level: number): number {
   return level > 0 ? 20 * Math.log10(level) : -Infinity;
