@@ -174,6 +174,39 @@ describe('a multi-line selection in a fenced code block', () => {
   });
 });
 
+describe('a <details> that is opened or closed without a render', () => {
+  it('reads the text again, so a folded answer never lands in the next quote', async () => {
+    const html =
+      '<details open data-source-line="0" data-source-end="2"><summary>Question</summary>' +
+      '<p>FOLDEDANSWER text</p></details>' +
+      '<p data-source-line="3" data-source-end="4">After the details block.</p>';
+    await render({}, html);
+    host(state([]));
+    const after = () => document.querySelectorAll('#content > p')[0].firstChild as Text;
+    // The index is built while it is open.
+    select(after(), 6, after(), 9);
+    expect(menuLabels(after().parentElement!)).toContain('Add Comment');
+    window.getSelection()!.removeAllRanges();
+    // The reader folds it: no render, only the event (which does not bubble).
+    const details = document.querySelector('details')!;
+    details.removeAttribute('open');
+    details.dispatchEvent(new Event('toggle'));
+    select(after(), 6, after(), 9);
+    menuLabels(after().parentElement!);
+    clickMenu('Add Comment');
+    const field = document.querySelector('.mc-cm textarea') as HTMLTextAreaElement;
+    field.value = 'Note';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const add = posted.find((m) => m.type === 'reviewAdd') as {
+      quote: { exact: string; prefix?: string };
+    };
+    expect(add.quote.exact).toBe('the');
+    expect(add.quote.prefix ?? '').not.toContain('FOLDED');
+    expect(add.quote.prefix).toBe('Question\nAfter ');
+  });
+});
+
 describe('switching documents', () => {
   it("clears the old document's cards at once, and a Delete cannot reach the new one", async () => {
     await render({ docKey: 'file:///a.md' });

@@ -246,6 +246,17 @@ export function createComments(opts: CommentsOptions): Comments {
     dom = undefined;
   }
 
+  // Opening or closing a <details> changes what is displayed without a render. `toggle` does
+  // not bubble, so it is heard in the capture phase.
+  content.addEventListener(
+    'toggle',
+    () => {
+      invalidate();
+      refresh();
+    },
+    true,
+  );
+
   function locate(): void {
     found = new Map();
     if (!state) {
