@@ -77,6 +77,8 @@ export abstract class NotesSession {
   private active = false;
   protected disposed = false;
   private watcher: vscode.FileSystemWatcher | undefined;
+  /** The sidecar changed while notes mode was still off (during the read `onReady` makes). */
+  private changedBeforeOn = false;
   // Bumped by every post, so a slow read that started before a newer one (the
   // watcher often fires twice for one save) cannot post stale notes last.
   private generation = 0;
@@ -175,6 +177,10 @@ export abstract class NotesSession {
     const setting = vscode.workspace
       .getConfiguration('markcopy', this.source)
       .get<boolean>(this.setting, false);
+    // Watch before reading, so a change made while the read is pending is not missed: it marks
+    // the text read as old, and the first post reads again.
+    this.changedBeforeOn = false;
+    this.watch();
     // An unreadable sidecar is still a sidecar: turn on and let post() report it. The text
     // read here is the first post's, so the file is read once, not twice.
     let known: { text: string | undefined } | undefined;
@@ -186,7 +192,11 @@ export abstract class NotesSession {
       () => true,
     );
     if (setting || exists) {
-      await this.enable(known);
+      await this.enable(this.changedBeforeOn ? undefined : known);
+    } else if (!this.active) {
+      // Nothing to show: stop watching until the reader turns comments on.
+      this.watcher?.dispose();
+      this.watcher = undefined;
     }
   }
 
@@ -195,20 +205,26 @@ export abstract class NotesSession {
     if (this.disposed) {
       return;
     }
-    if (!this.active) {
-      this.active = true;
-      // A RelativePattern on the media file's folder, not the workspace, so a file
-      // opened from outside the workspace is watched as well.
-      const watcher = vscode.workspace.createFileSystemWatcher(
-        new vscode.RelativePattern(this.dir, escapeGlobName(this.sidecarFile)),
-      );
-      const reload = () => void this.reload();
-      watcher.onDidChange(reload);
-      watcher.onDidCreate(reload);
-      watcher.onDidDelete(reload);
-      this.watcher = watcher;
-    }
+    this.active = true;
+    this.watch();
     await this.post(known);
+  }
+
+  /** Watch the sidecar (idempotent). */
+  private watch(): void {
+    if (this.watcher || this.disposed) {
+      return;
+    }
+    // A RelativePattern on the media file's folder, not the workspace, so a file
+    // opened from outside the workspace is watched as well.
+    const watcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(this.dir, escapeGlobName(this.sidecarFile)),
+    );
+    const reload = () => void this.reload();
+    watcher.onDidChange(reload);
+    watcher.onDidCreate(reload);
+    watcher.onDidDelete(reload);
+    this.watcher = watcher;
   }
 
   /** Build the markdown from the sidecar, save it beside the sidecar, and copy it. */
@@ -451,6 +467,10 @@ export abstract class NotesSession {
 
   /** The file changed on disk. Our own write is already on screen, so it is not posted again. */
   private async reload(): Promise<void> {
+    if (!this.active) {
+      this.changedBeforeOn = true;
+      return;
+    }
     try {
       if (this.lastWritten !== undefined && (await this.read()) === this.lastWritten) {
         return;

@@ -11,6 +11,7 @@ const hooks = vi.hoisted(() => ({
   patterns: [] as Array<{ base: { path: string }; pattern: string }>,
   disposed: 0,
   setting: false,
+  afterSnapshot: undefined as undefined | (() => Promise<void> | void),
 }));
 const clipboard = vi.hoisted(() => ({ text: undefined as string | undefined }));
 const failWrites = vi.hoisted(() => ({ on: false }));
@@ -51,6 +52,10 @@ vi.mock('vscode', () => {
           if (text === undefined) {
             throw notFound(uri.path);
           }
+          // A change landing while the read is in flight: the bytes returned are the old ones.
+          const hook = hooks.afterSnapshot;
+          hooks.afterSnapshot = undefined;
+          await hook?.();
           return Buffer.from(text, 'utf8');
         },
         writeFile: async (uri: { path: string }, bytes: Uint8Array) => {
@@ -132,6 +137,7 @@ beforeEach(() => {
   hooks.patterns.length = 0;
   hooks.disposed = 0;
   hooks.setting = false;
+  hooks.afterSnapshot = undefined;
   clipboard.text = undefined;
   failWrites.on = false;
   reads.count = 0;
@@ -325,6 +331,25 @@ describe('MarkdownReviewSession', () => {
     // An update that grows it is refused the same way.
     await session.update({ type: 'reviewUpdate', id: 'n1', text: 'x' });
     expect(files.get(SIDECAR)).toBe(padded);
+  });
+
+  it('shows a note that arrives while the first read is still pending', async () => {
+    const { session, last } = make();
+    files.set(SIDECAR, newTextSidecarText('notes.md', 'aaaaaaaaaaaa'));
+    const { session: other } = make();
+    await other.enable();
+    await other.add(add());
+    const withNote = files.get(SIDECAR)!;
+    files.set(SIDECAR, newTextSidecarText('notes.md', 'aaaaaaaaaaaa'));
+    // The page's first read gets the empty file; the note is written (and the watcher fires)
+    // before that read returns.
+    hooks.afterSnapshot = async () => {
+      files.set(SIDECAR, withNote);
+      hooks.change?.();
+    };
+    await session.onReady();
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(last().notes.map((n) => n.id)).toEqual(['n1']);
   });
 
   it('stops adding at the note limit', async () => {
