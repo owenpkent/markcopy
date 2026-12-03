@@ -33,6 +33,19 @@ describe('createMarkdownIt', () => {
     expect(html).toContain('flowchart LR');
   });
 
+  it('carries the fence line range onto the rendered <pre>', () => {
+    const html = md.render('Intro\n\n```ts\nconst x = 1;\nconst y = 2;\n```\n\n```\nplain\n```\n');
+    expect(html).toContain('<pre data-source-line="2" data-source-end="6" class="hljs">');
+    expect(html).toContain('<pre data-source-line="7" data-source-end="10" class="hljs">');
+    // A fence inside a list is not a top-level block and carries none.
+    expect(md.render('- a\n\n  ```\n  x\n  ```\n')).not.toMatch(/<pre[^>]*data-source-line/);
+    // An indented code block too, and a mermaid placeholder keeps its class and style.
+    expect(md.render('    code\n')).toContain('<pre data-source-line="0" data-source-end="1"');
+    expect(md.render('```mermaid\nA-->B\n```\n')).toMatch(
+      /<pre data-source-line="0" data-source-end="3" class="mermaid-src" style="display:none">/,
+    );
+  });
+
   it('highlights a fenced code block with highlight.js', () => {
     const html = md.render('```ts\nconst x = 1;\n```\n');
     expect(html).toContain('class="hljs"');

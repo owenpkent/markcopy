@@ -2,6 +2,7 @@
 // (src/webview/main.ts) in jsdom: the context menu item, the message it posts, the
 // panel, the highlights and the rows for a comment the host sent back.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMarkdownIt } from '../src/render';
 
 let posted: Array<Record<string, unknown>> = [];
 let highlightSets: Record<string, Range[]> = {};
@@ -128,6 +129,36 @@ const note = (id: string, exact: string, text = 'a note', extra: Record<string, 
   created: '2026-01-02T03:04:05',
   quote: { exact },
   ...extra,
+});
+
+describe('Add Comment in a fenced code block', () => {
+  it('is offered inside a top-level fence rendered by the real renderer, with its lines', async () => {
+    const source = 'Intro text\n\n```ts\nconst answer = 42;\nconst more = 1;\n```\n\nOutro\n';
+    const html = createMarkdownIt().render(source);
+    await render({ source }, html);
+    host(state([]));
+    const code = document.querySelector('pre code')!;
+    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    let node: Node | null = walker.nextNode();
+    while (node && !/answer/.test(node.textContent ?? '')) {
+      node = walker.nextNode();
+    }
+    if (!node) throw new Error('no text node');
+    const at = (node.textContent ?? '').indexOf('answer');
+    select(node, at, node, at + 'answer'.length);
+    expect(menuLabels(code as Element)).toContain('Add Comment');
+    clickMenu('Add Comment');
+    const field = document.querySelector('.mc-cm textarea') as HTMLTextAreaElement;
+    field.value = 'Name this better';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const add = posted.find((m) => m.type === 'reviewAdd') as {
+      quote: { exact: string };
+      lines: number[];
+    };
+    expect(add.quote.exact).toBe('answer');
+    expect(add.lines).toEqual([3, 6]);
+  });
 });
 
 describe('Add Comment in the Markdown preview', () => {
