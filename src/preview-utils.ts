@@ -2,12 +2,22 @@
 // `vscode` module so they can be unit-tested directly (see test/preview-utils.test.ts).
 
 export interface LocalImageRef {
-  /** The path portion, with any ?query / #fragment stripped off. */
+  /** The file path, percent-decoded, with any ?query / #fragment stripped off. */
   path: string;
   /** The stripped ?query / #fragment, to re-append after the path is resolved. */
   suffix: string;
   /** True when the path is filesystem-absolute (POSIX `/…` or Windows `C:\…`). */
   absolute: boolean;
+}
+
+// A malformed escape (`%zz`, or a stray `%` as in `100%.png`) throws rather than
+// decoding. The text still names a file in that case, so keep what it says.
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }
 
 // Decide whether a markdown image `src` points at a local file we must rewrite
@@ -32,12 +42,19 @@ export function localImageRef(src: string): LocalImageRef | null {
   }
 
   const match = /^([^?#]*)([?#].*)?$/.exec(trimmed);
-  const path = match?.[1] ?? trimmed;
+  const encoded = match?.[1] ?? trimmed;
   const suffix = match?.[2] ?? '';
-  if (!path) {
+  if (!encoded) {
     return null;
   }
 
+  // The path names a file, so its percent-escapes are undone here, after the
+  // split: a `%3F` or `%23` is part of the name, not the start of a suffix.
+  // markdown-it escapes a destination before it gets this far, so a file called
+  // `my photo.png` or `café.png` arrives as `my%20photo.png` and `caf%C3%A9.png`,
+  // and a Windows path arrives with its backslashes as `%5C`. Looking the
+  // escaped spelling up on disk finds nothing.
+  const path = safeDecode(encoded);
   const absolute = path.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(path);
   return { path, suffix, absolute };
 }
@@ -56,14 +73,6 @@ export interface LocalLink {
 
 export type LinkTarget =
   { kind: 'fragment'; fragment: string } | { kind: 'external'; href: string } | LocalLink;
-
-function safeDecode(s: string): string {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
-}
 
 // Classify a rendered link's `href` so the webview and host know how to follow
 // it: a pure in-page `#fragment`, an external URL (opened in the browser), or a
@@ -86,13 +95,12 @@ export function classifyLink(href: string): LinkTarget | null {
   }
   const hashIdx = ref.suffix.indexOf('#');
   const fragment = hashIdx >= 0 ? safeDecode(ref.suffix.slice(hashIdx + 1)) : '';
-  const path = safeDecode(ref.path);
   return {
     kind: 'local',
-    path,
+    path: ref.path,
     absolute: ref.absolute,
     fragment,
-    markdown: /\.(md|markdown|mdx)$/i.test(path),
+    markdown: /\.(md|markdown|mdx)$/i.test(ref.path),
   };
 }
 

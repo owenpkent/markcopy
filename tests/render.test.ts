@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createMarkdownIt } from '../src/render';
 import { escapeAttr, escapeHtml } from '../src/escape';
+import { localImageRef } from '../src/preview-utils';
 
 describe('createMarkdownIt', () => {
   const md = createMarkdownIt();
@@ -188,6 +189,20 @@ describe('createMarkdownIt', () => {
       resolveImage: (src: string) => `webview:${src}`,
     });
     expect(html).toContain('src="webview:media/x.png"');
+  });
+
+  // The renderer escapes a destination before the hook sees it; localImageRef
+  // is what turns that back into the name on disk (see src/extension.ts).
+  it('hands env.resolveImage a path that localImageRef decodes to the file name', () => {
+    const seen: string[] = [];
+    const env = {
+      resolveImage: (src: string) => {
+        seen.push(localImageRef(src)?.path ?? src);
+        return src;
+      },
+    };
+    md.render('![a](<my photo.png>)\n\n![b](café.png)\n\n![c](my%20photo.png)\n', env);
+    expect(seen).toEqual(['my photo.png', 'café.png', 'my photo.png']);
   });
 
   it('routes a raw HTML <img> src through env.resolveImage too', () => {
