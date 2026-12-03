@@ -161,6 +161,9 @@ def edits() -> None:
             note["created"] = CREATED
         elif op == "done":
             rev.update_note(args["id"], done=args["done"])
+        elif op == "update":
+            fields = {k: v for k, v in args.items() if k != "id"}
+            rev.update_note(args["id"], **fields)
         else:
             assert rev.remove_note(args["id"])
         rev.validate()
@@ -263,6 +266,15 @@ AUDIO_CASES = [
     ("remove-first", "full", "remove", {"id": "n1"}),
     ("remove-middle", "full", "remove", {"id": "n4"}),
     ("remove-last", "full", "remove", {"id": "n8"}),
+    ("update-done", "full", "update", {"id": "n1", "done": True}),
+    ("update-undone", "full", "update", {"id": "n5", "done": False}),
+    ("update-text", "full", "update", {"id": "n1", "text": "Say which editor this is for, and which version."}),
+    ("update-text-long", "full", "update", {"id": "n3", "text": LONG}),
+    ("update-text-short-on-empty", "full", "update", {"id": "n6", "text": "Short now."}),
+    ("update-text-awkward", "full", "update", {"id": "n2", "text": "a: b, c [d] # e 'f' \"g\""}),
+    ("update-text-reserved", "full", "update", {"id": "n4", "text": "yes"}),
+    ("update-text-empty", "full", "update", {"id": "n2", "text": ""}),
+    ("update-both", "full", "update", {"id": "n3", "text": "Kept and closed.", "done": True}),
 ]
 
 
@@ -305,6 +317,9 @@ def audios() -> None:
         if op == "add":
             note = rev.add_note(at=args["at"], out=args.get("out"), text=args["text"])
             note["created"] = CREATED
+        elif op == "update":
+            fields = {k: v for k, v in args.items() if k != "id"}
+            rev.update_note(args["id"], **fields)
         else:
             assert rev.remove_note(args["id"])
         rev.validate()
@@ -347,6 +362,15 @@ TEXT_CASES = [
     ("remove-first", "full", "remove", {"id": "n1"}),
     ("remove-middle", "full", "remove", {"id": "n3"}),
     ("remove-last", "full", "remove", {"id": "n8"}),
+    ("update-done", "full", "update", {"id": "n1", "done": True}),
+    ("update-undone", "full", "update", {"id": "n5", "done": False}),
+    ("update-text", "full", "update", {"id": "n1", "text": "Say which editor this is for, and which version."}),
+    ("update-text-long", "full", "update", {"id": "n3", "text": LONG}),
+    ("update-text-short-on-empty", "full", "update", {"id": "n6", "text": "Short now."}),
+    ("update-text-awkward", "full", "update", {"id": "n2", "text": "a: b, c [d] # e 'f' \"g\""}),
+    ("update-text-reserved", "full", "update", {"id": "n4", "text": "yes"}),
+    ("update-text-empty", "full", "update", {"id": "n2", "text": ""}),
+    ("update-both", "full", "update", {"id": "n3", "text": "Kept and closed.", "done": True}),
 ]
 
 
@@ -395,6 +419,9 @@ def texts() -> None:
         if op == "add":
             note = rev.add_note(quote=args["quote"], lines=args.get("lines"), text=args["text"])
             note["created"] = CREATED
+        elif op == "update":
+            fields = {k: v for k, v in args.items() if k != "id"}
+            rev.update_note(args["id"], **fields)
         else:
             assert rev.remove_note(args["id"])
         rev.validate()

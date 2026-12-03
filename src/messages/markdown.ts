@@ -164,6 +164,7 @@ export function parseMarkdownMessage(raw: unknown): MarkdownMessage | undefined 
     case 'reviewEnable':
     case 'reviewCopy':
     case 'reviewAdd':
+    case 'reviewUpdate':
     case 'reviewDelete':
     case 'reviewRestore':
       return parseMarkdownReviewMessage(msg);

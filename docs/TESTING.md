@@ -283,6 +283,7 @@ Needs a Markdown file with a few paragraphs, a table, a list and a code block, a
 - [ ] Two paragraphs with the same sentence, a comment on the second: after editing the first, the comment is still on the second.
 - [ ] Light, Dark and Green on black themes: the coloured text, the active colour, the panel, the cards and the focus ring are all legible. At a narrow pane (under 720 px) the panel is a sheet below the page.
 - [ ] Copy a paragraph that holds a comment, and **Copy Whole Document**, **Save as Word** and **Save as PDF**: the output has no panel text and no colour.
+- [ ] On the selected card, tick **Done**: the card shows Done and `done: true` is written, nothing else in the file changes. Untick it. Press **Edit**: the field opens focused with the text; Escape leaves the note as it was; change it and press Enter: the card and the file show the new text, with the quote and lines untouched. Edit the `.review.yaml` in another window while editing: the panel keeps what you typed.
 - [ ] Delete a card, then **Restore nX** brings it back. Edit the `.review.yaml` in another window: the panel updates. Make it invalid: the panel says Read-only and offers no **Add Comment**.
 - [ ] Open the `.review.yaml` with `okstudio_video.review` from the kit (or `python -c` with `Review.load`): it validates, and `export_markdown` gives the same file as `<name>.md.review.md`.
 - [ ] An untitled Markdown document has no **Comments** row.

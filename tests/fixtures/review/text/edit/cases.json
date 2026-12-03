@@ -200,5 +200,87 @@
     "args": {
       "id": "n8"
     }
+  },
+  {
+    "name": "update-done",
+    "base": "full",
+    "op": "update",
+    "args": {
+      "id": "n1",
+      "done": true
+    }
+  },
+  {
+    "name": "update-undone",
+    "base": "full",
+    "op": "update",
+    "args": {
+      "id": "n5",
+      "done": false
+    }
+  },
+  {
+    "name": "update-text",
+    "base": "full",
+    "op": "update",
+    "args": {
+      "id": "n1",
+      "text": "Say which editor this is for, and which version."
+    }
+  },
+  {
+    "name": "update-text-long",
+    "base": "full",
+    "op": "update",
+    "args": {
+      "id": "n3",
+      "text": "The pan loses focus as the subject walks past the window, and the highlights on the glass clip hard before the cut, so please check both takes."
+    }
+  },
+  {
+    "name": "update-text-short-on-empty",
+    "base": "full",
+    "op": "update",
+    "args": {
+      "id": "n6",
+      "text": "Short now."
+    }
+  },
+  {
+    "name": "update-text-awkward",
+    "base": "full",
+    "op": "update",
+    "args": {
+      "id": "n2",
+      "text": "a: b, c [d] # e 'f' \"g\""
+    }
+  },
+  {
+    "name": "update-text-reserved",
+    "base": "full",
+    "op": "update",
+    "args": {
+      "id": "n4",
+      "text": "yes"
+    }
+  },
+  {
+    "name": "update-text-empty",
+    "base": "full",
+    "op": "update",
+    "args": {
+      "id": "n2",
+      "text": ""
+    }
+  },
+  {
+    "name": "update-both",
+    "base": "full",
+    "op": "update",
+    "args": {
+      "id": "n3",
+      "text": "Kept and closed.",
+      "done": true
+    }
   }
 ]

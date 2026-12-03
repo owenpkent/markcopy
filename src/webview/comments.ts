@@ -5,7 +5,7 @@
 //
 // Nothing here changes the document: a comment is shown with the CSS Custom Highlight
 // API over Ranges, so copy, export and edit-in-place see the page as it was. Without
-// the API the panel still lists, adds and deletes comments, and clicking one still
+// the API the panel still lists, adds, edits and deletes comments, and clicking one still
 // scrolls to its text; there is just no colour on the page. Note text only ever goes
 // into the DOM through `textContent`.
 import type { MenuEntry } from './menu';
@@ -149,6 +149,9 @@ export function createComments(opts: CommentsOptions): Comments {
   let closed = false;
   let selected = '';
   let draft: CommentDraft | null = null;
+  // The note whose text is being edited in the panel, and what the field holds so far.
+  let editing: { id: string; value: string } | null = null;
+  let editField: HTMLTextAreaElement | undefined;
   // A draft handed to the host and not yet acknowledged, so a failed save can give it back.
   let sent: { text: string; draft: CommentDraft } | null = null;
   let dom: DomText | undefined;
@@ -311,7 +314,8 @@ export function createComments(opts: CommentsOptions): Comments {
       meta.append(el('span', 'mc-cm-done', 'Done'));
     }
     b.append(meta, el('span', 'mc-cm-quote', snippet(note.quote.exact)));
-    if (note.text) {
+    const editingThis = editing?.id === note.id && !readOnly();
+    if (note.text && !editingThis) {
       b.append(el('span', 'mc-cm-text', note.text));
     }
     if (!isFound) {
@@ -319,9 +323,21 @@ export function createComments(opts: CommentsOptions): Comments {
     }
     b.addEventListener('click', () => select(note.id, true));
     item.append(b);
-    if (note.id === selected && !readOnly()) {
+    if (editingThis && editing) {
+      item.append(editGroup(editing));
+    } else if (note.id === selected && !readOnly()) {
       const actions = el('div', 'mc-cm-actions');
+      const doneLabel = el('label', 'mc-cm-donebox');
+      const done = el('input');
+      done.type = 'checkbox';
+      done.checked = note.done;
+      done.addEventListener('change', () => {
+        post({ type: 'reviewUpdate', docKey, id: note.id, done: done.checked });
+      });
+      doneLabel.append(done, el('span', undefined, 'Done'));
       actions.append(
+        doneLabel,
+        button('mc-cm-btn', 'Edit', () => startEdit(note), 'Edit the comment text'),
         button('mc-cm-btn mc-cm-delete', 'Delete', () => {
           post({ type: 'reviewDelete', docKey, id: note.id });
         }),
@@ -329,6 +345,68 @@ export function createComments(opts: CommentsOptions): Comments {
       item.append(actions);
     }
     return item;
+  }
+
+  /** The in-place editor for a comment's text: Enter saves, Escape cancels. */
+  function editGroup(edit: { id: string; value: string }): HTMLElement {
+    const group = el('div', 'mc-cm-edit');
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', 'Edit comment');
+    const field = createNoteField();
+    field.placeholder = 'Write a comment';
+    field.setAttribute('aria-label', 'Comment text');
+    field.value = edit.value;
+    field.addEventListener('input', () => {
+      edit.value = field.value;
+    });
+    field.addEventListener('keydown', (e) => {
+      // Typing belongs to the field: no preview shortcut may fire.
+      e.stopPropagation();
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        saveEdit();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelEdit();
+      }
+    });
+    const save = button('mc-cm-btn mc-cm-send', 'Save', saveEdit, 'Save the text (Enter)');
+    const cancel = button('mc-cm-btn', 'Cancel', cancelEdit, 'Discard the change (Escape)');
+    for (const b of [save, cancel]) {
+      // A press on these must not take focus from the field.
+      b.addEventListener('mousedown', (e) => e.preventDefault());
+    }
+    const write = el('div', 'mc-cm-write');
+    write.append(field, save, cancel);
+    group.append(write);
+    editField = field;
+    return group;
+  }
+
+  function startEdit(note: TextNote): void {
+    editing = { id: note.id, value: note.text };
+    renderPanel();
+  }
+
+  function saveEdit(): void {
+    if (!editing || readOnly()) {
+      return;
+    }
+    const { id, value } = editing;
+    const text = oneLine(value).trim();
+    editing = null;
+    editField = undefined;
+    // Unchanged text is not a write.
+    if (text !== (state?.notes.find((n) => n.id === id)?.text ?? text)) {
+      post({ type: 'reviewUpdate', docKey, id, text });
+    }
+    renderPanel();
+  }
+
+  function cancelEdit(): void {
+    editing = null;
+    editField = undefined;
+    renderPanel();
   }
 
   function renderPanel(): void {
@@ -374,6 +452,12 @@ export function createComments(opts: CommentsOptions): Comments {
       }
     }
     ui.list.scrollTop = scroll;
+    if (editField && editing) {
+      const field = editField;
+      fitNoteField(field);
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+    }
     renderComposer();
   }
 
@@ -412,6 +496,7 @@ export function createComments(opts: CommentsOptions): Comments {
       }
     } else {
       draft = null;
+      editing = null;
       sent = null;
       relayout();
       paint();
@@ -419,6 +504,9 @@ export function createComments(opts: CommentsOptions): Comments {
   }
 
   function select(id: string, scroll: boolean): void {
+    if (editing && editing.id !== id) {
+      editing = null;
+    }
     selected = id;
     renderPanel();
     paint();
@@ -554,6 +642,9 @@ export function createComments(opts: CommentsOptions): Comments {
       if (!next.notes.some((n) => n.id === selected)) {
         selected = '';
       }
+      if (editing && !next.notes.some((n) => n.id === editing?.id)) {
+        editing = null;
+      }
       // A sidecar that exists opens the panel, unless the reader closed it.
       if (!open && !closed && (next.notes.length > 0 || draft)) {
         open = true;
@@ -579,6 +670,7 @@ export function createComments(opts: CommentsOptions): Comments {
         state = undefined;
         selected = '';
         draft = null;
+        editing = null;
         sent = null;
         closed = false;
         open = false;

@@ -57,5 +57,6 @@ export type TextReviewWebviewMessage =
   | { type: 'reviewEnable'; docKey: string }
   | { type: 'reviewCopy'; docKey: string }
   | { type: 'reviewAdd'; docKey: string; text: string; quote: TextQuote; lines?: TextLines }
+  | { type: 'reviewUpdate'; docKey: string; id: string; done?: boolean; text?: string }
   | { type: 'reviewDelete'; docKey: string; id: string }
   | { type: 'reviewRestore'; docKey: string };

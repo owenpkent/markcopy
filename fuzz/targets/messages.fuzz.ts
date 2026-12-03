@@ -19,6 +19,7 @@ import {
   MAX_QUOTE_CONTEXT,
   MAX_QUOTE_EXACT,
   textReviewAddError,
+  textReviewUpdateError,
 } from '../../src/review/validate';
 
 // The webview-to-host message parsers (src/messages/*). A webview is untrusted,
@@ -74,6 +75,7 @@ const TYPES = {
     'reviewEnable',
     'reviewCopy',
     'reviewAdd',
+    'reviewUpdate',
     'reviewDelete',
     'reviewRestore',
   ],
@@ -394,6 +396,7 @@ function checkMessage(surface: keyof typeof TYPES, raw: unknown, msg: Msg): void
       }
       break;
     case 'reviewAdd':
+    case 'reviewUpdate':
     case 'reviewDelete':
     case 'reviewRestore':
       if (surface === 'markdown') {
@@ -492,6 +495,30 @@ function checkComment(raw: unknown): void {
   }
 }
 
+// A Markdown comment update that passes the session's validator names a known note, changes
+// only done and text, and keeps them in range.
+function checkUpdate(raw: unknown): void {
+  if (textReviewUpdateError(raw, ['n1', 'n2']) !== null) {
+    return;
+  }
+  const m = raw as Msg;
+  if (!['n1', 'n2'].includes(m.id as string)) {
+    fail('comments', 'accepted an update for an unknown note', raw);
+  }
+  if (m.done !== undefined && typeof m.done !== 'boolean') {
+    fail('comments', 'accepted a done that is not a boolean', raw);
+  }
+  if (m.text !== undefined && (typeof m.text !== 'string' || m.text.length > MAX_NOTE_TEXT)) {
+    fail('comments', 'accepted update text over the limit', raw);
+  }
+  if (m.done === undefined && m.text === undefined) {
+    fail('comments', 'accepted an update that changes nothing', raw);
+  }
+  if (Object.keys(m).some((k) => !['type', 'id', 'done', 'text'].includes(k))) {
+    fail('comments', 'accepted an unexpected field in an update', raw);
+  }
+}
+
 function runAll(raw: unknown, durationSec?: number, fps = 30): void {
   for (const [surface, parse] of PARSERS) {
     const msg = parse(raw);
@@ -501,6 +528,7 @@ function runAll(raw: unknown, durationSec?: number, fps = 30): void {
   }
   checkReview(raw, durationSec, fps);
   checkComment(raw);
+  checkUpdate(raw);
 }
 
 // ---------------------------------------------------------------------------

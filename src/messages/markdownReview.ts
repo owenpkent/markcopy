@@ -11,6 +11,7 @@ export type MarkdownReviewMessage =
   | { type: 'reviewEnable'; docKey: string }
   | { type: 'reviewCopy'; docKey: string }
   | { type: 'reviewAdd'; docKey: string; raw: Dict }
+  | { type: 'reviewUpdate'; docKey: string; raw: Dict }
   | { type: 'reviewDelete'; docKey: string; raw: Dict }
   | { type: 'reviewRestore'; docKey: string; raw: Dict };
 
@@ -25,6 +26,7 @@ export function parseMarkdownReviewMessage(msg: Dict): MarkdownReviewMessage | u
     case 'reviewCopy':
       return { type: msg.type, docKey };
     case 'reviewAdd':
+    case 'reviewUpdate':
     case 'reviewDelete':
     case 'reviewRestore': {
       const raw: Dict = { ...msg };

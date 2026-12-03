@@ -7,7 +7,9 @@ import {
   localTimestamp,
   newSidecarId,
   newTextSidecarText,
+  type NoteUpdate,
   type SidecarLoad,
+  updateNoteText,
 } from './review/sidecar';
 import type { TextNote, TextReviewStateMessage } from './review/textProtocol';
 import {
@@ -16,6 +18,7 @@ import {
   isObject,
   isString,
   textReviewAddError,
+  textReviewUpdateError,
 } from './review/validate';
 
 // The host half of Markdown comments: a notes session over `<name>.md.review.yaml`,
@@ -85,6 +88,29 @@ export class MarkdownReviewSession extends NotesSession {
           return { text: next.text, added: next.id, applied: () => this.written.add(next.id) };
         }, true),
       'add',
+    );
+  }
+
+  /** Change a comment's text or whether it is done. The quote and lines are never touched. */
+  update(msg: unknown): Promise<void> {
+    return this.enqueue(() =>
+      this.commit((text, loaded) => {
+        const ids = (loaded?.notes ?? []).map((n) => n.id);
+        const bad = textReviewUpdateError(msg, ids);
+        if (bad || text === undefined || !isObject(msg)) {
+          return bad ?? 'That comment is no longer in the notes file';
+        }
+        const m = msg as { id: string; done?: boolean; text?: string };
+        const change: NoteUpdate = {};
+        if (m.text !== undefined) {
+          change.text = m.text;
+        }
+        if (m.done !== undefined) {
+          change.done = m.done;
+        }
+        const next = updateNoteText(text, m.id, change);
+        return next === null ? 'That comment is no longer in the notes file' : { text: next };
+      }),
     );
   }
 

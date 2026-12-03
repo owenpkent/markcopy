@@ -1084,6 +1084,7 @@ function registerPreview(context: vscode.ExtensionContext, state: PreviewState):
         case 'reviewEnable':
         case 'reviewCopy':
         case 'reviewAdd':
+        case 'reviewUpdate':
         case 'reviewDelete':
         case 'reviewRestore':
           void handleComments(state, msg);
@@ -1172,6 +1173,9 @@ async function handleComments(
       break;
     case 'reviewAdd':
       await session.add(msg.raw);
+      break;
+    case 'reviewUpdate':
+      await session.update(msg.raw);
       break;
     case 'reviewDelete':
       await session.delete(msg.raw);

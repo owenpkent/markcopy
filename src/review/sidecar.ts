@@ -1142,3 +1142,64 @@ export function removeNoteText(
 export function restoreNoteText(text: string, removed: RemovedNote): string {
   return insertNote(text, removed.raw, removed.index, false);
 }
+
+/** What an update may change on a note: its text and whether it is done. */
+export interface NoteUpdate {
+  text?: string;
+  done?: boolean;
+}
+
+/**
+ * `Review.update_note(id, text=..., done=...)` on the sidecar's text: only the value of
+ * each field changes, every other byte stays. A value is written as PyYAML would write
+ * it. A field the note lacks is added after its last line. Null when no note has the id.
+ */
+export function updateNoteText(text: string, id: string, update: NoteUpdate): string | null {
+  const { seq } = locate(text);
+  if (!seq) {
+    return null;
+  }
+  const item = noteMaps(seq).find((m) => m.get('id') === id);
+  if (!item) {
+    return null;
+  }
+  if (item.flow) {
+    throw new EditError(UNSUPPORTED);
+  }
+  const eol = eolOf(text);
+  const keyCol = rangeOf(item)[0] - lineStart(text, rangeOf(item)[0]);
+  const fields: [string, string][] = [];
+  if (update.text !== undefined) {
+    fields.push(['text', pyString(update.text, keyCol + 'text:'.length, keyCol + 2)]);
+  }
+  if (update.done !== undefined) {
+    fields.push(['done', ` ${update.done ? 'true' : 'false'}`]);
+  }
+  // Edits later in the file first, so the offsets of the earlier ones hold.
+  const edits: { from: number; to: number; value: string }[] = [];
+  let appended = '';
+  for (const [key, value] of fields) {
+    const pair = item.items.find((p) => isScalar(p.key) && p.key.value === key);
+    if (!pair) {
+      appended += `${' '.repeat(keyCol)}${key}:${withEol(value, eol)}${eol}`;
+      continue;
+    }
+    const from = colonEnd(text, pair);
+    const range = (pair.value as { range?: Range | null } | null)?.range;
+    let to = range ? range[1] : from;
+    while (to > from && (text[to - 1] === '\n' || text[to - 1] === '\r')) {
+      to--;
+    }
+    edits.push({ from, to: Math.max(from, to), value: withEol(value, eol) });
+  }
+  let out = text;
+  if (appended) {
+    const pos = lineAfter(text, rangeOf(item));
+    const gap = pos === text.length && !text.endsWith('\n') ? eol : '';
+    edits.push({ from: pos, to: pos, value: gap + appended });
+  }
+  for (const e of edits.sort((a, b) => b.from - a.from)) {
+    out = out.slice(0, e.from) + e.value + out.slice(e.to);
+  }
+  return out;
+}

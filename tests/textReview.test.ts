@@ -15,6 +15,7 @@ import {
   noteYaml,
   pyQuote,
   removeNoteText,
+  updateNoteText,
   restoreNoteText,
   reviewFileError,
   sidecarName,
@@ -25,6 +26,7 @@ import {
   MAX_QUOTE_CONTEXT,
   MAX_QUOTE_EXACT,
   textReviewAddError,
+  textReviewUpdateError,
 } from '../src/review/validate';
 import { parseMarkdownMessage } from '../src/messages/markdown';
 
@@ -170,18 +172,19 @@ describe('golden text edits against the kit', () => {
   interface Case {
     name: string;
     base: 'empty' | 'full';
-    op: 'add' | 'remove';
+    op: 'add' | 'remove' | 'update';
     args: {
       quote?: { exact: string; prefix?: string; suffix?: string };
       lines?: [number, number];
       text?: string;
       id?: string;
+      done?: boolean;
     };
   }
   const cases = JSON.parse(fixture('edit', 'cases.json')) as Case[];
 
-  it('covers add and remove, context, lines, multi-line and long quotes, and unicode', () => {
-    expect(new Set(cases.map((c) => c.op))).toEqual(new Set(['add', 'remove']));
+  it('covers add, remove and update, context, lines, multi-line and long quotes, and unicode', () => {
+    expect(new Set(cases.map((c) => c.op))).toEqual(new Set(['add', 'remove', 'update']));
     expect(cases.some((c) => c.args.quote?.prefix && c.args.quote.suffix)).toBe(true);
     expect(cases.some((c) => c.args.lines !== undefined)).toBe(true);
     expect(cases.some((c) => c.args.quote?.exact.includes('\n'))).toBe(true);
@@ -201,6 +204,8 @@ describe('golden text edits against the kit', () => {
           { text: c.args.text!, quote: c.args.quote, lines: c.args.lines, created: CREATED },
           file,
         ).text;
+      } else if (c.op === 'update') {
+        got = updateNoteText(before, c.args.id!, { text: c.args.text, done: c.args.done });
       } else {
         got = removeNoteText(before, c.args.id!)?.text ?? null;
       }
@@ -210,6 +215,33 @@ describe('golden text edits against the kit', () => {
       expect(loaded.media).toBe('text');
     });
   }
+
+  it('rewrites a wrapped text back to a short one, and leaves a missing note alone', () => {
+    // The kit's own file after a long update, taken back to the text it had before.
+    const long = fixture('edit', 'update-text-long.after.review.yaml');
+    const before = fixture('edit', 'update-text-long.before.review.yaml');
+    expect(updateNoteText(long, 'n3', { text: 'Merge these.' })).toBe(before);
+    expect(updateNoteText(before, 'n99', { done: true })).toBeNull();
+  });
+
+  it('adds a field the note lacks after its last line, and keeps CRLF', () => {
+    const bare = `version: 1
+source: s.md
+media: text
+notes:\n- id: n1\n  target: source\n  quote: {exact: x}\n  kind: note\n  created: x\n`;
+    const got = updateNoteText(bare, 'n1', { text: 'hi', done: true })!;
+    expect(got.endsWith('  created: x\n  text: hi\n  done: true\n')).toBe(true);
+    const crlf = bare.replace(/\n/g, '\r\n');
+    expect(updateNoteText(crlf, 'n1', { done: true })).toBe(`${crlf}  done: true\r\n`);
+    expect(loadSidecar(got).readOnly).toBeNull();
+  });
+
+  it('never touches the quote or lines', () => {
+    const before = fixture('edit', 'update-both.before.review.yaml');
+    const after = updateNoteText(before, 'n3', { text: 'z', done: true })!;
+    const q = (t: string) => t.split('\n').filter((l) => /quote|lines:/.test(l));
+    expect(q(after)).toEqual(q(before));
+  });
 
   it('a removed note restores to the exact bytes it left', () => {
     for (const c of cases.filter((x) => x.op === 'remove')) {
@@ -362,5 +394,47 @@ describe('the Markdown preview message parser, for comments', () => {
       expect(parseMarkdownMessage({ type, docKey: 5 })).toBeUndefined();
     }
     expect(parseMarkdownMessage({ type: 'reviewAdd', text: 'x' })).toBeUndefined();
+  });
+});
+
+describe('textReviewUpdateError', () => {
+  const ids = ['n1', 'n2'];
+  const ok = { type: 'reviewUpdate', id: 'n1', done: true };
+
+  it('accepts done, text or both for a note in the file', () => {
+    expect(textReviewUpdateError(ok, ids)).toBeNull();
+    expect(textReviewUpdateError({ type: 'reviewUpdate', id: 'n2', text: '' }, ids)).toBeNull();
+    expect(
+      textReviewUpdateError({ type: 'reviewUpdate', id: 'n2', text: 'x', done: false }, ids),
+    ).toBeNull();
+  });
+
+  it('refuses an unknown id, nothing to change, a wrong type or a long text', () => {
+    expect(textReviewUpdateError({ ...ok, id: 'n9' }, ids)).toMatch(/no longer/);
+    expect(textReviewUpdateError({ ...ok, id: 5 }, ids)).toMatch(/no longer/);
+    expect(textReviewUpdateError({ type: 'reviewUpdate', id: 'n1' }, ids)).toMatch(/nothing/);
+    expect(textReviewUpdateError({ ...ok, done: 'yes' }, ids)).toMatch(/true or false/);
+    expect(textReviewUpdateError({ ...ok, done: undefined, text: 5 }, ids)).toMatch(/characters/);
+    expect(
+      textReviewUpdateError({ ...ok, done: undefined, text: 'x'.repeat(MAX_NOTE_TEXT + 1) }, ids),
+    ).toMatch(/characters/);
+    expect(textReviewUpdateError('n1', ids)).toMatch(/not valid/);
+  });
+
+  it('refuses a field that would change the quote, lines or anything else', () => {
+    for (const extra of ['quote', 'lines', 'kind', 'at', 'point', 'region', 'drawing', 'created']) {
+      expect(textReviewUpdateError({ ...ok, [extra]: null }, ids), extra).toMatch(/unexpected/);
+    }
+  });
+
+  it('is parsed with its docKey and the page object', () => {
+    expect(
+      parseMarkdownMessage({ type: 'reviewUpdate', docKey: 'k', id: 'n1', done: true }),
+    ).toEqual({
+      type: 'reviewUpdate',
+      docKey: 'k',
+      raw: { type: 'reviewUpdate', id: 'n1', done: true },
+    });
+    expect(parseMarkdownMessage({ type: 'reviewUpdate', id: 'n1', done: true })).toBeUndefined();
   });
 });

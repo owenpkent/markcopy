@@ -225,3 +225,31 @@ export function textReviewAddError(msg: unknown): string | null {
   }
   return null;
 }
+
+/**
+ * Why a Markdown comment `reviewUpdate` is refused, or null when it is fine: the id of a
+ * note in the file, and `done` (a boolean) and/or `text` (at most 10,000 characters)
+ * and nothing else. The host parser has already taken `docKey` off.
+ */
+export function textReviewUpdateError(msg: unknown, ids: readonly string[]): string | null {
+  if (!isObject(msg)) {
+    return 'That change is not valid';
+  }
+  const extra = extraKey(msg, ['type', 'id', 'done', 'text']);
+  if (extra) {
+    return `That change has an unexpected field "${extra}"`;
+  }
+  if (!knownId(msg.id, ids)) {
+    return 'That comment is no longer in the notes file';
+  }
+  if (msg.done === undefined && msg.text === undefined) {
+    return 'That change names nothing to change';
+  }
+  if (msg.done !== undefined && typeof msg.done !== 'boolean') {
+    return 'Done must be true or false';
+  }
+  if (msg.text !== undefined && (!isString(msg.text) || msg.text.length > MAX_NOTE_TEXT)) {
+    return `The note text must be ${MAX_NOTE_TEXT.toLocaleString('en-US')} characters or fewer`;
+  }
+  return null;
+}

@@ -331,6 +331,88 @@ describe('the comments panel and highlights', () => {
     expect(menuLabels()).not.toContain('Add Comment');
   });
 
+  it('marks a comment done and open again from the selected card', async () => {
+    await render();
+    host(state([note('n1', 'Title'), note('n2', 'lazy dog', 'b', { done: true })]));
+    expect(document.querySelector('.mc-cm-donebox')).toBeNull();
+    (document.querySelector('.mc-cm-card[data-id="n1"]') as HTMLElement).click();
+    const box = document.querySelector('.mc-cm-donebox input') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    box.checked = true;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(posted.filter((m) => m.type === 'reviewUpdate')).toEqual([
+      { type: 'reviewUpdate', docKey: 'file:///a.md', id: 'n1', done: true },
+    ]);
+    (document.querySelector('.mc-cm-card[data-id="n2"]') as HTMLElement).click();
+    const done = document.querySelector('.mc-cm-donebox input') as HTMLInputElement;
+    expect(done.checked).toBe(true);
+    done.checked = false;
+    done.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(posted.at(-1)).toEqual({
+      type: 'reviewUpdate',
+      docKey: 'file:///a.md',
+      id: 'n2',
+      done: false,
+    });
+  });
+
+  it('edits the text in place: Enter saves, Escape cancels, nothing is sent for no change', async () => {
+    await render();
+    host(state([note('n1', 'Title', 'old text')]));
+    (document.querySelector('.mc-cm-card') as HTMLElement).click();
+    const edit = () =>
+      Array.from(document.querySelectorAll<HTMLElement>('.mc-cm-btn')).find(
+        (b) => b.textContent === 'Edit',
+      )!;
+    edit().click();
+    let field = document.querySelector('.mc-cm-edit textarea') as HTMLTextAreaElement;
+    expect(field.value).toBe('old text');
+    expect(document.activeElement).toBe(field);
+    expect(document.querySelector('.mc-cm-text')).toBeNull();
+    field.value = 'typed then dropped';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.querySelector('.mc-cm-edit')).toBeNull();
+    expect(document.querySelector('.mc-cm-text')!.textContent).toBe('old text');
+    expect(posted.some((m) => m.type === 'reviewUpdate')).toBe(false);
+
+    edit().click();
+    field = document.querySelector('.mc-cm-edit textarea') as HTMLTextAreaElement;
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(posted.some((m) => m.type === 'reviewUpdate')).toBe(false);
+
+    edit().click();
+    field = document.querySelector('.mc-cm-edit textarea') as HTMLTextAreaElement;
+    field.value = '  new <b>text</b>  ';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(posted.filter((m) => m.type === 'reviewUpdate')).toEqual([
+      { type: 'reviewUpdate', docKey: 'file:///a.md', id: 'n1', text: 'new <b>text</b>' },
+    ]);
+    expect(document.querySelector('.mc-cm-edit')).toBeNull();
+    // The host's state brings the new text, which is shown as text, never markup.
+    host(state([note('n1', 'Title', 'new <b>text</b>')]));
+    expect(document.querySelector('.mc-cm-text')!.textContent).toBe('new <b>text</b>');
+    expect(document.querySelector('.mc-cm-text b')).toBeNull();
+  });
+
+  it('leaves the editor when another comment is selected, and offers no edit when read-only', async () => {
+    await render();
+    host(state([note('n1', 'Title'), note('n2', 'lazy dog')]));
+    (document.querySelector('.mc-cm-card[data-id="n1"]') as HTMLElement).click();
+    Array.from(document.querySelectorAll<HTMLElement>('.mc-cm-btn'))
+      .find((b) => b.textContent === 'Edit')!
+      .click();
+    expect(document.querySelector('.mc-cm-edit')).not.toBeNull();
+    (document.querySelector('.mc-cm-card[data-id="n2"]') as HTMLElement).click();
+    expect(document.querySelector('.mc-cm-edit')).toBeNull();
+    host(state([note('n1', 'Title')], { readOnly: 'Unknown field "x"' }));
+    expect(document.querySelector('.mc-cm-donebox')).toBeNull();
+    expect(
+      Array.from(document.querySelectorAll('.mc-cm-btn')).some((b) => b.textContent === 'Edit'),
+    ).toBe(false);
+  });
+
   it('ignores a state for another document, and closes with the close button', async () => {
     await render();
     host(state([note('n1', 'Title')], { docKey: 'file:///other.md' }));

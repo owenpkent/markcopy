@@ -218,6 +218,47 @@ describe('MarkdownReviewSession', () => {
     expect(files.get(SIDECAR)).toBe(two);
   });
 
+  it('updates a comment through the same queue: the text and done, nothing else', async () => {
+    const { session, last, errors } = make();
+    await session.enable();
+    await session.add(add());
+    await session.add(add({ quote: { exact: 'two' } }));
+    const before = files.get(SIDECAR)!;
+    await session.update({ type: 'reviewUpdate', id: 'n1', done: true });
+    expect(last().notes.map((n) => [n.id, n.done])).toEqual([
+      ['n1', true],
+      ['n2', false],
+    ]);
+    await session.update({ type: 'reviewUpdate', id: 'n2', text: 'Rewritten: with a colon' });
+    expect(last().notes[1].text).toBe('Rewritten: with a colon');
+    // Undone and restored, the file is the one it was: only those two values changed.
+    await session.update({ type: 'reviewUpdate', id: 'n1', done: false });
+    await session.update({ type: 'reviewUpdate', id: 'n2', text: 'Fix this' });
+    expect(files.get(SIDECAR)).toBe(before);
+    expect(errors()).toHaveLength(0);
+    // The derived Markdown follows the edit.
+    await session.update({ type: 'reviewUpdate', id: 'n1', text: 'Now this' });
+    expect(files.get(MARKDOWN)).toContain('Now this');
+  });
+
+  it('refuses a bad update and writes nothing', async () => {
+    const { session, errors } = make();
+    await session.enable();
+    await session.add(add());
+    const before = files.get(SIDECAR)!;
+    for (const bad of [
+      { type: 'reviewUpdate', id: 'n9', done: true },
+      { type: 'reviewUpdate', id: 'n1' },
+      { type: 'reviewUpdate', id: 'n1', done: 'yes' },
+      { type: 'reviewUpdate', id: 'n1', quote: { exact: 'changed' } },
+      { type: 'reviewUpdate', id: 'n1', text: 'x'.repeat(10_001) },
+    ]) {
+      await session.update(bad);
+    }
+    expect(errors()).toHaveLength(5);
+    expect(files.get(SIDECAR)).toBe(before);
+  });
+
   it('opens a text sidecar of another kind as read-only, and the reverse', async () => {
     files.set(SIDECAR, newAudioSidecarText('notes.md', 'aaaaaaaaaaaa'));
     const { session, last } = make();
