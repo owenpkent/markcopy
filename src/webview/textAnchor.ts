@@ -152,6 +152,60 @@ function lineGap(a: AnchorLines, b: AnchorLines): number {
   return 0;
 }
 
+/** Positions of `needle` in `hay`, at most `MAX_CANDIDATES` of them, in `[from, to)`. */
+function occurrences(hay: string, needle: string, from = 0, to = hay.length): number[] {
+  const found: number[] = [];
+  for (
+    let at = hay.indexOf(needle, from);
+    at >= 0 && at + needle.length <= to && found.length < MAX_CANDIDATES;
+    at = hay.indexOf(needle, at + 1)
+  ) {
+    found.push(at);
+  }
+  return found;
+}
+
+/**
+ * The occurrences of `exact` worth scoring, earliest first. A quote that is everywhere is
+ * capped, so the likely ones are collected before the capped scan: those with the stored
+ * context beside them, and those inside the blocks of the stored lines. Without this the
+ * right occurrence of a short quote far into a long document would never be scored.
+ */
+function candidates(
+  hay: string,
+  doc: AnchorDoc,
+  exact: string,
+  quote: AnchorQuote,
+  lines: AnchorLines | undefined,
+): number[] {
+  const all = new Set<number>(occurrences(hay, exact));
+  if (all.size >= MAX_CANDIDATES) {
+    const before = flat(quote.prefix ?? '').slice(-CONTEXT_CHARS);
+    const after = flat(quote.suffix ?? '').slice(0, CONTEXT_CHARS);
+    for (const [pre, post] of [
+      [before, after],
+      [before, ''],
+      ['', after],
+    ]) {
+      if (pre || post) {
+        for (const at of occurrences(hay, pre + exact + post)) {
+          all.add(at + pre.length);
+        }
+      }
+    }
+    if (lines) {
+      for (const b of doc.blocks) {
+        if (b.last >= lines[0] && b.first <= lines[1]) {
+          for (const at of occurrences(hay, exact, b.start, b.end)) {
+            all.add(at);
+          }
+        }
+      }
+    }
+  }
+  return [...all].sort((a, b) => a - b);
+}
+
 /**
  * The best occurrence of `quote.exact` in the document, or null when the text is
  * gone. Occurrences are scored on how much of the stored prefix and suffix sit
@@ -172,13 +226,7 @@ export function findQuote(
   }
   const hay = matchable(doc.text);
   let best: AnchorMatch | null = null;
-  let seen = 0;
-  for (
-    let at = hay.indexOf(exact);
-    at >= 0 && seen < MAX_CANDIDATES;
-    at = hay.indexOf(exact, at + 1)
-  ) {
-    seen++;
+  for (const at of candidates(hay, doc, exact, quote, lines)) {
     const end = at + exact.length;
     let score =
       agreement(quote.prefix, hay.slice(Math.max(0, at - CONTEXT_CHARS * 2), at), 'before') +

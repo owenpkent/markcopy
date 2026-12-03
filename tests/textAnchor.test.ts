@@ -274,3 +274,31 @@ describe('inDocumentOrder and snippet', () => {
     expect(snippet('short')).toBe('short');
   });
 });
+
+describe('findQuote past the candidate cap', () => {
+  // 3,000 paragraphs that all hold "x", then the one that was commented, far past 2,000.
+  const paragraphs = Array.from({ length: 3000 }, (_, i) => `para ${i} x end`);
+  const text = paragraphs.join('\n');
+  const blocks = paragraphs.map((p, i) => {
+    const start = paragraphs.slice(0, i).reduce((n, q) => n + q.length + 1, 0);
+    return { start, end: start + p.length, first: i + 1, last: i + 1 };
+  });
+  const doc = { text, blocks };
+  const at = (i: number) => blocks[i].start + `para ${i} `.length;
+
+  it('finds the occurrence by its context beyond the cap', () => {
+    const i = 2900;
+    const m = findQuote(doc, { exact: 'x', prefix: `para ${i} `, suffix: ' end\npara 2901' });
+    expect(m?.start).toBe(at(i));
+  });
+
+  it('finds it by the lines hint when no context was stored', () => {
+    const i = 2800;
+    const m = findQuote(doc, { exact: 'x' }, [i + 1, i + 1]);
+    expect(m?.start).toBe(at(i));
+  });
+
+  it('still returns the earliest on a tie with nothing to go on', () => {
+    expect(findQuote(doc, { exact: 'x' })?.start).toBe(at(0));
+  });
+});
