@@ -130,6 +130,23 @@ describe('readDisplayedText', () => {
     expect(spaced.verbatim(sd.start, sd.end)).toBe('a \nb');
   });
 
+  it('keeps each <br> in a code quote at its place, with the indent after it, and it anchors', () => {
+    const rows: [string, string][] = [
+      ['if ok:<br>    run()', 'if ok:\n    run()'],
+      ['first<br><br>second', 'first\n\nsecond'],
+      ['a<br>  b<br>c', 'a\n  b\nc'],
+    ];
+    for (const [html, want] of rows) {
+      const root = page(`<pre data-source-line="0" data-source-end="3">${html}</pre>`);
+      const dom = readDisplayedText(root);
+      const d = describeSelection(dom.doc, 0, dom.doc.text.length)!;
+      const exact = dom.verbatim(d.start, d.end);
+      expect(exact, html).toBe(want);
+      const found = findQuote(dom.doc, { exact: exact! });
+      expect(found && [found.start, found.end], html).toEqual([d.start, d.end]);
+    }
+  });
+
   it('judges text by its own visibility: a visible override inside a hidden parent shows', () => {
     const html =
       '<p data-source-line="0" data-source-end="1">a <span style="visibility: hidden">' +

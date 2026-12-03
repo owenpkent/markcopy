@@ -209,8 +209,8 @@ interface Piece {
 export function readDisplayedText(root: HTMLElement): DomText {
   const pieces: Piece[] = [];
   const visibleCache: VisibilityCache = { concealed: new Map(), structural: new Map() };
-  // For a break between two pieces: the piece it follows, and the index of its character.
-  const breakAfter = new Map<number, number>();
+  // Visible `<br>` elements by position: how many come just before each piece (by index).
+  const brBefore = new Map<number, number>();
   const charNode: number[] = [];
   const charOff: number[] = [];
   const out: string[] = [];
@@ -235,6 +235,7 @@ export function readDisplayedText(root: HTMLElement): DomText {
     if (n.nodeType === Node.ELEMENT_NODE) {
       if ((n as Element).tagName === 'BR') {
         pendingBreak = true;
+        brBefore.set(pieces.length, (brBefore.get(pieces.length) ?? 0) + 1);
       }
       continue;
     }
@@ -276,10 +277,8 @@ export function readDisplayedText(root: HTMLElement): DomText {
         ) {
           if (out[length - 1] === ' ') {
             out[length - 1] = '\n';
-            breakAfter.set(charNode[length - 1], length - 1);
           } else {
             // The break sits at the end of the previous text, owned by no character here.
-            breakAfter.set(charNode[length - 1] ?? index, length);
             charNode.push(charNode[length - 1] ?? index);
             charOff.push((charOff[length - 1] ?? -1) + 1);
             out.push('\n');
@@ -385,15 +384,15 @@ export function readDisplayedText(root: HTMLElement): DomText {
       // From the indexed pieces only, so concealed text between the ends is not in it.
       let out = '';
       for (let i = first; i <= last; i++) {
+        // Each `<br>` between the previous piece and this one, at its own place, however
+        // the index normalised the whitespace around it.
+        if (i > first) {
+          out += '\n'.repeat(brBefore.get(i) ?? 0);
+        }
         const data = pieces[i].node.data;
         const from = i === first ? charOff[start] : 0;
         const to = i === last ? charOff[end - 1] + 1 : data.length;
         out += data.slice(from, to);
-        // A `<br>` or block boundary between this piece and the next is a line break.
-        const at = breakAfter.get(i);
-        if (i < last && at !== undefined && at >= start && at < end) {
-          out += '\n';
-        }
       }
       return out;
     },
