@@ -76,54 +76,68 @@ function notDisplayed(el: Element): boolean {
   }
 }
 
-/** Whether text under `el` is concealed: `visibility: hidden`, a closed `<details>`, `content-visibility`. */
-function concealed(el: Element, cache: Map<Element, boolean>): boolean {
-  const known = cache.get(el);
+/** Per-read caches of the two visibility questions. */
+interface VisibilityCache {
+  concealed: Map<Element, boolean>;
+  structural: Map<Element, boolean>;
+}
+
+/**
+ * Whether `el` is cut out of the page by something its descendants cannot override: `display:
+ * none`, the `hidden` attribute, a closed `<details>` body, `content-visibility`. An element
+ * with `display: contents` has no box of its own (Chromium calls it not visible although its
+ * text shows), so it is judged by its nearest ancestor that has one.
+ */
+function structurallyHidden(el: Element, cache: VisibilityCache): boolean {
+  const known = cache.structural.get(el);
   if (known !== undefined) {
     return known;
   }
+  let style: CSSStyleDeclaration | undefined;
+  try {
+    style = getComputedStyle(el);
+  } catch {
+    style = undefined;
+  }
+  const parent = el.parentElement;
   let result: boolean;
   const check = (el as Element & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
-  if (typeof check === 'function') {
-    // Chromium 121 and later (VS Code 1.90 ships 122): the browser's own answer, except for
-    // `display: contents`, which it reports as not visible although the text shows: that
-    // element is judged by its own visibility and its nearest ancestor with a box.
-    let style: CSSStyleDeclaration | undefined;
-    try {
-      style = getComputedStyle(el);
-    } catch {
-      style = undefined;
-    }
-    if (style?.display === 'contents') {
-      const parent = el.parentElement;
-      result =
-        style.visibility === 'hidden' ||
-        style.visibility === 'collapse' ||
-        (parent !== null && concealed(parent, cache));
-    } else {
-      result = !check.call(el, { visibilityProperty: true, contentVisibilityAuto: true });
-    }
+  if (style?.display === 'contents') {
+    result = parent !== null && structurallyHidden(parent, cache);
+  } else if (typeof check === 'function') {
+    // Chromium 121 and later (VS Code 1.90 ships 122): the browser's own answer, without
+    // `visibilityProperty`, since a descendant may be `visibility: visible` again.
+    result = !check.call(el, { contentVisibilityAuto: true });
   } else {
-    // A DOM without it (jsdom): the same rules by hand, down from the nearest ancestor.
-    let style: CSSStyleDeclaration | undefined;
-    try {
-      style = getComputedStyle(el);
-    } catch {
-      style = undefined;
-    }
-    const parent = el.parentElement;
+    // A DOM without it (jsdom): the same rules by hand.
     result =
       el.hasAttribute('hidden') ||
       style?.display === 'none' ||
-      style?.visibility === 'hidden' ||
-      style?.visibility === 'collapse' ||
-      (parent !== null &&
-        parent.tagName === 'DETAILS' &&
-        !parent.hasAttribute('open') &&
-        el.tagName !== 'SUMMARY') ||
-      (parent !== null && concealed(parent, cache) && style?.visibility !== 'visible');
+      inClosedDetails(el) ||
+      (parent !== null && structurallyHidden(parent, cache));
   }
-  cache.set(el, result);
+  cache.structural.set(el, result);
+  return result;
+}
+
+/**
+ * Whether the text directly under `el` is concealed: its own computed `visibility` (which
+ * already inherits, or is overridden), or the element being cut out of the page.
+ */
+function concealed(el: Element, cache: VisibilityCache): boolean {
+  const known = cache.concealed.get(el);
+  if (known !== undefined) {
+    return known;
+  }
+  let visibility: string | undefined;
+  try {
+    visibility = getComputedStyle(el).visibility;
+  } catch {
+    visibility = undefined;
+  }
+  const result =
+    visibility === 'hidden' || visibility === 'collapse' || structurallyHidden(el, cache);
+  cache.concealed.set(el, result);
   return result;
 }
 
@@ -194,7 +208,9 @@ interface Piece {
  */
 export function readDisplayedText(root: HTMLElement): DomText {
   const pieces: Piece[] = [];
-  const visibleCache = new Map<Element, boolean>();
+  const visibleCache: VisibilityCache = { concealed: new Map(), structural: new Map() };
+  // For a break between two pieces: the piece it follows, and the index of its character.
+  const breakAfter = new Map<number, number>();
   const charNode: number[] = [];
   const charOff: number[] = [];
   const out: string[] = [];
@@ -260,8 +276,10 @@ export function readDisplayedText(root: HTMLElement): DomText {
         ) {
           if (out[length - 1] === ' ') {
             out[length - 1] = '\n';
+            breakAfter.set(charNode[length - 1], length - 1);
           } else {
             // The break sits at the end of the previous text, owned by no character here.
+            breakAfter.set(charNode[length - 1] ?? index, length);
             charNode.push(charNode[length - 1] ?? index);
             charOff.push((charOff[length - 1] ?? -1) + 1);
             out.push('\n');
@@ -371,6 +389,11 @@ export function readDisplayedText(root: HTMLElement): DomText {
         const from = i === first ? charOff[start] : 0;
         const to = i === last ? charOff[end - 1] + 1 : data.length;
         out += data.slice(from, to);
+        // A `<br>` or block boundary between this piece and the next is a line break.
+        const at = breakAfter.get(i);
+        if (i < last && at !== undefined && at >= start && at < end) {
+          out += '\n';
+        }
       }
       return out;
     },

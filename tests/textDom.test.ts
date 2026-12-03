@@ -111,6 +111,48 @@ describe('readDisplayedText', () => {
     }
   });
 
+  it('keeps a <br> inside a code block as a line break in the quote, and it anchors', () => {
+    const root = page(
+      '<div data-source-line="0" data-source-end="3"><ul><li><pre>first<br>second</pre></li></ul></div>',
+    );
+    const dom = readDisplayedText(root);
+    expect(dom.doc.text).toBe('first\nsecond');
+    const d = describeSelection(dom.doc, 0, dom.doc.text.length)!;
+    const exact = dom.verbatim(d.start, d.end);
+    expect(exact).toBe('first\nsecond');
+    const found = findQuote(dom.doc, { exact: exact! });
+    expect(found && [found.start, found.end]).toEqual([d.start, d.end]);
+    // A trailing space before the break, and two lines of code around it.
+    const spaced = readDisplayedText(
+      page('<pre data-source-line="0" data-source-end="2">a <br>b</pre>'),
+    );
+    const sd = describeSelection(spaced.doc, 0, spaced.doc.text.length)!;
+    expect(spaced.verbatim(sd.start, sd.end)).toBe('a \nb');
+  });
+
+  it('judges text by its own visibility: a visible override inside a hidden parent shows', () => {
+    const html =
+      '<p data-source-line="0" data-source-end="1">a <span style="visibility: hidden">' +
+      '<i>nested</i><b style="display: contents; visibility: visible">shown </b>' +
+      '<u style="visibility: visible">also</u></span> z</p>';
+    const want = 'a shown also z';
+    expect(readDisplayedText(page(html)).doc.text).toBe(want);
+    // As Chromium answers: no box means not visible, and the visibility option is honoured.
+    (Element.prototype as unknown as { checkVisibility: unknown }).checkVisibility = function (
+      this: Element,
+      options?: { visibilityProperty?: boolean },
+    ) {
+      const style = getComputedStyle(this);
+      if (style.display === 'contents') return false;
+      return !(options?.visibilityProperty && style.visibility === 'hidden');
+    };
+    try {
+      expect(readDisplayedText(page(html)).doc.text).toBe(want);
+    } finally {
+      delete (Element.prototype as unknown as { checkVisibility?: unknown }).checkVisibility;
+    }
+  });
+
   it('builds a code quote from the visible text only, with its original spacing', () => {
     const root = page(
       '<pre data-source-line="0" data-source-end="3"><code>if ok:\n    first <span hidden>omitted</span>last\n</code></pre>',
