@@ -727,6 +727,9 @@ polyglot(
 );
 polyglot('zip-then-pe', 1, NAME_AT('fuzz.jar'), cat(aZip(), buildPe()));
 polyglot('pe-then-zip', 1, NAME_AT('fuzz.exe'), cat(buildPe(), aZip()));
+// The same file for pe and file-source: file-source compares the appended zip's reading under short
+// reads, which it skipped until a fuzzed input with an appended zip failed it on 2026-12-02 (#350).
+emit(peDir, 'appended-zip.exe', cat(buildPe(), aZip()));
 polyglot('deb-then-pdf', 1, NAME_AT('fuzz.pdf'), cat(buildDeb({ dataSize: 64 }), aPdf()));
 polyglot('zip-with-pdf-comment', 1, NAME_AT('fuzz.pdf'), aZip(aPdf(), 'startxref 0 %%EOF'));
 polyglot(
@@ -828,6 +831,12 @@ pkgNth(
 // LUKS: version 1 slots, and version 2 with its JSON area
 pkgNth('luks', 0, 'luks1-slots', fx.luks1({ slots: [200000, undefined, 150000] }));
 pkgNth('luks', 0, 'luks1-no-key-size', fx.luks1({ keyBytes: 0 }));
+pkgNth(
+  'luks',
+  0,
+  'luks1-hash-spec-split-marker',
+  fx.luks1({ hash: 'q6urq6urq6' + String.fromCharCode(0x0c) + 'urq6urq6ur' }),
+);
 const luksJson = {
   keyslots: {
     '0': {
@@ -952,6 +961,16 @@ const ageStanzas = [
   '-> plugin-fido2 x',
 ];
 pkgNth('age', 0, 'stanzas', text(fx.ageFile(ageStanzas)));
+// Marker text split by a control byte, which the reader drops, so the page shows the whole marker
+// although the file never holds it. The secrets check took it for key material until #347. The
+// payload is marker bytes, as encrypted data would be, so the check runs at all.
+const SPLIT_MARKER = 'q6urq6urq6' + String.fromCharCode(1) + 'urq6urq6ur';
+pkgNth(
+  'age',
+  0,
+  'stanza-type-split-marker',
+  cat(text(fx.ageFile([`-> ${SPLIT_MARKER} x`])), Uint8Array.from(fx.secret(16))),
+);
 pkgNth(
   'age',
   0,

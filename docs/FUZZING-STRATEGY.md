@@ -215,8 +215,8 @@ Ordered by risk; each step lands with its tests and its measurement.
 - `file-source` differential target: `bytesSource` against a short-read file source
   and against a second read, over the `pkg` and `pe` shapes. An executable is read with
   the task's own `readExe`, which adds the reading of an appended zip: until 2026-12-02 the
-  target called `readPe` alone, and the first input with an appended zip failed it
-  (`exe-appended-zip-choppy.seed`).
+  target called `readPe` alone, and the first input with an appended zip failed it. The case
+  is a generated seed, `appended-zip.exe` (`pe-appended-zip.exe` under `file-source`).
 - Unit tests for the guard branches listed in the coverage table (zstd frame limits,
   xar zlib header, rpm string budget and PGP lengths, msi property types, axml pool
   bounds, isolate start failure and non-OOM errors).
@@ -373,8 +373,9 @@ came from the marker bytes and the check fails, even when a public field shows t
 page joins to the mode) and these positive controls: a reader that adds the master key digest to its result, on a plain
 fixture, on one whose hash name has the marker's halves around a NUL, and on one whose hash name shows the marker as
 public text beside the digest; and a marker planted in the page as hex or base64. The second read happens
-only for a page that shows a marker the file does not hold, which a clean page never does. Both inputs are kept as seeds (`age-stanza-type-split-marker.seed`, `luks-luks1-hash-spec-split-marker.seed`), named so
-that `pkg-age` and `pkg-luks` take them too. It cannot see a leak in a text format whose input holds the
+only for a page that shows a marker the file does not hold, which a clean page never does. Both cases are generated seeds, rebuilt from the fixtures in `fuzz/seeds.ts` rather than the fuzzer's
+inputs (`age-stanza-type-split-marker.seed`, `luks-luks1-hash-spec-split-marker.seed`), named so that `pkg-age` and
+`pkg-luks` take them too; each fails the check as it was before the fix. It cannot see a leak in a text format whose input holds the
 same text (a PEM's base64), so for those it only covers the hex form.
 
 The `polyglot` target on this branch also reads each new format's reader on its own to compare with the first reading.
