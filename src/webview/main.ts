@@ -305,6 +305,9 @@ function toast(text: string): void {
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
+// Counts renders, so one that finishes after a newer one started can tell it was superseded.
+let renderGeneration = 0;
+
 async function render(
   html: string,
   source: string,
@@ -330,6 +333,7 @@ async function render(
   revealFragment: string | undefined,
   commentsOk: boolean,
 ): Promise<void> {
+  const generation = ++renderGeneration;
   const docChanged = docKey !== currentDocKey;
   currentDocKey = docKey;
   if (docChanged) {
@@ -382,6 +386,11 @@ async function render(
   // its raw `$...$` / source text before the library finishes importing.
   await renderKatex();
   await renderMermaid();
+  // A newer render has replaced the page while a library was loading or a diagram drawing:
+  // everything below belongs to the page it drew, not to the one now shown.
+  if (generation !== renderGeneration) {
+    return;
+  }
   // Hang the drag-to-resize handles off a CSV grid's column headers, and make the
   // grid's own scroller drive preview -> editor sync (the page itself does not
   // scroll in the CSV layout, so the window listener never fires there).

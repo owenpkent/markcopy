@@ -4,6 +4,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMarkdownIt } from '../src/render';
 
+const diagram = vi.hoisted(() => ({
+  release: undefined as undefined | (() => void),
+}));
+vi.mock('mermaid', () => ({
+  default: {
+    initialize: () => undefined,
+    mermaidAPI: { updateSiteConfig: () => undefined },
+    render: () =>
+      new Promise((resolve) => {
+        diagram.release = () => resolve({ svg: '<svg></svg>' });
+      }),
+  },
+}));
+
 let posted: Array<Record<string, unknown>> = [];
 let highlightSets: Record<string, Range[]> = {};
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -129,6 +143,40 @@ const note = (id: string, exact: string, text = 'a note', extra: Record<string, 
   created: '2026-01-02T03:04:05',
   quote: { exact },
   ...extra,
+});
+
+describe('a render that is superseded', () => {
+  it('does not start comments for its document when a newer render finished first', async () => {
+    const a = host;
+    a({
+      type: 'render',
+      kind: 'markdown',
+      html: '<p data-source-line="0" data-source-end="1">Doc A</p><pre class="mermaid-src">graph TD</pre>',
+      source: 'x',
+      docKey: 'file:///a.md',
+      docVersion: 1,
+      syncScroll: false,
+      theme: 'auto',
+      styleProfile: 'github',
+      mermaidConfig: {},
+      math: false,
+      comments: true,
+    });
+    for (let i = 0; i < 20 && !diagram.release; i++) await tick();
+    expect(diagram.release).toBeDefined();
+    // Document B draws completely while A's diagram is still drawing.
+    await render({ docKey: 'file:///b.md' }, HTML);
+    host(state([note('n1', 'Title')], { docKey: 'file:///b.md' }));
+    expect(document.querySelector('.mc-cm-card')).not.toBeNull();
+    const readies = () => posted.filter((m) => m.type === 'reviewReady').map((m) => m.docKey);
+    expect(readies()).toEqual(['file:///b.md']);
+    // A's diagram finishes late: it must not reset the panel or announce A.
+    diagram.release!();
+    for (let i = 0; i < 10; i++) await tick();
+    expect(readies()).toEqual(['file:///b.md']);
+    expect(document.querySelector('.mc-cm-card')).not.toBeNull();
+    expect(document.querySelector('#content')!.textContent).toContain('Title');
+  });
 });
 
 describe('Add Comment in a fenced code block', () => {
