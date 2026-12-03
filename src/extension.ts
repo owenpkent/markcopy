@@ -36,6 +36,7 @@ import {
 import { scanHiddenText, stripHiddenText, type HiddenScan } from './hiddenText';
 import { applyMarkcopySetting } from './settingsScope';
 import { parseMarkdownMessage, type MarkdownMessage } from './messages/markdown';
+import { MarkdownReviewSession } from './markdownReview';
 import { ALLOW_REMOTE_IMAGES, allowRemoteImages, htmlShell } from './previewShell';
 import { openExternalLink } from './externalLink';
 import { htmlToDocx, reportSummary, type DocxReport } from './docxExport';
@@ -96,6 +97,9 @@ interface PreviewState {
   // set, editor scrolls are not pushed to this preview. Cleared when the preview
   // switches document or reloads; the webview reports again if still playing.
   autoScrolling?: boolean;
+  // Comments on the Markdown shown now (src/markdownReview.ts). One session per
+  // document, made when the page first asks, and dropped when the preview moves on.
+  comments?: { key: string; session: MarkdownReviewSession };
 }
 
 // Every live preview: the side panel, plus one per document opened *as* a
@@ -964,6 +968,7 @@ function openPreview(context: vscode.ExtensionContext, doc: vscode.TextDocument)
       }
       side.docUri = doc.uri;
       side.autoScrolling = false;
+      dropComments(side);
       // Line tracking belongs to the document that just went away; the new one
       // gets its own baseline from the render below.
       side.lineCount = undefined;
@@ -1075,6 +1080,15 @@ function registerPreview(context: vscode.ExtensionContext, state: PreviewState):
         case 'editBlock':
           void applyBlockEdit(state, msg);
           break;
+        case 'reviewReady':
+        case 'reviewEnable':
+        case 'reviewCopy':
+        case 'reviewAdd':
+        case 'reviewUpdate':
+        case 'reviewDelete':
+        case 'reviewRestore':
+          void handleComments(state, msg);
+          break;
       }
     }),
   ];
@@ -1082,6 +1096,7 @@ function registerPreview(context: vscode.ExtensionContext, state: PreviewState):
   panel.onDidDispose(() => {
     disposables.forEach((d) => d.dispose());
     state.autoScrolling = false;
+    dropComments(state);
     if (state.timer !== undefined) {
       clearTimeout(state.timer);
     }
@@ -1100,6 +1115,75 @@ function registerPreview(context: vscode.ExtensionContext, state: PreviewState):
 
   panel.webview.html = htmlShell(context, panel.webview);
   return state;
+}
+
+// Comments on a Markdown document are a sidecar file beside it, so the document must
+// be a real file on a writable file system, not an untitled buffer or a git diff side.
+function commentsSupported(doc: vscode.TextDocument | undefined, kind: PreviewKind | undefined) {
+  return (
+    doc !== undefined &&
+    kind === 'markdown' &&
+    doc.uri.scheme !== 'untitled' &&
+    vscode.workspace.fs.isWritableFileSystem(doc.uri.scheme) !== false
+  );
+}
+
+function dropComments(state: PreviewState): void {
+  state.comments?.session.dispose();
+  state.comments = undefined;
+}
+
+// The session for the document shown now, made on first use and dropped (with its
+// watcher) when the preview has moved to another document.
+function commentsFor(state: PreviewState): MarkdownReviewSession | undefined {
+  const key = state.docUri.toString();
+  if (state.comments && state.comments.key !== key) {
+    dropComments(state);
+  }
+  const doc = openDocumentOn(state.docUri);
+  if (!commentsSupported(doc, previewKind(doc?.languageId ?? '', state.docUri.path))) {
+    return undefined;
+  }
+  state.comments ??= { key, session: new MarkdownReviewSession(state.docUri, state.panel.webview) };
+  return state.comments.session;
+}
+
+// A comments message names its document; one for a document the preview has left is
+// dropped. The session checks the edit itself before anything is written.
+async function handleComments(
+  state: PreviewState,
+  msg: Extract<MarkdownMessage, { docKey: string; type: `review${string}` }>,
+): Promise<void> {
+  if (!reportIsCurrent(msg.docKey, state.docUri.toString())) {
+    return;
+  }
+  const session = commentsFor(state);
+  if (!session) {
+    return;
+  }
+  switch (msg.type) {
+    case 'reviewReady':
+      await session.onReady();
+      break;
+    case 'reviewEnable':
+      await session.enable();
+      break;
+    case 'reviewCopy':
+      await session.copy();
+      break;
+    case 'reviewAdd':
+      await session.add(msg.raw);
+      break;
+    case 'reviewUpdate':
+      await session.update(msg.raw);
+      break;
+    case 'reviewDelete':
+      await session.delete(msg.raw);
+      break;
+    case 'reviewRestore':
+      await session.restore(msg.raw);
+      break;
+  }
 }
 
 // The folders the preview webview may load local resources (images) from: the
@@ -1199,6 +1283,8 @@ function update(state: PreviewState, ackEdit?: number): void {
     math,
     footnotes,
     wrapCode: cfg.get<boolean>('wrapCode', true),
+    // Whether this document can have comments (a Markdown file with a sidecar to write).
+    comments: commentsSupported(doc, kind),
     // Computed from the document, never from the rendered HTML: the scan is of
     // what a copy of the source would carry. Omitted when off or when clean.
     hidden: hiddenFor(doc.uri, source),
