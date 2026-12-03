@@ -3682,7 +3682,7 @@ body.mc-parts.mc-section #section {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px;
+  padding: 52px 12px 12px; /* clear of the fixed view-mode pill */
   overflow: hidden;
   font-size: 14px;
   line-height: 1.5;
@@ -3709,6 +3709,7 @@ body.mc-cm-open {
     height: 42vh;
     border-left: 0;
     border-top: 1px solid var(--cm-line);
+    padding-top: 12px;
   }
 }
 .mc-cm-titlerow {
