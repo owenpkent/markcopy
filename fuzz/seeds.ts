@@ -1600,6 +1600,14 @@ only('dex', 'header-only', 0, buildDex({ size: 0x70 }));
 // go-buildinfo target: stage 0 module text, 1 the section as it is, 2 the section with the magic written over its start.
 const BASE_GO = 0x400000;
 only('go-buildinfo', 'modinfo-lines', 0, cat(ascii(SAMPLE_LINES.map((l) => `${l}\n`).join(''))));
+// More dependencies than the 200 rows a page draws: the reader keeps up to 500, and the check held
+// it to the page's 200 until a fuzzed input with 202 failed it on 2026-12-02 (#349).
+only(
+  'go-buildinfo',
+  'modinfo-past-page-rows',
+  0,
+  ascii(Array.from({ length: 250 }, (_, i) => `dep\tm${i}\tv1\n`).join('')),
+);
 only(
   'go-buildinfo',
   'modinfo-quoted',
