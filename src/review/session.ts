@@ -77,8 +77,6 @@ export abstract class NotesSession {
   private active = false;
   protected disposed = false;
   private watcher: vscode.FileSystemWatcher | undefined;
-  /** The sidecar changed while notes mode was still off (during the read `onReady` makes). */
-  private changedBeforeOn = false;
   // Bumped by every post, so a slow read that started before a newer one (the
   // watcher often fires twice for one save) cannot post stale notes last.
   private generation = 0;
@@ -177,10 +175,6 @@ export abstract class NotesSession {
     const setting = vscode.workspace
       .getConfiguration('markcopy', this.source)
       .get<boolean>(this.setting, false);
-    // Watch before reading, so a change made while the read is pending is not missed: it marks
-    // the text read as old, and the first post reads again.
-    this.changedBeforeOn = false;
-    this.watch();
     // An unreadable sidecar is still a sidecar: turn on and let post() report it. The text
     // read here is the first post's, so the file is read once, not twice.
     let known: { text: string | undefined } | undefined;
@@ -192,11 +186,7 @@ export abstract class NotesSession {
       () => true,
     );
     if (setting || exists) {
-      await this.enable(this.changedBeforeOn ? undefined : known);
-    } else if (!this.active) {
-      // Nothing to show: stop watching until the reader turns comments on.
-      this.watcher?.dispose();
-      this.watcher = undefined;
+      await this.enable(known);
     }
   }
 
@@ -205,8 +195,18 @@ export abstract class NotesSession {
     if (this.disposed) {
       return;
     }
+    const unwatched = !this.watcher;
     this.active = true;
     this.watch();
+    if (known && unwatched) {
+      // The text was read before anything watched the file, so a change made since would be
+      // missed: read again now that it is watched, and post what is there.
+      try {
+        known = { text: await this.read() };
+      } catch {
+        known = undefined;
+      }
+    }
     await this.post(known);
   }
 
@@ -467,10 +467,6 @@ export abstract class NotesSession {
 
   /** The file changed on disk. Our own write is already on screen, so it is not posted again. */
   private async reload(): Promise<void> {
-    if (!this.active) {
-      this.changedBeforeOn = true;
-      return;
-    }
     try {
       if (this.lastWritten !== undefined && (await this.read()) === this.lastWritten) {
         return;

@@ -301,12 +301,13 @@ describe('MarkdownReviewSession', () => {
     expect(reads.count).toBe(0);
   });
 
-  it('reads the sidecar once when the page is ready, not twice', async () => {
+  it('reads the sidecar twice when the page is ready: to see it, and once it is watched', async () => {
     files.set(SIDECAR, newTextSidecarText('notes.md', 'aaaaaaaaaaaa'));
     const { session, last } = make();
     await session.onReady();
     expect(last().sidecar).toBe('notes.md.review.yaml');
-    expect(reads.count).toBe(1);
+    // Not a third time: the post uses the read made after the watcher was registered.
+    expect(reads.count).toBe(2);
   });
 
   it('refuses a change that would push the sidecar past the limit, and keeps the file readable', async () => {
