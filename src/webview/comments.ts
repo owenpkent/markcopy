@@ -99,6 +99,12 @@ export interface Comments {
   pageChanged(): void;
   /** A render finished: the document, and whether it can have comments at all. */
   afterRender(docKey: string, supported: boolean): void;
+  /**
+   * The preview is switching to another document: clear the panel (cards, selection,
+   * editor, draft) at once and offer no comment action until a state for the new
+   * document arrives, so nothing of the old one can be acted on as the new one's.
+   */
+  leaveDocument(): void;
   /** Context menu rows for the right-click on `target`. */
   selectionEntries(): MenuEntry[];
   panelEntry(): MenuEntry[];
@@ -290,6 +296,8 @@ export function createComments(opts: CommentsOptions): Comments {
   // The panel
   // ---------------------------------------------------------------------------
   function card(note: TextNote, isFound: boolean): HTMLElement {
+    // The document this card was drawn for: its buttons name it, whatever is shown later.
+    const shownFor = docKey;
     const item = el('div', 'mc-cm-item');
     const b = el('button', 'mc-cm-card');
     b.type = 'button';
@@ -332,14 +340,14 @@ export function createComments(opts: CommentsOptions): Comments {
       done.type = 'checkbox';
       done.checked = note.done;
       done.addEventListener('change', () => {
-        post({ type: 'reviewUpdate', docKey, id: note.id, done: done.checked });
+        post({ type: 'reviewUpdate', docKey: shownFor, id: note.id, done: done.checked });
       });
       doneLabel.append(done, el('span', undefined, 'Done'));
       actions.append(
         doneLabel,
         button('mc-cm-btn', 'Edit', () => startEdit(note), 'Edit the comment text'),
         button('mc-cm-btn mc-cm-delete', 'Delete', () => {
-          post({ type: 'reviewDelete', docKey, id: note.id });
+          post({ type: 'reviewDelete', docKey: shownFor, id: note.id });
         }),
       );
       item.append(actions);
@@ -413,6 +421,28 @@ export function createComments(opts: CommentsOptions): Comments {
     editing = null;
     editField = undefined;
     renderPanel();
+  }
+
+  /** Forget everything about the document shown: the state, the cards, the editor, the draft. */
+  function reset(): void {
+    state = undefined;
+    selected = '';
+    draft = null;
+    editing = null;
+    editField = undefined;
+    sent = null;
+    closed = false;
+    open = false;
+    found = new Map();
+    if (ui) {
+      ui.field.value = '';
+      ui.list.textContent = '';
+      ui.count.textContent = '';
+      ui.copy.disabled = true;
+      ui.banner.hidden = true;
+      ui.restore.hidden = true;
+      ui.composer.hidden = true;
+    }
   }
 
   function renderPanel(): void {
@@ -673,17 +703,7 @@ export function createComments(opts: CommentsOptions): Comments {
       supported = canComment;
       invalidate();
       if (changed) {
-        state = undefined;
-        selected = '';
-        draft = null;
-        editing = null;
-        sent = null;
-        closed = false;
-        open = false;
-        found = new Map();
-        if (ui) {
-          ui.field.value = '';
-        }
+        reset();
         if (supported) {
           // Starts the session on the host: it answers with a state if a sidecar exists.
           post({ type: 'reviewReady', docKey });
@@ -695,6 +715,14 @@ export function createComments(opts: CommentsOptions): Comments {
         return;
       }
       refresh();
+    },
+
+    leaveDocument() {
+      reset();
+      docKey = '';
+      supported = false;
+      relayout();
+      paint();
     },
 
     selectionEntries() {

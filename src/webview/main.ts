@@ -337,6 +337,9 @@ async function render(
   const docChanged = docKey !== currentDocKey;
   currentDocKey = docKey;
   if (docChanged) {
+    // Before anything is awaited: the old document's comments must not stay on screen, or be
+    // acted on, while this one draws.
+    comments.leaveDocument();
     // A scroll report still queued was measured in the previous document.
     if (syncRaf) {
       cancelAnimationFrame(syncRaf);

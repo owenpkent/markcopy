@@ -145,6 +145,50 @@ const note = (id: string, exact: string, text = 'a note', extra: Record<string, 
   ...extra,
 });
 
+describe('switching documents', () => {
+  it("clears the old document's cards at once, and a Delete cannot reach the new one", async () => {
+    await render({ docKey: 'file:///a.md' });
+    host(state([note('n1', 'Title', 'A one')], { docKey: 'file:///a.md' }));
+    (document.querySelector('.mc-cm-card') as HTMLElement).click();
+    expect(document.querySelector('.mc-cm-delete')).not.toBeNull();
+    const del = document.querySelector('.mc-cm-delete') as HTMLElement;
+    // Document B draws (its comments are still being read): A's panel is gone.
+    await render({ docKey: 'file:///b.md' });
+    expect(document.querySelector('.mc-cm-card')).toBeNull();
+    expect(document.querySelector('.mc-cm-delete')).toBeNull();
+    expect(document.querySelector('.mc-cm-edit')).toBeNull();
+    expect(document.querySelector('.mc-cm')?.hasAttribute('hidden') ?? true).toBe(true);
+    // Even the old button, held from before, can only name document A (the host drops it).
+    del.click();
+    expect(posted.filter((m) => m.type === 'reviewDelete')).toEqual([
+      { type: 'reviewDelete', docKey: 'file:///a.md', id: 'n1' },
+    ]);
+    posted = posted.filter((m) => m.type !== 'reviewDelete');
+    // The delayed read for B arrives with its own n1: only now are there actions.
+    host(state([note('n1', 'Title', 'B one')], { docKey: 'file:///b.md' }));
+    expect(document.querySelector('.mc-cm-text')!.textContent).toBe('B one');
+    (document.querySelector('.mc-cm-card') as HTMLElement).click();
+    (document.querySelector('.mc-cm-delete') as HTMLElement).click();
+    expect(posted.filter((m) => m.type === 'reviewDelete')).toEqual([
+      { type: 'reviewDelete', docKey: 'file:///b.md', id: 'n1' },
+    ]);
+  });
+
+  it('drops a draft and an open editor with the document', async () => {
+    await render({ docKey: 'file:///a.md' });
+    host(state([note('n1', 'Title')], { docKey: 'file:///a.md' }));
+    (document.querySelector('.mc-cm-card') as HTMLElement).click();
+    Array.from(document.querySelectorAll<HTMLElement>('.mc-cm-btn'))
+      .find((b) => b.textContent === 'Edit')!
+      .click();
+    expect(document.querySelector('.mc-cm-edit')).not.toBeNull();
+    await render({ docKey: 'file:///b.md' });
+    host(state([note('n1', 'Title')], { docKey: 'file:///b.md' }));
+    expect(document.querySelector('.mc-cm-edit')).toBeNull();
+    expect(document.querySelector('.mc-cm-card--selected')).toBeNull();
+  });
+});
+
 describe('a render that is superseded', () => {
   it('does not start comments for its document when a newer render finished first', async () => {
     const a = host;
