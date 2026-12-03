@@ -35,9 +35,20 @@ function quoteLines(exact: string): string[] {
   if (parts.length > 0 && parts[parts.length - 1] === '') {
     parts.pop();
   }
-  const longest = Math.max(0, ...(exact.match(/`+/g) ?? []).map((r) => r.length));
+  // Incremental: spreading a huge array would exceed the argument limit.
+  let longest = 0;
+  for (const run of exact.match(/`+/g) ?? []) {
+    if (run.length > longest) {
+      longest = run.length;
+    }
+  }
   const fence = '`'.repeat(Math.max(3, longest + 1));
-  return [`> ${fence}`, ...parts.map((q) => (q ? `> ${q}` : '>')), `> ${fence}`];
+  const out: string[] = [`> ${fence}`];
+  for (const q of parts) {
+    out.push(q ? `> ${q}` : '>');
+  }
+  out.push(`> ${fence}`);
+  return out;
 }
 
 /** One markdown section per note, led by a status line. Ends with one newline. */
@@ -100,7 +111,10 @@ export function reviewMarkdown(file: ReviewFile): string {
       }
     }
     if (text && note.quote) {
-      lines.push(...quoteLines(note.quote.exact), '');
+      for (const q of quoteLines(note.quote.exact)) {
+        lines.push(q);
+      }
+      lines.push('');
     }
     if (note.text) {
       lines.push(note.text, '');

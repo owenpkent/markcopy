@@ -927,11 +927,20 @@ export function newSidecarText(source: string, fps: number, id: string): string 
 
 /** What `Review.new(..., media="image")` followed by `save` writes: no `fps`, `media` after `source`. */
 export function newImageSidecarText(source: string, id: string): string {
+  return newMediaSidecarText(source, id, 'image');
+}
+
+/** The one writer of the no-`fps` initial file: `media` is emitted directly, never substituted into text. */
+function newMediaSidecarText(
+  source: string,
+  id: string,
+  media: 'image' | 'audio' | 'text',
+): string {
   return [
     'version: 1',
     `id:${pyString(id, 'id:'.length, 2)}`,
     `source:${pyString(source, 'source:'.length, 2)}`,
-    'media: image',
+    `media: ${media}`,
     'next_note_id: 1',
     'asset:',
     '  rating: 0',
@@ -945,12 +954,12 @@ export function newImageSidecarText(source: string, id: string): string {
 
 /** What `Review.new(..., media="audio")` followed by `save` writes: no `fps`, `media` after `source`. */
 export function newAudioSidecarText(source: string, id: string): string {
-  return newImageSidecarText(source, id).replace('media: image', 'media: audio');
+  return newMediaSidecarText(source, id, 'audio');
 }
 
 /** What `Review.new(..., media="text")` followed by `save` writes: no `fps`, `media` after `source`. */
 export function newTextSidecarText(source: string, id: string): string {
-  return newImageSidecarText(source, id).replace('media: image', 'media: text');
+  return newMediaSidecarText(source, id, 'text');
 }
 
 /** Twelve lowercase hex characters, as `uuid.uuid4().hex[:12]`. */

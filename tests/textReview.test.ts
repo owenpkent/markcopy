@@ -11,6 +11,8 @@ import {
   addNoteText,
   loadSidecar,
   markdownName,
+  newAudioSidecarText,
+  newImageSidecarText,
   newTextSidecarText,
   noteYaml,
   pyQuote,
@@ -436,5 +438,32 @@ describe('textReviewUpdateError', () => {
       raw: { type: 'reviewUpdate', id: 'n1', done: true },
     });
     expect(parseMarkdownMessage({ type: 'reviewUpdate', id: 'n1', done: true })).toBeUndefined();
+  });
+});
+
+describe('review fixes: initial files and huge quotes', () => {
+  it('writes media directly, so a file named like a media line cannot change it', () => {
+    const text = newTextSidecarText('media: image.md', 'aaaaaaaaaaaa');
+    const lines = text.split('\n');
+    expect(lines[3]).toBe('media: text');
+    expect(lines.filter((l) => l.startsWith('media:'))).toEqual(['media: text']);
+    expect(lines[2]).toContain('media: image.md');
+    const loaded = loadSidecar(text);
+    expect(loaded.media).toBe('text');
+    expect(loaded.file?.source).toBe('media: image.md');
+    // Audio and image too, whatever the name says.
+    expect(newAudioSidecarText('media: image.mp3', 'a').split('\n')[3]).toBe('media: audio');
+    expect(newImageSidecarText('media: image.png', 'a').split('\n')[3]).toBe('media: image');
+  });
+
+  it('exports a quote of 200,000 lines or backtick runs without a stack or argument error', () => {
+    for (const exact of ['x\n'.repeat(200_000), '`\n'.repeat(200_000), 'a ` '.repeat(200_000)]) {
+      const text = `${'version: 1\nsource: s.md\nmedia: text\n'}notes:\n- id: n1\n  target: source\n  quote: {exact: x}\n  kind: note\n  done: false\n  created: x\n`;
+      const file = loadSidecar(text).file!;
+      file.notes![0].quote = { exact };
+      const md = reviewMarkdown(file);
+      expect(md.startsWith('# Review notes: s.md')).toBe(true);
+      expect(md.length).toBeGreaterThan(exact.length / 2);
+    }
   });
 });
