@@ -156,3 +156,72 @@ export function audioReviewAddError(msg: unknown, durationSec?: number): string 
 export function isAudioReviewAdd(msg: unknown, durationSec?: number): msg is AudioReviewAddMessage {
   return audioReviewAddError(msg, durationSec) === null;
 }
+
+/** Longest quoted text (`exact`) a Markdown comment may carry. */
+export const MAX_QUOTE_EXACT = 4096;
+/** Longest `prefix` or `suffix`; the format asks for about 32, so this is generous. */
+export const MAX_QUOTE_CONTEXT = 256;
+/** Most comments one document's sidecar may hold, and the largest sidecar read (bytes). */
+export const MAX_TEXT_NOTES = 1000;
+export const MAX_TEXT_SIDECAR_BYTES = 1024 * 1024;
+/** The largest line number a comment may name; far past any document the preview renders. */
+export const MAX_LINE = 10_000_000;
+
+/** Why a quote is refused, or null: strings only, `exact` set, nothing else. */
+function quoteProblem(quote: unknown): string | null {
+  if (!isObject(quote)) {
+    return 'The comment needs the text it is about';
+  }
+  const extra = extraKey(quote, ['exact', 'prefix', 'suffix']);
+  if (extra) {
+    return `The quote has an unexpected field "${extra}"`;
+  }
+  if (!isString(quote.exact) || quote.exact === '') {
+    return 'The comment needs the text it is about';
+  }
+  if (quote.exact.length > MAX_QUOTE_EXACT) {
+    return `The commented text must be ${MAX_QUOTE_EXACT.toLocaleString('en-US')} characters or fewer`;
+  }
+  for (const key of ['prefix', 'suffix']) {
+    const v = quote[key];
+    if (v !== undefined && (!isString(v) || v.length > MAX_QUOTE_CONTEXT)) {
+      return `The text around the comment must be ${MAX_QUOTE_CONTEXT} characters or fewer`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Why a Markdown comment `reviewAdd` is refused, or null when it is fine: the text
+ * of the note, the quote (`exact`, and `prefix` and `suffix` when there is context)
+ * and optional source `lines` (`[first, last]`, whole numbers from 1, last not before
+ * first). The host parser has already taken `docKey` off.
+ */
+export function textReviewAddError(msg: unknown): string | null {
+  if (!isObject(msg)) {
+    return 'That comment is not valid';
+  }
+  const extra = extraKey(msg, ['type', 'text', 'quote', 'lines']);
+  if (extra) {
+    return `That comment has an unexpected field "${extra}"`;
+  }
+  const bad = quoteProblem(msg.quote);
+  if (bad) {
+    return bad;
+  }
+  if (msg.lines !== undefined) {
+    const l = msg.lines;
+    const ok =
+      Array.isArray(l) &&
+      l.length === 2 &&
+      l.every((v) => isNumber(v) && Number.isInteger(v) && v >= 1 && v <= MAX_LINE) &&
+      (l[1] as number) >= (l[0] as number);
+    if (!ok) {
+      return 'The source lines must be two whole numbers, first and last, from 1';
+    }
+  }
+  if (!isString(msg.text) || msg.text.length > MAX_NOTE_TEXT) {
+    return `The note text must be ${MAX_NOTE_TEXT.toLocaleString('en-US')} characters or fewer`;
+  }
+  return null;
+}

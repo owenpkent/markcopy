@@ -1,0 +1,204 @@
+[
+  {
+    "name": "add-exact-only",
+    "base": "empty",
+    "op": "add",
+    "args": {
+      "quote": {
+        "exact": "the commented text"
+      },
+      "text": "Fix this."
+    }
+  },
+  {
+    "name": "add-with-context",
+    "base": "empty",
+    "op": "add",
+    "args": {
+      "quote": {
+        "exact": "the commented text",
+        "prefix": "before ",
+        "suffix": " after"
+      },
+      "lines": [
+        12,
+        14
+      ],
+      "text": "Fix this."
+    }
+  },
+  {
+    "name": "add-lines-only",
+    "base": "empty",
+    "op": "add",
+    "args": {
+      "quote": {
+        "exact": "Heading"
+      },
+      "lines": [
+        1,
+        1
+      ],
+      "text": ""
+    }
+  },
+  {
+    "name": "add-multiline-exact",
+    "base": "empty",
+    "op": "add",
+    "args": {
+      "quote": {
+        "exact": "First paragraph.\nSecond paragraph, with a comma."
+      },
+      "lines": [
+        3,
+        5
+      ],
+      "text": "Merge these."
+    }
+  },
+  {
+    "name": "add-long-exact",
+    "base": "empty",
+    "op": "add",
+    "args": {
+      "quote": {
+        "exact": "The extension reads the document's rendered text, so a quote is what the reader sees and not the Markdown source that produced it, however long it runs",
+        "prefix": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "suffix": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+      },
+      "lines": [
+        20,
+        22
+      ],
+      "text": "Too long."
+    }
+  },
+  {
+    "name": "add-long-context",
+    "base": "empty",
+    "op": "add",
+    "args": {
+      "quote": {
+        "exact": "short",
+        "prefix": "a longer run of words before the quote, ok",
+        "suffix": " and a longer run of words after the quote, ok"
+      },
+      "lines": [
+        7,
+        7
+      ],
+      "text": "Context wraps."
+    }
+  },
+  {
+    "name": "add-awkward",
+    "base": "empty",
+    "op": "add",
+    "args": {
+      "quote": {
+        "exact": "a, b: c [d] {e} - \"q\" 'z' # not a comment"
+      },
+      "lines": [
+        2,
+        2
+      ],
+      "text": "Punctuation."
+    }
+  },
+  {
+    "name": "add-unicode",
+    "base": "empty",
+    "op": "add",
+    "args": {
+      "quote": {
+        "exact": "Caf\u00e9 \u2603 \ud83d\ude00",
+        "prefix": "\u201cquoted\u201d ",
+        "suffix": "\u2026"
+      },
+      "lines": [
+        9,
+        9
+      ],
+      "text": "Caf\u00e9, \u2603, \ud83d\ude00"
+    }
+  },
+  {
+    "name": "add-spaces",
+    "base": "empty",
+    "op": "add",
+    "args": {
+      "quote": {
+        "exact": "x",
+        "prefix": " lead",
+        "suffix": "trail "
+      },
+      "text": "Edges."
+    }
+  },
+  {
+    "name": "add-reserved-words",
+    "base": "empty",
+    "op": "add",
+    "args": {
+      "quote": {
+        "exact": "yes",
+        "prefix": "no",
+        "suffix": "12"
+      },
+      "text": "yes"
+    }
+  },
+  {
+    "name": "add-empty-context",
+    "base": "empty",
+    "op": "add",
+    "args": {
+      "quote": {
+        "exact": "word",
+        "prefix": "",
+        "suffix": ""
+      },
+      "text": "Empty."
+    }
+  },
+  {
+    "name": "add-to-full",
+    "base": "full",
+    "op": "add",
+    "args": {
+      "quote": {
+        "exact": "New on a rich file."
+      },
+      "lines": [
+        30,
+        30
+      ],
+      "text": "Added."
+    }
+  },
+  {
+    "name": "remove-first",
+    "base": "full",
+    "op": "remove",
+    "args": {
+      "id": "n1"
+    }
+  },
+  {
+    "name": "remove-middle",
+    "base": "full",
+    "op": "remove",
+    "args": {
+      "id": "n3"
+    }
+  },
+  {
+    "name": "remove-last",
+    "base": "full",
+    "op": "remove",
+    "args": {
+      "id": "n7"
+    }
+  }
+]

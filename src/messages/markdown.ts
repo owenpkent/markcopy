@@ -9,6 +9,7 @@ import {
   type UpdateSettingMessage,
   numberField,
 } from './common';
+import { parseMarkdownReviewMessage, type MarkdownReviewMessage } from './markdownReview';
 import { isPreviewSetting } from './settings';
 
 // Webview to host messages of the Markdown and CSV preview (src/extension.ts).
@@ -26,6 +27,7 @@ export type MarkdownMessage =
   | { type: 'revealHidden'; line: number; column: number; docKey: string; docVersion: number }
   // Copy the document's text without the characters the notice flags.
   | { type: 'copyCleanSource'; docKey: string }
+  | MarkdownReviewMessage
   | ToastMessage
   | UpdateSettingMessage
   | { type: 'openSettings' }
@@ -158,6 +160,13 @@ export function parseMarkdownMessage(raw: unknown): MarkdownMessage | undefined 
         original: msg.original,
         text: msg.text,
       };
+    case 'reviewReady':
+    case 'reviewEnable':
+    case 'reviewCopy':
+    case 'reviewAdd':
+    case 'reviewDelete':
+    case 'reviewRestore':
+      return parseMarkdownReviewMessage(msg);
     default:
       return undefined;
   }

@@ -16,6 +16,9 @@ import {
   isReviewAdd,
   isReviewDelete,
   reviewAddError,
+  MAX_QUOTE_CONTEXT,
+  MAX_QUOTE_EXACT,
+  textReviewAddError,
 } from '../../src/review/validate';
 
 // The webview-to-host message parsers (src/messages/*). A webview is untrusted,
@@ -66,6 +69,13 @@ const TYPES = {
     'editCell',
     'gridOp',
     'editBlock',
+    // Markdown comments (src/messages/markdownReview.ts).
+    'reviewReady',
+    'reviewEnable',
+    'reviewCopy',
+    'reviewAdd',
+    'reviewDelete',
+    'reviewRestore',
   ],
   ooxml: [
     'ready',
@@ -386,6 +396,21 @@ function checkMessage(surface: keyof typeof TYPES, raw: unknown, msg: Msg): void
     case 'reviewAdd':
     case 'reviewDelete':
     case 'reviewRestore':
+      if (surface === 'markdown') {
+        // Markdown comments name their document and hand on the rest of the page's object.
+        const keys = typeof raw === 'object' && raw !== null ? Object.keys(raw) : [];
+        const rest = msg.raw as Msg | undefined;
+        if (
+          typeof msg.docKey !== 'string' ||
+          typeof rest !== 'object' ||
+          rest === null ||
+          'docKey' in rest ||
+          Object.keys(rest).length !== keys.filter((k) => k !== 'docKey').length
+        ) {
+          fail(surface, 'comments edit lost or kept the wrong fields', msg);
+        }
+        break;
+      }
       // The review session validates these against the media; they must carry the page's object.
       if (msg.raw !== raw || typeof msg.raw !== 'object' || msg.raw === null) {
         fail(surface, 'review message lost its original object', msg);
@@ -433,6 +458,40 @@ function checkReview(raw: unknown, durationSec: number | undefined, fps: number)
   }
 }
 
+// A Markdown comment that passes the session's validator must keep its promises.
+function checkComment(raw: unknown): void {
+  if (textReviewAddError(raw) !== null) {
+    return;
+  }
+  const m = raw as Msg;
+  const q = m.quote as Msg;
+  const lines = m.lines as number[] | undefined;
+  if (
+    typeof q.exact !== 'string' ||
+    q.exact === '' ||
+    q.exact.length > MAX_QUOTE_EXACT ||
+    (q.prefix !== undefined &&
+      (typeof q.prefix !== 'string' || q.prefix.length > MAX_QUOTE_CONTEXT)) ||
+    (q.suffix !== undefined &&
+      (typeof q.suffix !== 'string' || q.suffix.length > MAX_QUOTE_CONTEXT)) ||
+    Object.keys(q).some((k) => !['exact', 'prefix', 'suffix'].includes(k))
+  ) {
+    fail('comments', 'accepted a bad quote', raw);
+  }
+  if (
+    lines !== undefined &&
+    !(lines.length === 2 && lines.every(Number.isInteger) && lines[0] >= 1 && lines[1] >= lines[0])
+  ) {
+    fail('comments', 'accepted bad source lines', raw);
+  }
+  if (typeof m.text !== 'string' || m.text.length > MAX_NOTE_TEXT) {
+    fail('comments', 'accepted note text over the limit', raw);
+  }
+  if (Object.keys(m).some((k) => !['type', 'text', 'quote', 'lines'].includes(k))) {
+    fail('comments', 'accepted an unexpected field', raw);
+  }
+}
+
 function runAll(raw: unknown, durationSec?: number, fps = 30): void {
   for (const [surface, parse] of PARSERS) {
     const msg = parse(raw);
@@ -441,6 +500,7 @@ function runAll(raw: unknown, durationSec?: number, fps = 30): void {
     }
   }
   checkReview(raw, durationSec, fps);
+  checkComment(raw);
 }
 
 // ---------------------------------------------------------------------------
@@ -468,6 +528,11 @@ const FIELDS = [
   'at',
   'out',
   'point',
+  'quote',
+  'lines',
+  'exact',
+  'prefix',
+  'suffix',
   'comments',
   'docKey',
   'playing',

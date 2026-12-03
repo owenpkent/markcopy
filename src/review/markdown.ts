@@ -1,5 +1,5 @@
 // A port of Review.export_markdown in owenpkent/okstudio-video-kit
-// (okstudio_video/review.py, PR #4 on feat/image-region, plus `media: audio` from feat/audio-media), minus transcript cues. The webview never
+// (okstudio_video/review.py, PR #4 on feat/image-region, plus `media: audio` from feat/audio-media and `media: text` from feat/text-review), minus transcript cues. The webview never
 // builds markdown; the host does, so the clipboard text matches the file on disk.
 
 import type { ReviewFile } from './schema';
@@ -13,15 +13,46 @@ function formatG(value: number): string {
 /** Python's `math.floor(v * 100 + 0.5)`: half up, not `round`. */
 const percent = (v: number): number => Math.floor(v * 100 + 0.5);
 
+// Python's `str.splitlines` breaks at these; `str.rstrip` strips these.
+const LS = String.fromCharCode(0x2028);
+const PS = String.fromCharCode(0x2029);
+const LINE_BREAK = new RegExp('\\r\\n|[\\n\\r\\v\\f\\x1c-\\x1e\\x85' + LS + PS + ']');
+const PY_SPACE_END = new RegExp(
+  '[\\t\\n\\v\\f\\r \\x1c-\\x1f\\x85\\xa0\\u1680\\u2000-\\u200a' +
+    LS +
+    PS +
+    '\\u202f\\u205f\\u3000]+$',
+);
+
+/** The kit's `_md_escape`: a backslash before every ASCII punctuation character. */
+const mdEscape = (s: string): string => s.replace(/[!-/:-@[-`{-~]/g, (m) => `\\${m}`);
+
+/** A text note's lines: `L12` for one line, `L12-14` for a range (whole numbers, as the kit's `int()`). */
+const linesLabel = (lines: [number, number]): string =>
+  Math.trunc(lines[0]) === Math.trunc(lines[1])
+    ? `L${Math.trunc(lines[0])}`
+    : `L${Math.trunc(lines[0])}-${Math.trunc(lines[1])}`;
+
+/** `"> " + line` for each line of the quote, as the kit writes the blockquote. */
+function quoteLines(exact: string): string[] {
+  const parts = exact.split(LINE_BREAK);
+  // splitlines leaves no empty piece after a final break.
+  if (parts.length > 0 && parts[parts.length - 1] === '') {
+    parts.pop();
+  }
+  return parts.map((q) => `> ${mdEscape(q)}`.replace(PY_SPACE_END, ''));
+}
+
 /** One markdown section per note, led by a status line. Ends with one newline. */
 export function reviewMarkdown(file: ReviewFile): string {
   const audio = file.media === 'audio';
-  const video = file.media !== 'image';
+  const text = file.media === 'text';
+  const video = file.media !== 'image' && !text;
   const fps = Number(file.fps) || 0;
   const asset = file.asset ?? {};
   const lines: string[] = [`# Review notes: ${file.source ?? ''}`, ''];
   const meta = [
-    audio ? 'audio' : video ? `fps ${formatG(fps)}` : 'image',
+    audio ? 'audio' : video ? `fps ${formatG(fps)}` : text ? 'text' : 'image',
     `status ${asset.status ?? 'none'}`,
   ];
   if (asset.rating) {
@@ -51,6 +82,8 @@ export function reviewMarkdown(file: ReviewFile): string {
       if (note.out !== undefined && note.out !== null) {
         tc += ` to ${stamp(Number(note.out))}`;
       }
+    } else if (text) {
+      tc = note.lines && note.lines.length > 0 ? linesLabel(note.lines) : 'no lines';
     } else {
       tc = area ? `area ${area}` : pin ? `pin ${pin}` : 'whole image';
     }
@@ -68,6 +101,9 @@ export function reviewMarkdown(file: ReviewFile): string {
       if (area) {
         lines.push(`Area: ${area}`, '');
       }
+    }
+    if (text && note.quote) {
+      lines.push(...quoteLines(note.quote.exact), '');
     }
     if (note.text) {
       lines.push(note.text, '');

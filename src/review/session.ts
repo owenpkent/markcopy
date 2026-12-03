@@ -62,6 +62,7 @@ const MEDIA_NOUN: Record<ReviewMedia, string> = {
   video: 'a video',
   image: 'an image',
   audio: 'an audio',
+  text: 'a text',
 };
 
 /**
@@ -94,7 +95,7 @@ export abstract class NotesSession {
 
   /**
    * `setting` is the `markcopy.*` key that turns notes on without a sidecar
-   * (`video.review`, `image.review`, `audio.review`).
+   * (`video.review`, `image.review`, `audio.review`; a Markdown document has none).
    */
   protected constructor(
     protected readonly source: vscode.Uri,
