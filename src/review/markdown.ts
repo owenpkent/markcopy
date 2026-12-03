@@ -24,8 +24,20 @@ const PY_SPACE_END = new RegExp(
     '\\u202f\\u205f\\u3000]+$',
 );
 
-/** The kit's `_md_escape`: a backslash before every ASCII punctuation character. */
-const mdEscape = (s: string): string => s.replace(/[!-/:-@[-`{-~]/g, (m) => `\\${m}`);
+/**
+ * The kit's `_md_escape`: a backslash before every ASCII punctuation character, then the
+ * leading spaces and tabs as one `&#160;` per column (tabs at 4, Python's `expandtabs(4)`),
+ * so an indented line keeps its indent and is not read as a code block.
+ */
+function mdEscape(s: string): string {
+  const escaped = s.replace(/[!-/:-@[-`{-~]/g, (m) => `\\${m}`);
+  const body = escaped.replace(/^[ \t]+/, '');
+  let columns = 0;
+  for (const ch of escaped.slice(0, escaped.length - body.length)) {
+    columns += ch === ' ' ? 1 : 4 - (columns % 4);
+  }
+  return '&#160;'.repeat(columns) + body;
+}
 
 /** A text note's lines: `L12` for one line, `L12-14` for a range (whole numbers, as the kit's `int()`). */
 const linesLabel = (lines: [number, number]): string =>

@@ -47,3 +47,11 @@ Done in the last edit.
 > 1\. not a list
 
 Markdown punctuation is escaped in the export.
+
+## n8  L30-32  note
+
+> def f\(obj\)\:
+> &#160;&#160;&#160;&#160;return obj\.value\(\)
+> &#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;x \= 1
+
+Indented lines keep their indent in the export.

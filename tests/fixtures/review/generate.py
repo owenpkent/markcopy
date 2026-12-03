@@ -346,7 +346,7 @@ TEXT_CASES = [
     ("add-to-full", "full", "add", {"quote": {"exact": "New on a rich file."}, "lines": [30, 30], "text": "Added."}),
     ("remove-first", "full", "remove", {"id": "n1"}),
     ("remove-middle", "full", "remove", {"id": "n3"}),
-    ("remove-last", "full", "remove", {"id": "n7"}),
+    ("remove-last", "full", "remove", {"id": "n8"}),
 ]
 
 
@@ -376,6 +376,8 @@ def texts() -> None:
         lines=[22, 24], text="")
     add(rev, quote={"exact": "__init__ and *args, [link](url) # not a heading\n1. not a list"},
         lines=[26, 27], text="Markdown punctuation is escaped in the export.")
+    add(rev, quote={"exact": "def f(obj):\n    return obj.value()\n\t\t  x = 1"},
+        lines=[30, 32], text="Indented lines keep their indent in the export.")
     finish(rev)
 
     # A text review with no notes yet: what Review.new saves.

@@ -50,7 +50,7 @@ describe('text review files', () => {
     expect(loaded.readOnly).toBeNull();
     expect(loaded.media).toBe('text');
     expect(loaded.fps).toBeUndefined();
-    expect(loaded.notes).toHaveLength(7);
+    expect(loaded.notes).toHaveLength(8);
     expect(loaded.notes[1]).toMatchObject({
       id: 'n2',
       author: 'Dana',
@@ -81,6 +81,9 @@ describe('text review files', () => {
     expect(md).toContain('## n2  L12-14  note');
     expect(md).toContain('## n4  no lines  note');
     expect(md).toContain('> First paragraph\\.\n> Second paragraph\\, with a comma\\.\n');
+    // Leading spaces and tabs become non-breaking spaces, one per column (tabs at 4).
+    expect(md).toContain('> &#160;&#160;&#160;&#160;return obj\\.value\\(\\)');
+    expect(md).toContain('> &#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;&#160;x \\= 1');
     // Every ASCII punctuation character is escaped, so quoted text reads back as itself.
     expect(md).toContain('> \\_\\_init\\_\\_ and \\*args\\, ');
     expect(md).not.toMatch(/fps|Pin:|Area:/);

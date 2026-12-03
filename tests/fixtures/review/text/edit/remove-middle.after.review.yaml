@@ -2,7 +2,7 @@ version: 1
 id: 778899aabbcc
 source: full.md
 media: text
-next_note_id: 8
+next_note_id: 9
 asset:
   rating: 1
   status: needs_review
@@ -74,6 +74,17 @@ notes:
   lines: [26, 27]
   kind: note
   text: Markdown punctuation is escaped in the export.
+  done: false
+  applied_op: null
+  checkpoint: null
+  drawing: []
+  created: '2026-01-02T03:04:05'
+- id: n8
+  target: source
+  quote: {exact: "def f(obj):\n    return obj.value()\n\t\t  x = 1"}
+  lines: [30, 32]
+  kind: note
+  text: Indented lines keep their indent in the export.
   done: false
   applied_op: null
   checkpoint: null
