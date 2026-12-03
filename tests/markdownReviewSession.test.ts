@@ -301,12 +301,12 @@ describe('MarkdownReviewSession', () => {
     expect(reads.count).toBe(0);
   });
 
-  it('reads the sidecar twice when the page is ready: to see it, and once it is watched', async () => {
+  it('reads the sidecar twice when the page is ready: to see it, and for the first post', async () => {
     files.set(SIDECAR, newTextSidecarText('notes.md', 'aaaaaaaaaaaa'));
     const { session, last } = make();
     await session.onReady();
     expect(last().sidecar).toBe('notes.md.review.yaml');
-    // Not a third time: the post uses the read made after the watcher was registered.
+    // Not a third time: the first post's read is made after the watcher is registered.
     expect(reads.count).toBe(2);
   });
 
@@ -350,6 +350,29 @@ describe('MarkdownReviewSession', () => {
     };
     await session.onReady();
     for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(last().notes.map((n) => n.id)).toEqual(['n1']);
+  });
+
+  it('keeps a note a watcher post found while the startup post was still reading', async () => {
+    const { session: writer } = make();
+    files.set(SIDECAR, newTextSidecarText('notes.md', 'aaaaaaaaaaaa'));
+    const empty = files.get(SIDECAR)!;
+    await writer.enable();
+    await writer.add(add());
+    const withNote = files.get(SIDECAR)!;
+    files.set(SIDECAR, empty);
+    const { session, last } = make();
+    // Read 1 (does a sidecar exist) is quick. Read 2 (the startup post) returns the old bytes
+    // late: while it is in flight the note appears, and the watcher's own post reads it.
+    hooks.afterSnapshot = async () => {
+      hooks.afterSnapshot = async () => {
+        files.set(SIDECAR, withNote);
+        hooks.change?.();
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+      };
+    };
+    await session.onReady();
+    for (let i = 0; i < 30; i++) await Promise.resolve();
     expect(last().notes.map((n) => n.id)).toEqual(['n1']);
   });
 

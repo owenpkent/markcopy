@@ -175,39 +175,26 @@ export abstract class NotesSession {
     const setting = vscode.workspace
       .getConfiguration('markcopy', this.source)
       .get<boolean>(this.setting, false);
-    // An unreadable sidecar is still a sidecar: turn on and let post() report it. The text
-    // read here is the first post's, so the file is read once, not twice.
-    let known: { text: string | undefined } | undefined;
+    // An unreadable sidecar is still a sidecar: turn on and let post() report it. The read
+    // here only decides that; the state comes from post()'s own read, made after the watcher
+    // is registered and numbered before it starts, like every reload.
     const exists = await this.read().then(
-      (text) => {
-        known = { text };
-        return text !== undefined;
-      },
+      (text) => text !== undefined,
       () => true,
     );
     if (setting || exists) {
-      await this.enable(known);
+      await this.enable();
     }
   }
 
   /** Turn notes mode on (idempotent) and post the state. */
-  async enable(known?: { text: string | undefined }): Promise<void> {
+  async enable(): Promise<void> {
     if (this.disposed) {
       return;
     }
-    const unwatched = !this.watcher;
     this.active = true;
     this.watch();
-    if (known && unwatched) {
-      // The text was read before anything watched the file, so a change made since would be
-      // missed: read again now that it is watched, and post what is there.
-      try {
-        known = { text: await this.read() };
-      } catch {
-        known = undefined;
-      }
-    }
-    await this.post(known);
+    await this.post();
   }
 
   /** Watch the sidecar (idempotent). */
@@ -484,14 +471,14 @@ export abstract class NotesSession {
    * wrote stands in, because a failed reread must not leave a saved note
    * unacknowledged.
    */
-  protected async post(known?: { text: string | undefined }): Promise<void> {
+  protected async post(): Promise<void> {
     if (this.disposed) {
       return;
     }
     const generation = ++this.generation;
     let text: string | undefined;
     try {
-      text = known ? known.text : await this.read();
+      text = await this.read();
     } catch (err) {
       if (generation !== this.generation || this.disposed) {
         return;
