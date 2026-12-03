@@ -119,7 +119,7 @@ describe('audio review files', () => {
 
   it('still refuses an unknown media', () => {
     expect(reviewFileError({ version: 1, source: 's', media: 'podcast' })).toBe(
-      '"media" must be video, image or audio',
+      '"media" must be video, image, audio or text',
     );
   });
 });

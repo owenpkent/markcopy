@@ -37,7 +37,7 @@ const STALL_TIMEOUT_MS = 120_000;
 // How long a killed ffmpeg gets to actually exit. Same reasoning as the browser
 // in src/pdfExport.ts: on Windows the output file cannot be deleted while the
 // process still holds it open, so the cleanup waits rather than stranding it.
-const KILL_GRACE_MS = 2_000;
+export const KILL_GRACE_MS = 2_000;
 
 // The checkerboard squares behind a video with an alpha channel, in pixels, and
 // the two greys they alternate between. Sized and toned like the transparency
@@ -189,7 +189,7 @@ export async function isExecutable(path: string): Promise<boolean> {
  * what every Windows package manager puts on PATH and the absolute fallbacks
  * only cover the three that install to a predictable place.
  */
-async function resolveOnPath(
+export async function resolveOnPath(
   name: string,
   platform: NodeJS.Platform,
   env: Record<string, string | undefined>,
@@ -811,8 +811,15 @@ function lastLine(stderr: string): string {
  * neither what MarkCopy was doing nor what to change, so a launch failure names
  * the path and the setting, with the code in brackets for diagnosis. An error
  * after the process started is something the tool did, and keeps its own words.
+ * `advice` is the closing sentence naming what to install and which setting to
+ * change, for the tools other than ffmpeg that share this wording.
  */
-export function spawnFailureMessage(command: string, err: unknown, started = false): string {
+export function spawnFailureMessage(
+  command: string,
+  err: unknown,
+  started = false,
+  advice = 'Install ffmpeg, or set markcopy.video.ffmpegPath to the full path of ffmpeg.',
+): string {
   if (started) {
     const detail = err instanceof Error ? err.message : String(err);
     return `could not run ${command} (${detail}).`;
@@ -821,7 +828,7 @@ export function spawnFailureMessage(command: string, err: unknown, started = fal
   const code = typeof raw === 'string' || typeof raw === 'number' ? ` [${raw}]` : '';
   return (
     `could not run ${command}: it is missing or is not an executable file this user may run${code}. ` +
-    'Install ffmpeg, or set markcopy.video.ffmpegPath to the full path of ffmpeg.'
+    advice
   );
 }
 

@@ -47,6 +47,7 @@ jobs:
             messages,
             docx,
             pe,
+            blend,
             pkg,
             pkg-elf,
             pkg-rpm,

@@ -1,0 +1,106 @@
+version: 1
+id: 778899aabbcc
+source: full.md
+media: text
+next_note_id: 9
+asset:
+  rating: 1
+  status: needs_review
+  keywords: [draft, tone]
+  notes: First read.
+notes:
+- id: n1
+  target: source
+  quote: {exact: Install the extension}
+  lines: [3, 3]
+  kind: note
+  text: Say which editor.
+  done: false
+  applied_op: null
+  checkpoint: null
+  drawing: []
+  created: '2026-01-02T03:04:05'
+- id: n2
+  target: source
+  quote: {exact: the commented text, prefix: 'before ', suffix: ' after'}
+  lines: [12, 14]
+  kind: note
+  text: Fix this.
+  done: false
+  applied_op: null
+  checkpoint: null
+  drawing: []
+  created: '2026-01-02T03:04:05'
+  author: Dana
+- id: n3
+  target: source
+  quote: {exact: 'First paragraph.
+
+      Second paragraph, with a comma.'}
+  lines: [5, 7]
+  kind: note
+  text: Kept and closed.
+  done: true
+  applied_op: null
+  checkpoint: null
+  drawing: []
+  created: '2026-01-02T03:04:05'
+- id: n4
+  target: source
+  quote: {exact: Café ☃ 😀, prefix: '“quoted” ', suffix: …}
+  kind: note
+  text: No lines on this one.
+  done: false
+  applied_op: null
+  checkpoint: null
+  drawing: []
+  created: '2026-01-02T03:04:05'
+- id: n5
+  target: source
+  quote: {exact: Fixed already}
+  lines: [20, 20]
+  kind: note
+  text: Done in the last edit.
+  done: true
+  applied_op: null
+  checkpoint: null
+  drawing: []
+  created: '2026-01-02T03:04:05'
+- id: n6
+  target: source
+  quote: {exact: 'The extension reads the document''s rendered text, so a quote is
+      what the reader sees and not the Markdown source that produced it, however long
+      it runs', prefix: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx, suffix: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy}
+  lines: [22, 24]
+  kind: note
+  text: ''
+  done: false
+  applied_op: null
+  checkpoint: null
+  drawing: []
+  created: '2026-01-02T03:04:05'
+- id: n7
+  target: source
+  quote: {exact: '__init__ and *args, [link](url) # not a heading
+
+
+      1. not a list, run `ls` or ```fence```'}
+  lines: [26, 27]
+  kind: note
+  text: Markdown stays verbatim in a fenced block in the export.
+  done: false
+  applied_op: null
+  checkpoint: null
+  drawing: []
+  created: '2026-01-02T03:04:05'
+- id: n8
+  target: source
+  quote: {exact: "def f(obj):\n    return obj.value()\n\t\t  x = 1"}
+  lines: [30, 32]
+  kind: note
+  text: Indented lines keep their indent in the fenced block.
+  done: false
+  applied_op: null
+  checkpoint: null
+  drawing: []
+  created: '2026-01-02T03:04:05'

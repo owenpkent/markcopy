@@ -24,6 +24,7 @@ const MARKDOWN_VIEW = 'markcopy.markdownPreview';
 const CSV_VIEW = 'markcopy.csvPreview';
 const TEX_VIEW = 'markcopy.texPreview';
 const EXE_VIEW = 'markcopy.exePreview';
+const BLEND_VIEW = 'markcopy.blendPreview';
 const PACKAGE_VIEW = 'markcopy.packagePreview';
 
 /**
@@ -290,6 +291,34 @@ suite('MarkCopy custom editors', () => {
       `expected a custom-editor tab for Library.DLL, saw: ${JSON.stringify(customTabs())}`,
     );
     assert.strictEqual(second.viewType, EXE_VIEW, 'Library.DLL opened in some other editor');
+  });
+
+  test('.blend and .BLEND files open in the Blender file preview, not as binary', async () => {
+    // Two files with different base names, for the reason the .docm test gives.
+    // The magic and padding is enough: the editor claims the tab on the filename
+    // and reports a file it cannot read as a notice in the panel.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'markcopy-'));
+    const lower = vscode.Uri.file(path.join(dir, 'scene.blend'));
+    const upper = vscode.Uri.file(path.join(dir, 'Model.BLEND'));
+    const bytes = Buffer.concat([Buffer.from('BLENDER-v405'), Buffer.alloc(116)]);
+    fs.writeFileSync(lower.fsPath, bytes);
+    fs.writeFileSync(upper.fsPath, bytes);
+
+    await vscode.commands.executeCommand('vscode.open', lower);
+    const first = await waitFor(() => customTabs().find((tab) => tab.uri === lower.toString()));
+    assert.ok(
+      first,
+      `expected a custom-editor tab for scene.blend, saw: ${JSON.stringify(customTabs())}`,
+    );
+    assert.strictEqual(first.viewType, BLEND_VIEW, 'scene.blend opened in some other editor');
+
+    await vscode.commands.executeCommand('vscode.open', upper);
+    const second = await waitFor(() => customTabs().find((tab) => tab.uri === upper.toString()));
+    assert.ok(
+      second,
+      `expected a custom-editor tab for Model.BLEND, saw: ${JSON.stringify(customTabs())}`,
+    );
+    assert.strictEqual(second.viewType, BLEND_VIEW, 'Model.BLEND opened in some other editor');
   });
 
   test('.deb, .MSI and .so.1 files open in the package preview, not as binary', async () => {

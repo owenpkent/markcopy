@@ -1,6 +1,6 @@
 # Documents
 
-Read Word, PowerPoint, PDF, and LaTeX files in the editor as structured, copyable text. Looking inside an executable or a package without running it has its own page: [File information](files.md).
+Read Word, PowerPoint, PDF, and LaTeX files in the editor as structured, copyable text. Looking inside an executable, a package or a Blender file without running it has its own page: [File information](files.md).
 
 ## Word preview
 

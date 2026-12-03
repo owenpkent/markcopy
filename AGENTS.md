@@ -10,14 +10,17 @@ boundary.
 - `src/extension.ts` owns activation, Markdown/CSV preview lifecycle, and export
   orchestration. Other preview providers live beside it in `src/`.
 - `src/webview/` contains browser behavior. `src/previewShell.ts` provides the
-  shared Markdown/CSV/Excel/PowerPoint/Word/executable/package shell; PDF, STL, video, GIF, and image have separate viewers.
+  shared Markdown/CSV/Excel/PowerPoint/Word/executable/package/Blender shell; PDF, STL, video, GIF, and image have separate viewers.
 - `src/xlsx/` reads workbooks, `src/pptx/` reads and builds decks, and `src/docx/` builds
   Word documents; `src/ooxml/` holds the container code they share. `src/pe/` reads
   Windows executables for the read-only `src/exeEditor.ts` preview. `src/pkg/` reads
   packages and installers (Debian, RPM, Alpine, Windows Installer, disk images, macOS
   installers, ELF, Mach-O, and zip-based formats) for the read-only `src/packageEditor.ts` preview.
+  `src/blend/` reads Blender `.blend` files for the read-only `src/blendEditor.ts` preview,
+  whose View in 3D button has an installed Blender export a temporary GLB (`src/blendExport.ts`,
+  free of `vscode`, modelled on `src/videoProxy.ts`).
   `src/binary/` and `src/fileInspect.ts` hold the ranged reader, text cleaning, HTML
-  helpers and SHA-256 that it and the executable preview share. Both previews sit on
+  helpers and SHA-256 that it and the executable preview share. These previews sit on
   `src/fileInfoEditor.ts`, which shows a confirmation page and reads only when asked,
   in a worker thread (`src/isolate.ts` starts it, `src/fileInfoWorker.ts` is its entry
   and `src/fileInfoTask.ts` the task it runs). Keep the `vscode` module out of the

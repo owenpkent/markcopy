@@ -211,8 +211,12 @@ Ordered by risk; each step lands with its tests and its measurement.
 - `scripts/make-fuzz-seeds.ts` writes seeds for `pe` and every `pkg` format from the
   fixture builders; seeds committed under the TESTING caps.
 - Dictionaries `fuzz/dict/pe.dict` and `fuzz/dict/pkg.dict`.
+- The `blend` target for Blender files, with seeds and `fuzz/dict/blend.dict` (see "Blender files" below).
 - `file-source` differential target: `bytesSource` against a short-read file source
-  and against a second read, over the `pkg` and `pe` shapes.
+  and against a second read, over the `pkg` and `pe` shapes. An executable is read with
+  the task's own `readExe`, which adds the reading of an appended zip: until 2026-12-02 the
+  target called `readPe` alone, and the first input with an appended zip failed it. The case
+  is a generated seed, `appended-zip.exe` (`pe-appended-zip.exe` under `file-source`).
 - Unit tests for the guard branches listed in the coverage table (zstd frame limits,
   xar zlib header, rpm string budget and PGP lengths, msi property types, axml pool
   bounds, isolate start failure and non-OOM errors).
@@ -357,7 +361,21 @@ never read into a result. The fixtures fill all of them with the byte `0xab`, so
 run of 12 or more of that byte and the page shows ten of them as hex, or twelve as base64, it fails. Method IDs, KeePass
 cipher and KDF IDs and OpenPGP key IDs are public identifiers the readers print as hex on purpose, so those are removed
 from the page first. The check was run against a planted leak, and found two false alarms on the way (a mutated 7z coder
-ID and an Alpine digest of `abab...`), both now excluded. It cannot see a leak in a text format whose input holds the
+ID and an Alpine digest of `abab...`), both now excluded. The nightly run of 2026-12-02 found two more, in `pkg` and
+`pkg-luks`: an age plugin stanza type and a LUKS1 hash-spec field held base64 marker text split by control bytes, which
+the readers drop before showing a field, so the page joined the pieces into a run the raw file never held. Rules about
+which text a field could show missed leaks in review (text joined across a field's NUL terminator excused a digest a
+broken reader added), so the check is now differential: when the page shows a marker the file does not hold as shown,
+the file is read and rendered again with every `0xab` byte changed to `0xcd`. Occurrences of each form are counted
+in both pages: markers still shown were made from the file's text, and if the second page shows fewer, the missing ones
+came from the marker bytes and the check fails, even when a public field shows the marker too.
+`tests/binaryOracle.test.ts` covers both false alarms (a control byte in the LUKS1 hash name, and in the cipher name the
+page joins to the mode) and these positive controls: a reader that adds the master key digest to its result, on a plain
+fixture, on one whose hash name has the marker's halves around a NUL, and on one whose hash name shows the marker as
+public text beside the digest; and a marker planted in the page as hex or base64. The second read happens
+only for a page that shows a marker the file does not hold, which a clean page never does. Both cases are generated seeds, rebuilt from the fixtures in `fuzz/seeds.ts` rather than the fuzzer's
+inputs (`age-stanza-type-split-marker.seed`, `luks-luks1-hash-spec-split-marker.seed`), named so that `pkg-age` and
+`pkg-luks` take them too; each fails the check as it was before the fix. It cannot see a leak in a text format whose input holds the
 same text (a PEM's base64), so for those it only covers the hex form.
 
 The `polyglot` target on this branch also reads each new format's reader on its own to compare with the first reading.
@@ -419,6 +437,65 @@ magic and module text keys, the DEX magics, cpio magics and `TRAILER!!!`, WinZip
 the APK signing block ids, and the ELF property note markers; each focused target has a
 dictionary of its own.
 
+## Blender files (`blend`), 2026-11-29
+
+`src/blend/` reads a `.blend` file's header, block list and struct table (the walker, the
+struct-table parser, the gzip and Zstandard unpacking, and the thumbnail) for the read-only
+preview. The `blend` target (`fuzz/targets/blend.fuzz.ts`, async like `glb`) reads each
+input through `readBlend` and `renderBlendHtml` and runs the shared page and cost oracle
+(`binaryOracle.ts`): a `BlendError` is the documented refusal, and anything else (a
+`RangeError`, a `TypeError`, a `CostError`, a `PageError`) is a finding. Random bytes almost
+never begin with `BLENDER`, so input that is not already a `.blend` and is not gzip or
+Zstandard gets one of three headers written over its start, picked by byte 31: legacy 64-bit
+(`BLENDER-v405`), legacy 32-bit (`BLENDER_v249`) and Blender 5 large (`BLENDER17-01v0501`).
+The unmodified input is read as well, so the unpacking and the refusals stay reachable.
+`file-source` has a third kind for it: a first byte of `0xe0` to `0xef` reads the rest as a
+Blender file, through the worker's task, from a file, in pieces and from memory a second
+time, all four of which must agree.
+
+- **Seeds** (`fuzz/corpus/blend/`, 23 files of 7 bytes to 6 KB, written by
+  `scripts/make-fuzz-seeds.js` from `tests/blend/fixture.ts`; each is also in
+  `fuzz/corpus/file-source/` after a `0xe0` byte): the three layouts, with and without a
+  thumbnail; gzip (64-bit and 32-bit); Zstandard as one frame, as many frames with the seek
+  table, and as many frames without it; libraries with linked placeholders; file paths under
+  the old (`name`, `filename`) and new (`filepath`) field names and an image path held in a
+  pointer; the old and new mesh count names (`totvert` and `verts_num`); no DNA1; no ENDB;
+  cut off mid-block and inside the header; a block that declares a length past the file; and
+  text with a `BLENDER` prefix that is not a blend file.
+- **Dictionary** (`fuzz/dict/blend.dict`, 62 entries): the six file headers, the gzip and
+  Zstandard magics and the seek table's, block codes (`REND`, `TEST`, `GLOB`, `DNA1`, `ENDB`,
+  `OB\0\0`, ...), the struct table's section tags, the struct and field names the reader
+  asks for with their pointer and array spellings, and prototype names (`__proto__`,
+  `constructor`, `toString`) as a struct, field or data-block name.
+- **Oracle**: the page and cost checks above, with the thumbnail's PNG left out of the
+  compared info because the reader made it.
+
+Real-file checks were by hand on Blender 5.0 and 5.1 files only. Blender 2.x to 4.x files, the
+gzip packing and the 32-bit layout are known from the format and exercised by the synthetic
+seeds, not by files saved by those Blender versions.
+
+Measured on Windows, one process, straight through Jazzer.js 4:
+
+| Run                                    | Time  | Runs    | cov | ft   | Findings |
+| -------------------------------------- | ----- | ------- | --- | ---- | -------- |
+| `blend`, seeds only (start of the run) | n/a   | 24      | 626 | 1201 | 0        |
+| `blend`, 23 seeds and `blend.dict`     | 60 s  | 242,785 | 746 | 2202 | 0        |
+| `blend`, 23 seeds and `blend.dict`     | 301 s | 967,112 | n/a | n/a  | 0        |
+
+The 60-second run started from an empty evolved corpus. The 301-second run's coverage and
+feature counts were not captured, so they are left out. Neither run found a crash, a cost
+or a page failure.
+
+Line coverage of the committed seeds replayed once (`node fuzz/coverage-report.js`), with
+the minimums set 5 points under it (10 for files under 40 lines): `walk.ts` 177 of 213
+(83.1%, minimum 78), `sdna.ts` 110 of 125 (88%, 83), `unpack.ts` 53 of 62 (85.5%, 80),
+`read.ts` 204 of 217 (94%, 89), `render.ts` 87 of 90 (96.7%, 91), `index.ts` 4 of 4 and
+`model.ts` 2 of 2 (100%, 90). `blend` is also listed for the shared readers it runs:
+`binary/reader.ts`, `binary/text.ts`, `binary/html.ts`, `pkg/decompress.ts` (gunzip and
+Zstandard) and `pe/icon.ts` (`encodePng`). Their minimums are unchanged; with `blend` added
+they measure 91.4%, 100%, 100%, 80.9% and 85%. How much of that each target contributes
+was not measured separately.
+
 ## Coverage manifest, measured 2026-11-26
 
 A fuzz target that nobody remembers to write for a new parser is the gap this closes.
@@ -475,6 +552,7 @@ Measured, 135 parsers and 9 non-parsers; 17,212 of 22,447 lines (76.7%) overall:
 | ------------------------------------ | ------- | ------------- | --------------------------- | -------- |
 | `src/pkg/`                           | 41      | 81.5%         | `wheel.ts` 54.8             | 49 to 90 |
 | `src/pe/`                            | 8       | 88.1%         | `signer.ts` 83.1            | 78 to 90 |
+| `src/blend/` (added 2026-11-29)      | 7       | 89.3%         | `walk.ts` 83.1              | 78 to 91 |
 | `src/binary/`                        | 9       | 82.9%         | `goBuildInfo.ts` 71.7       | 66 to 95 |
 | `src/xlsx/`                          | 5       | 88.9%         | `render.ts` 87.2            | 82 to 85 |
 | `src/pptx/`                          | 10      | 77.9%         | `read/shape.ts` 59.7        | 54 to 95 |
@@ -490,6 +568,8 @@ The weak spots are the review sidecar (`session.ts`, `markdown.ts`, `timecode.ts
 They are listed honestly with a low minimum; raising seeds there is the next step.
 
 The PDF viewer's `savePosition` and `openLink` messages (and the LaTeX preview's `openLink`) are seeded in `fuzz/corpus/messages/` (`pdf-save-position*.json`, `pdf-open-link*.json`: valid, boundary and rejected forms) and the `messages` target checks what the parser accepts for them: `src/messages/pdf.ts` went from 22 of 25 lines (88%, below its minimum of 90) to 25 of 25 (100%). The `messages` folder row above was remeasured after that. The Markdown surface was seeded the same way (`revealLine`, `autoScroll`, `revealHidden` and `copyCleanSource` with their `docKey` and `docVersion`, and the `docKey` the CSV edit messages now require; the older `reveal-line`, `edit-cell` and `grid-op` seeds had none and were rejected), taking `markdown.ts` from 46 of 68 lines (67.6%, below its minimum of 71) to 68 of 68. The folder is 317 of 329 lines (96.3%), and no parser is below its minimum.
+
+Markdown comments (`media: text`, added 2026-12-03) changed two parsers. The sidecar reader in `src/review/sidecar.ts` now reads a `quote` mapping and a `lines` pair on every note, and writes the kit's flow-style `quote: {exact: ..., prefix: ..., suffix: ...}` with PyYAML's line wrapping; the `review` target seeds it with `text-*.review.yaml` in `fuzz/corpus/review/` (kit-written files: a full review, an empty one, a wrapped long context, punctuation, unicode), adds a text note to every text review it loads (a quote with a comma, a colon, brackets and a snowman) and fails if the reader then refuses what the writer wrote, and `fuzz/dict/review.dict` gained `media: text`, `quote`, `exact`, `prefix`, `suffix` and `lines`. The page's messages are parsed by `src/messages/markdownReview.ts`: the `messages` target lists `reviewReady`, `reviewEnable`, `reviewCopy`, `reviewAdd`, `reviewUpdate`, `reviewDelete` and `reviewRestore` for the Markdown surface, checks that a comment `textReviewAddError` accepts has a quote of at most 4 KiB, context of at most 256 characters, whole-number lines from 1 and no other field, and, for `reviewUpdate`, that `textReviewUpdateError` accepts only a known note with a boolean `done` and/or text within the limit and no other field (so never the quote or lines); it is seeded by `comments-*.json`. The table above has not been remeasured: `src/messages/markdownReview.ts` has a minimum of 80 and `src/review/sidecar.ts` keeps its 53, both set below what the seeds are expected to reach and neither yet measured with `npm run fuzz:coverage`.
 
 The export writers (`ooxml/xhtml.ts`, `docx/build.ts`, `docx/package.ts`,
 `pptx/write/*`, `ooxml/write.ts`, `ooxml/tableLimits.ts`) had no target: they read the

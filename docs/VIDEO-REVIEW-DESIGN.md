@@ -220,6 +220,10 @@ rewrites it after every note change, so an AI agent working in the same folder c
 always read the current notes from disk. The sidecar stays the source of truth; the
 markdown file is derived output and is never read back.
 
+## Text media
+
+The same sidecar carries notes on text, `media: text`, for the Markdown preview. Everything above holds (a note is a mapping, the sidecar is the source of truth, the Markdown beside it is derived), with these differences. A note has a required `quote: {exact, prefix?, suffix?}`, the commented text as the document displays it with up to about 32 characters of displayed text either side, and an optional `lines: [first, last]`, the 1-based inclusive source lines of the block or blocks that hold it. It has target `source` and no `at`, `out`, `point`, `region`, drawing or `fps`. The kit writes `quote` and `lines` in flow style after `target`. The sidecar is named after the whole file name (`notes.md.review.yaml`) for every Markdown extension, so `notes.mdown` never shares a file with `notes.mp4`. The export names a note by its lines (`## n2  L12-14  note`, or `no lines`) and quotes the text as a fenced code block inside a blockquote, verbatim with no escaping (a blank line is a bare `>`, and the fence is one backtick longer than the longest backtick run in the text, at least three). A panel may set a note's `done` and `text` (the kit's `update_note`), never its `quote` or `lines`. MarkCopy finds the quote again on the page by the text around it, then by the lines; see ARCHITECTURE, "Markdown comments".
+
 ## Phases
 
 ### Phase 1: read and copy

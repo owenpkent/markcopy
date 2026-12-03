@@ -60,6 +60,7 @@ vi.mock('vscode', () => {
 import * as vs from 'vscode';
 import { formatBytes } from '../src/binary/html';
 import { ReadError } from '../src/binary/reader';
+import { BlendEditorProvider } from '../src/blendEditor';
 import { ExeEditorProvider } from '../src/exeEditor';
 import {
   readFileInfo,
@@ -69,6 +70,7 @@ import {
 import { runFileInfoTask, type FileInfoResult } from '../src/fileInfoTask';
 import { REDRAW_DELAY_MS } from '../src/ooxmlEditor';
 import { PackageEditorProvider } from '../src/packageEditor';
+import { buildBlend } from './blend/fixture';
 import { buildPe, iconBitmap } from './pe/fixture';
 import { buildElf } from './pkg/elfFixture';
 import type * as vscode from 'vscode';
@@ -152,8 +154,10 @@ const inProcess: FileInfoReader = (request) => runFileInfoTask(request);
 interface Flavour {
   name: string;
   make: () => FileInfoEditorProvider;
-  kind: 'exe' | 'package';
+  kind: 'exe' | 'package' | 'blend';
   file: string;
+  /** True when the page offers Open in Default App, because the default app only views the file. */
+  opensExternal: boolean;
   valid: () => Uint8Array;
   /** A string the reader's own page shows for `valid()`, and the waiting page does not. */
   inside: string;
@@ -165,6 +169,7 @@ const FLAVOURS: Flavour[] = [
     make: () => new ExeEditorProvider(fakeContext, vi.fn(), vi.fn(), vi.fn()),
     kind: 'exe',
     file: 'tool.exe',
+    opensExternal: false,
     valid: () =>
       buildPe({
         version: { fileVersion: [3, 1, 4, 1], strings: [['FileDescription', 'Pie Tool']] },
@@ -176,8 +181,18 @@ const FLAVOURS: Flavour[] = [
     make: () => new PackageEditorProvider(fakeContext, vi.fn(), vi.fn(), vi.fn()),
     kind: 'package',
     file: 'libdemo.so',
+    opensExternal: false,
     valid: () => buildElf(),
     inside: 'ELF',
+  },
+  {
+    name: 'Blender file',
+    make: () => new BlendEditorProvider(fakeContext, vi.fn(), vi.fn(), vi.fn()),
+    kind: 'blend',
+    file: 'scene.blend',
+    opensExternal: true,
+    valid: () => buildBlend({ blocks: [{ code: 'OB', name: 'PieCube' }] }),
+    inside: 'PieCube',
   },
 ];
 
@@ -256,22 +271,44 @@ describe.each(FLAVOURS)('file information page: $name', (flavour) => {
       expect(html).not.toContain(rlo);
     });
 
-    it('ignores openExternal, so the file can never be handed to the OS', async () => {
-      const provider = flavour.make();
-      withSpy(provider);
-      const { panel, post } = createPanel();
-      await provider.resolveCustomEditor(
-        documentAt(fileWith(flavour.file, flavour.valid())),
-        panel,
-      );
+    it.skipIf(flavour.opensExternal)(
+      'ignores openExternal, so the file can never be handed to the OS',
+      async () => {
+        const provider = flavour.make();
+        withSpy(provider);
+        const { panel, post } = createPanel();
+        await provider.resolveCustomEditor(
+          documentAt(fileWith(flavour.file, flavour.valid())),
+          panel,
+        );
 
-      await post({ type: 'ready' });
-      await post({ type: 'openExternal' });
-      await post({ type: 'readFile' });
-      await post({ type: 'openExternal' });
+        await post({ type: 'ready' });
+        await post({ type: 'openExternal' });
+        await post({ type: 'readFile' });
+        await post({ type: 'openExternal' });
 
-      expect(openExternal).not.toHaveBeenCalled();
-    });
+        expect(openExternal).not.toHaveBeenCalled();
+      },
+    );
+
+    it.skipIf(!flavour.opensExternal)(
+      'hands the file to the OS only when the page asks, as a kind whose default app only views it',
+      async () => {
+        const provider = flavour.make();
+        withSpy(provider);
+        const { panel, post } = createPanel();
+        await provider.resolveCustomEditor(
+          documentAt(fileWith(flavour.file, flavour.valid())),
+          panel,
+        );
+
+        await post({ type: 'ready' });
+        expect(openExternal).not.toHaveBeenCalled();
+        await post({ type: 'openExternal' });
+
+        expect(openExternal).toHaveBeenCalledTimes(1);
+      },
+    );
   });
 
   describe('when the button is pressed', () => {
@@ -334,6 +371,29 @@ describe.each(FLAVOURS)('file information page: $name', (flavour) => {
       expect(media).toHaveLength(1);
       expect(media[0].items?.[0]).toMatchObject({ id: 'm1', mime: 'image/png' });
     });
+
+    it.skipIf(flavour.kind !== 'blend')(
+      'posts the thumbnail as a media message after the page, for a file that has one',
+      async () => {
+        const provider = flavour.make();
+        withSpy(provider);
+        const { panel, post, posted } = createPanel();
+        await provider.resolveCustomEditor(
+          documentAt(fileWith('thumb.blend', buildBlend({ thumbnail: { width: 4, height: 4 } }))),
+          panel,
+        );
+        await post({ type: 'ready' });
+        expect(posted().some((m) => m.type === 'media')).toBe(false);
+
+        await post({ type: 'readFile' });
+
+        const types = posted().map((m) => m.type);
+        expect(types.indexOf('media')).toBeGreaterThan(types.lastIndexOf('render'));
+        const media = posted().filter((m) => m.type === 'media');
+        expect(media).toHaveLength(1);
+        expect(media[0].items?.[0]).toMatchObject({ id: 'm1', mime: 'image/png' });
+      },
+    );
   });
 
   describe('with markcopy.fileInfo.confirm off', () => {
@@ -550,7 +610,7 @@ describe.each(FLAVOURS)('file information page: $name', (flavour) => {
       expect(html).not.toContain('could not preview');
       expect(html).not.toContain('mc-info-waiting');
       expect(html).toContain(sha256);
-      if (flavour.kind === 'package') {
+      if (flavour.kind !== 'exe') {
         expect(html).toContain(formatBytes(777));
       }
     });

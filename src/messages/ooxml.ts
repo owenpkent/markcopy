@@ -23,7 +23,9 @@ export type OoxmlMessage =
   | { type: 'openLink'; href: string }
   | { type: 'selectSheet'; index: number }
   // The "Read this file" button of a file-information page (src/fileInfoEditor.ts).
-  | { type: 'readFile' };
+  | { type: 'readFile' }
+  // The "View in 3D" button of a Blender file page (src/blendEditor.ts).
+  | { type: 'viewIn3d' };
 
 export function parseOoxmlMessage(raw: unknown): OoxmlMessage | undefined {
   const msg = asMessage(raw);
@@ -36,6 +38,7 @@ export function parseOoxmlMessage(raw: unknown): OoxmlMessage | undefined {
     case 'openExternal':
     case 'openSettings':
     case 'readFile':
+    case 'viewIn3d':
       return { type: msg.type };
     case 'pdfHtml':
     case 'docxXhtml':
