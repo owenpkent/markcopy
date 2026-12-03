@@ -548,6 +548,22 @@ describe('the comments panel and highlights', () => {
     ]);
   });
 
+  it('does not overwrite a newer change made elsewhere when Enter saves an untouched editor', async () => {
+    await render();
+    host(state([note('n1', 'Title', 'old text')]));
+    (document.querySelector('.mc-cm-card') as HTMLElement).click();
+    Array.from(document.querySelectorAll<HTMLElement>('.mc-cm-btn'))
+      .find((b) => b.textContent === 'Edit')!
+      .click();
+    // Another window changes the note while this editor is open.
+    host(state([note('n1', 'Title', 'newer text from window B')]));
+    const field = document.querySelector('.mc-cm-edit textarea') as HTMLTextAreaElement;
+    expect(field.value).toBe('old text');
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(posted.some((m) => m.type === 'reviewUpdate')).toBe(false);
+    expect(document.querySelector('.mc-cm-text')!.textContent).toBe('newer text from window B');
+  });
+
   it('leaves the editor when another comment is selected, and offers no edit when read-only', async () => {
     await render();
     host(state([note('n1', 'Title'), note('n2', 'lazy dog')]));

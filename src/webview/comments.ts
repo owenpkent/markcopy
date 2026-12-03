@@ -156,7 +156,8 @@ export function createComments(opts: CommentsOptions): Comments {
   let selected = '';
   let draft: CommentDraft | null = null;
   // The note whose text is being edited in the panel, and what the field holds so far.
-  let editing: { id: string; value: string } | null = null;
+  // `start` is the text the editor opened with, which is what "untouched" means.
+  let editing: { id: string; value: string; start: string } | null = null;
   let editField: HTMLTextAreaElement | undefined;
   // A draft handed to the host and not yet acknowledged, so a failed save can give it back.
   let sent: { text: string; draft: CommentDraft } | null = null;
@@ -356,7 +357,7 @@ export function createComments(opts: CommentsOptions): Comments {
   }
 
   /** The in-place editor for a comment's text: Enter saves, Escape cancels. */
-  function editGroup(edit: { id: string; value: string }): HTMLElement {
+  function editGroup(edit: { id: string; value: string; start: string }): HTMLElement {
     const group = el('div', 'mc-cm-edit');
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', 'Edit comment');
@@ -392,7 +393,7 @@ export function createComments(opts: CommentsOptions): Comments {
   }
 
   function startEdit(note: TextNote): void {
-    editing = { id: note.id, value: note.text };
+    editing = { id: note.id, value: note.text, start: note.text };
     renderPanel();
   }
 
@@ -400,18 +401,19 @@ export function createComments(opts: CommentsOptions): Comments {
     if (!editing || readOnly()) {
       return;
     }
-    const { id, value } = editing;
+    const { id, value, start } = editing;
     // The field cannot take a line break from typing or a paste (src/webview/noteField.ts), so
     // any in the value came from the note itself (the kit allows them): keep them. Only the
     // line-ending form is made the same before comparing.
     const lf = (s: string): string => s.replace(/\r\n?/g, '\n');
-    const original = state?.notes.find((n) => n.id === id)?.text;
+    const present = state?.notes.some((n) => n.id === id) === true;
     editing = null;
     editField = undefined;
-    // Unchanged text, compared as it was shown and before any tidying (so a note with line
-    // breaks or padding is not rewritten by pressing Enter), is not a write. A changed one
-    // loses the spaces at its ends, as a new comment does.
-    if (original !== undefined && lf(original) !== lf(value)) {
+    // Unchanged text, compared with what the editor opened with and before any tidying (so a
+    // note with line breaks or padding is not rewritten by pressing Enter, and a newer change
+    // of the note from another window is not overwritten with the old text), is not a
+    // write. A changed one loses the spaces at its ends, as a new comment does.
+    if (present && lf(start) !== lf(value)) {
       post({ type: 'reviewUpdate', docKey, id, text: lf(value).trim() });
     }
     renderPanel();
