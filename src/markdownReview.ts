@@ -30,8 +30,6 @@ import {
 // an add, the limits, and the state message. One session per document, created when
 // the preview shows that document and disposed with it.
 
-const MIB = 1024 * 1024;
-
 export class MarkdownReviewSession extends NotesSession {
   constructor(source: vscode.Uri, webview: vscode.Webview) {
     // No `markcopy.*` setting turns comments on for every document: a sidecar beside
@@ -39,16 +37,9 @@ export class MarkdownReviewSession extends NotesSession {
     super(source, webview, 'text', 'markdown.review');
   }
 
-  /** Refuses a sidecar too large to read in one go: a note list that long is not hand-written. */
-  protected override load(text: string): SidecarLoad {
-    if (text.length > MAX_TEXT_SIDECAR_BYTES) {
-      return {
-        notes: [],
-        readOnly: `The notes file is larger than MarkCopy reads (${MAX_TEXT_SIDECAR_BYTES / MIB} MiB)`,
-        media: 'text',
-      };
-    }
-    return super.load(text);
+  /** A sidecar over this many bytes is refused unread: a note list that long is not hand-written. */
+  protected override get sidecarLimit(): number {
+    return MAX_TEXT_SIDECAR_BYTES;
   }
 
   /** Add a comment on a quote. The first one creates the sidecar. */

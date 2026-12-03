@@ -38,6 +38,10 @@ interface HeldNote extends RemovedNote {
 /** What a queued edit decided: the new text, or the reason it will not happen. */
 export type Change = { text: string; added?: string; applied?: () => void } | string;
 
+/** What `read` returns for a sidecar over the session's byte limit, which is never decoded. */
+const OVERSIZE = '\u0000oversize';
+const MIB = 1024 * 1024;
+
 const idsOf = (loaded: SidecarLoad | undefined): string[] => (loaded?.notes ?? []).map((n) => n.id);
 
 /**
@@ -113,6 +117,14 @@ export abstract class NotesSession {
   /** The state message for the page, from the fields every session shares. */
   protected abstract stateMessage(loaded: SidecarLoad | undefined, fields: StateFields): unknown;
 
+  /**
+   * The most bytes of sidecar this session reads, or undefined for no limit. A file over it
+   * is refused as read-only from its size alone: it is not read, and is never decoded.
+   */
+  protected get sidecarLimit(): number | undefined {
+    return undefined;
+  }
+
   /** Called on each post with the freshly loaded sidecar, before the state goes out. */
   protected afterLoad(_loaded: SidecarLoad | undefined): void {
     // Nothing by default; video starts its probe here.
@@ -137,6 +149,13 @@ export abstract class NotesSession {
    * a video's sidecar seen by an image panel (or the reverse) is read-only.
    */
   protected load(text: string): SidecarLoad {
+    if (text === OVERSIZE) {
+      return {
+        notes: [],
+        readOnly: `The notes file is larger than MarkCopy reads (${(this.sidecarLimit ?? 0) / MIB} MiB)`,
+        media: this.media,
+      };
+    }
     const loaded = loadSidecar(text);
     if (loaded.media !== undefined && loaded.media !== this.media) {
       return {
@@ -156,18 +175,23 @@ export abstract class NotesSession {
     const setting = vscode.workspace
       .getConfiguration('markcopy', this.source)
       .get<boolean>(this.setting, false);
-    // An unreadable sidecar is still a sidecar: turn on and let post() report it.
+    // An unreadable sidecar is still a sidecar: turn on and let post() report it. The text
+    // read here is the first post's, so the file is read once, not twice.
+    let known: { text: string | undefined } | undefined;
     const exists = await this.read().then(
-      (text) => text !== undefined,
+      (text) => {
+        known = { text };
+        return text !== undefined;
+      },
       () => true,
     );
     if (setting || exists) {
-      await this.enable();
+      await this.enable(known);
     }
   }
 
   /** Turn notes mode on (idempotent) and post the state. */
-  async enable(): Promise<void> {
+  async enable(known?: { text: string | undefined }): Promise<void> {
     if (this.disposed) {
       return;
     }
@@ -184,7 +208,7 @@ export abstract class NotesSession {
       watcher.onDidDelete(reload);
       this.watcher = watcher;
     }
-    await this.post();
+    await this.post(known);
   }
 
   /** Build the markdown from the sidecar, save it beside the sidecar, and copy it. */
@@ -395,8 +419,17 @@ export abstract class NotesSession {
    * as absent would let the next add replace it.
    */
   private async read(): Promise<string | undefined> {
+    const limit = this.sidecarLimit;
     try {
-      return Buffer.from(await vscode.workspace.fs.readFile(this.sidecarUri)).toString('utf8');
+      if (limit !== undefined && (await vscode.workspace.fs.stat(this.sidecarUri)).size > limit) {
+        return OVERSIZE;
+      }
+      const bytes = await vscode.workspace.fs.readFile(this.sidecarUri);
+      // The file may have grown since the stat, and the stat may not say: count the bytes read.
+      if (limit !== undefined && bytes.byteLength > limit) {
+        return OVERSIZE;
+      }
+      return Buffer.from(bytes).toString('utf8');
     } catch (err) {
       if (isNotFound(err)) {
         return undefined;
@@ -424,14 +457,14 @@ export abstract class NotesSession {
    * wrote stands in, because a failed reread must not leave a saved note
    * unacknowledged.
    */
-  protected async post(): Promise<void> {
+  protected async post(known?: { text: string | undefined }): Promise<void> {
     if (this.disposed) {
       return;
     }
     const generation = ++this.generation;
     let text: string | undefined;
     try {
-      text = await this.read();
+      text = known ? known.text : await this.read();
     } catch (err) {
       if (generation !== this.generation || this.disposed) {
         return;

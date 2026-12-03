@@ -14,6 +14,7 @@ const hooks = vi.hoisted(() => ({
 }));
 const clipboard = vi.hoisted(() => ({ text: undefined as string | undefined }));
 const failWrites = vi.hoisted(() => ({ on: false }));
+const reads = vi.hoisted(() => ({ count: 0 }));
 
 vi.mock('vscode', () => {
   const asUri = (path: string) => ({ path, fsPath: path, toString: () => path });
@@ -45,6 +46,7 @@ vi.mock('vscode', () => {
       }),
       fs: {
         readFile: async (uri: { path: string }) => {
+          reads.count++;
           const text = files.get(uri.path);
           if (text === undefined) {
             throw notFound(uri.path);
@@ -72,7 +74,7 @@ vi.mock('vscode', () => {
           if (!files.has(uri.path)) {
             throw notFound(uri.path);
           }
-          return { size: files.get(uri.path)!.length };
+          return { size: Buffer.byteLength(files.get(uri.path)!, 'utf8') };
         },
       },
       createFileSystemWatcher: () => ({
@@ -132,6 +134,7 @@ beforeEach(() => {
   hooks.setting = false;
   clipboard.text = undefined;
   failWrites.on = false;
+  reads.count = 0;
 });
 
 const add = (extra: Record<string, unknown> = {}) => ({
@@ -271,6 +274,33 @@ describe('MarkdownReviewSession', () => {
     const { session, last } = make();
     await session.enable();
     expect(last().readOnly).toMatch(/larger than MarkCopy reads/);
+  });
+
+  it('refuses an oversized sidecar from its size, without reading it', async () => {
+    files.set(SIDECAR, 'x'.repeat(MAX_TEXT_SIDECAR_BYTES + 1));
+    const { session, last } = make();
+    await session.onReady();
+    expect(last().readOnly).toMatch(/larger than MarkCopy reads \(1 MiB\)/);
+    expect(reads.count).toBe(0);
+  });
+
+  it('counts bytes, not characters: a multibyte file over 1 MiB is refused', async () => {
+    // Under the limit in UTF-16 units, over it in UTF-8 bytes.
+    const snowmen = '\u2603'.repeat(Math.floor(MAX_TEXT_SIDECAR_BYTES / 3) + 10);
+    expect(snowmen.length).toBeLessThan(MAX_TEXT_SIDECAR_BYTES);
+    files.set(SIDECAR, snowmen);
+    const { session, last } = make();
+    await session.enable();
+    expect(last().readOnly).toMatch(/larger than MarkCopy reads/);
+    expect(reads.count).toBe(0);
+  });
+
+  it('reads the sidecar once when the page is ready, not twice', async () => {
+    files.set(SIDECAR, newTextSidecarText('notes.md', 'aaaaaaaaaaaa'));
+    const { session, last } = make();
+    await session.onReady();
+    expect(last().sidecar).toBe('notes.md.review.yaml');
+    expect(reads.count).toBe(1);
   });
 
   it('stops adding at the note limit', async () => {
