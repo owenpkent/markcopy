@@ -393,12 +393,18 @@ export function createComments(opts: CommentsOptions): Comments {
       return;
     }
     const { id, value } = editing;
-    const text = oneLine(value).trim();
+    // The field cannot take a line break from typing or a paste (src/webview/noteField.ts), so
+    // any in the value came from the note itself (the kit allows them): keep them. Only the
+    // line-ending form is made the same before comparing.
+    const lf = (s: string): string => s.replace(/\r\n?/g, '\n');
+    const original = state?.notes.find((n) => n.id === id)?.text;
     editing = null;
     editField = undefined;
-    // Unchanged text is not a write.
-    if (text !== (state?.notes.find((n) => n.id === id)?.text ?? text)) {
-      post({ type: 'reviewUpdate', docKey, id, text });
+    // Unchanged text, compared as it was shown and before any tidying (so a note with line
+    // breaks or padding is not rewritten by pressing Enter), is not a write. A changed one
+    // loses the spaces at its ends, as a new comment does.
+    if (original !== undefined && lf(original) !== lf(value)) {
+      post({ type: 'reviewUpdate', docKey, id, text: lf(value).trim() });
     }
     renderPanel();
   }

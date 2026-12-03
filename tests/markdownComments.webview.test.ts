@@ -427,6 +427,35 @@ describe('the comments panel and highlights', () => {
     expect(document.querySelector('.mc-cm-text b')).toBeNull();
   });
 
+  it('sends nothing for an untouched multi-line or padded comment, and keeps its line breaks when changed', async () => {
+    await render();
+    const multi = 'Line one.\n\nLine two: more.';
+    host(state([note('n1', 'Title', multi), note('n2', 'lazy dog', '  padded  ')]));
+    const open = (id: string) => {
+      (document.querySelector(`.mc-cm-card[data-id="${id}"]`) as HTMLElement).click();
+      Array.from(document.querySelectorAll<HTMLElement>('.mc-cm-btn'))
+        .find((b) => b.textContent === 'Edit')!
+        .click();
+      return document.querySelector('.mc-cm-edit textarea') as HTMLTextAreaElement;
+    };
+    const enter = (f: HTMLTextAreaElement) =>
+      f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    let field = open('n1');
+    expect(field.value).toBe(multi);
+    enter(field);
+    field = open('n2');
+    expect(field.value).toBe('  padded  ');
+    enter(field);
+    expect(posted.some((m) => m.type === 'reviewUpdate')).toBe(false);
+    field = open('n1');
+    field.value = `${multi} Added.  `;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    enter(field);
+    expect(posted.filter((m) => m.type === 'reviewUpdate')).toEqual([
+      { type: 'reviewUpdate', docKey: 'file:///a.md', id: 'n1', text: `${multi} Added.` },
+    ]);
+  });
+
   it('leaves the editor when another comment is selected, and offers no edit when read-only', async () => {
     await render();
     host(state([note('n1', 'Title'), note('n2', 'lazy dog')]));
