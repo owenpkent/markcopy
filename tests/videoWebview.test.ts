@@ -632,3 +632,82 @@ describe('video webview channel meters', () => {
     expect(meters.hidden).toBe(false);
   });
 });
+
+describe('video webview meter strip layout and labels', () => {
+  const bytesFor = (channels: number) =>
+    btoa(String.fromCharCode(...Array.from({ length: channels * 2 }, () => 100)));
+  const resizeTo = (height: number, barHeight: number) => {
+    Object.defineProperty(window, 'innerHeight', { value: height, configurable: true });
+    document.body.style.setProperty('--mc-status-h', '30px');
+    document.body.style.setProperty('--mc-bar-h', `${barHeight}px`);
+    window.dispatchEvent(new Event('resize'));
+  };
+  const metersH = () => parseFloat(document.body.style.getPropertyValue('--mc-meters-h'));
+
+  it('collapses the strip in a short pane rather than take the picture', async () => {
+    await import('../src/webview/video');
+    resizeTo(240, 76);
+    fromHost({ type: 'meters', channels: 6, rate: 50, data: bytesFor(6) });
+    const meters = document.getElementById('mc-meters') as HTMLElement;
+    expect(meters.classList.contains('mc-meters-collapsed')).toBe(true);
+    expect(metersH()).toBe(0);
+    // The picture keeps everything above the status line and control bar.
+    expect(240 - 30 - 76 - metersH()).toBeGreaterThanOrEqual(120);
+  });
+
+  it('caps the strip so the picture keeps its height, and scrolls the lanes', async () => {
+    await import('../src/webview/video');
+    resizeTo(400, 44);
+    fromHost({ type: 'meters', channels: 8, rate: 50, data: bytesFor(8) });
+    const meters = document.getElementById('mc-meters') as HTMLElement;
+    const lanes = meters.querySelector('.mc-meters-lanes') as HTMLElement;
+    expect(meters.classList.contains('mc-meters-collapsed')).toBe(false);
+    expect(metersH()).toBeGreaterThan(0);
+    expect(400 - 30 - 44 - metersH()).toBeGreaterThanOrEqual(120);
+    // Eight lanes want more than that, so the lanes box is capped (and scrolls).
+    expect(parseFloat(lanes.style.maxHeight)).toBeGreaterThan(0);
+    // A taller pane gives it back, uncapped.
+    resizeTo(900, 44);
+    expect(parseFloat(lanes.style.maxHeight)).toBe(170);
+  });
+
+  it('names lanes from the probed layout and numbers them without one', async () => {
+    const drawn: string[] = [];
+    const ctx = new Proxy({ measureText: () => ({ width: 10 }) } as Record<string, unknown>, {
+      get: (t, k: string) =>
+        k === 'fillText' ? (s: string) => drawn.push(s) : k in t ? t[k] : () => undefined,
+      set: () => true,
+    });
+    HTMLCanvasElement.prototype.getContext = (() => ctx) as never;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 500,
+      height: 100,
+    } as DOMRect);
+    await import('../src/webview/video');
+    resizeTo(1200, 44);
+    fromHost({ type: 'meters', channels: 4, rate: 50, data: bytesFor(4), layout: '3.1' });
+    expect(drawn).toContain('LFE');
+    expect(drawn).not.toContain('SR');
+    drawn.length = 0;
+    fromHost({ type: 'meters', channels: 4, rate: 50, data: bytesFor(4), layout: 'quad' });
+    expect(drawn).toContain('BR');
+    expect(drawn).not.toContain('LFE');
+    drawn.length = 0;
+    fromHost({ type: 'meters', channels: 4, rate: 50, data: bytesFor(4) });
+    expect(drawn).toContain('4');
+    expect(drawn).not.toContain('SR');
+  });
+
+  it('drops the restricted-mode note when trust is granted and there are no levels', async () => {
+    await import('../src/webview/video');
+    resizeTo(900, 44);
+    const meters = document.getElementById('mc-meters') as HTMLElement;
+    fromHost({ type: 'metersUntrusted' });
+    expect(meters.hidden).toBe(false);
+    expect(metersH()).toBeGreaterThan(0);
+    fromHost({ type: 'metersTrusted' });
+    expect(meters.hidden).toBe(true);
+    expect(document.getElementById('mc-meters-note')?.hidden).toBe(true);
+    expect(metersH()).toBe(0);
+  });
+});

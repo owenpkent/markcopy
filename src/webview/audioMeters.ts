@@ -3,8 +3,9 @@
 // light, and a dBFS scale. The levels come from meterEnvelopes() over the same
 // decode as the waveform, read at the element's currentTime, so playback itself
 // never passes through Web Audio. A clip light stays lit until the meters are
-// clicked or another file loads. The canvas is decorative (aria-hidden): the
-// details panel states the levels in text.
+// clicked, the Clear clip button is pressed (a real button, so the keyboard reaches
+// it) or another file loads. The canvas is decorative (aria-hidden): the details
+// panel states the levels in text, and a polite live region names the channels that clip.
 import {
   CLIP_THRESHOLD,
   METER_FLOOR_DB,
@@ -27,8 +28,6 @@ const SCALE = 16;
 const LABEL_W = 34;
 const VALUE_W = 46;
 const CLIP_W = 8;
-// A jump of more than this between frames is a seek, not playback.
-const SEEK_JUMP_S = 0.25;
 
 interface ChannelState {
   peak: number;
@@ -40,7 +39,7 @@ interface ChannelState {
 
 export interface Meters {
   /** Show meters for a fresh decode, or hide them with `undefined`. */
-  setEnvelopes(envelopes: MeterEnvelope[] | undefined): void;
+  setEnvelopes(envelopes: MeterEnvelope[] | undefined, laneLabels?: string[]): void;
   /** Start the frame loop (playback started, or the playhead moved). */
   wake(): void;
   /** Redraw at the current state, for a resize or a theme change. */
@@ -53,13 +52,32 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
   const canvas = document.createElement('canvas');
   canvas.id = 'mc-meters-canvas';
   canvas.setAttribute('aria-hidden', 'true');
-  host.append(canvas);
+  // A real button, so the clip lights can be cleared from the keyboard; the live region
+  // says when a clip latches (and when it clears), not on every meter frame.
+  const reset = document.createElement('button');
+  reset.type = 'button';
+  reset.className = 'mc-meters-reset';
+  reset.textContent = 'Clear';
+  reset.title = 'Clear clip lights';
+  reset.setAttribute('aria-label', 'Clear clip lights');
+  const status = document.createElement('span');
+  status.className = 'mc-meters-status';
+  status.setAttribute('role', 'status');
+  // The canvas sits in its own scroller, so a capped strip scrolls its lanes while the
+  // clear button stays put.
+  const lanes = document.createElement('div');
+  lanes.className = 'mc-meters-lanes';
+  lanes.append(canvas);
+  host.append(lanes, reset, status);
   host.hidden = true;
 
   let envelopes: MeterEnvelope[] | undefined;
   let states: ChannelState[] = [];
   let labels: string[] = [];
   let lastTime = 0;
+  // Set by a real seek (the seeking event, or media.seeking): the next frame reads only
+  // the window it lands on, instead of scanning what the jump skipped.
+  let resync = false;
   let lastFrame = 0;
   let raf = 0;
 
@@ -74,7 +92,10 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
   const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
   function refreshTitle(): void {
-    host.title = anyClip() ? 'Clipping: click to clear the clip lights' : '';
+    const clipped = states.flatMap((s, i) => (s.clip ? [labels[i]] : []));
+    host.title = clipped.length > 0 ? 'Clipping: click to clear the clip lights' : '';
+    reset.classList.toggle('mc-meters-reset-armed', clipped.length > 0);
+    status.textContent = clipped.length > 0 ? `Clipping on ${clipped.join(', ')}` : '';
   }
 
   function step(): void {
@@ -88,8 +109,9 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
     const playing = !media.paused && !media.ended;
     let from = meterIndex(lastTime);
     const to = meterIndex(t);
-    if (t < lastTime || t - lastTime > SEEK_JUMP_S || from < 0) {
+    if (resync || media.seeking || t < lastTime || from < 0) {
       from = to;
+      resync = false;
     }
     lastTime = t;
     for (let c = 0; c < states.length; c++) {
@@ -116,7 +138,9 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
       return;
     }
     const ctx = canvas.getContext('2d');
-    const width = Math.floor(host.getBoundingClientRect().width || host.clientWidth);
+    const width = Math.floor(
+      lanes.clientWidth || host.getBoundingClientRect().width || host.clientWidth,
+    );
     if (!ctx || width <= 0) {
       return;
     }
@@ -222,7 +246,7 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
     loop();
   }
 
-  host.addEventListener('click', () => {
+  function clearClip(): void {
     if (!anyClip()) {
       return;
     }
@@ -231,13 +255,18 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
     }
     refreshTitle();
     draw();
+  }
+  host.addEventListener('click', clearClip);
+  media.addEventListener('seeking', () => {
+    resync = true;
   });
 
   return {
-    setEnvelopes(next) {
+    setEnvelopes(next, laneLabels) {
       stop();
       envelopes = next && next.length > 0 ? next : undefined;
-      labels = channelLabels(envelopes?.length ?? 0);
+      const count = envelopes?.length ?? 0;
+      labels = laneLabels?.length === count ? laneLabels : channelLabels(count);
       states = (envelopes ?? []).map(() => ({
         peak: METER_FLOOR_DB,
         rms: METER_FLOOR_DB,
@@ -246,6 +275,7 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
         clip: false,
       }));
       lastTime = media.currentTime;
+      resync = false;
       lastFrame = 0;
       host.hidden = envelopes === undefined;
       refreshTitle();

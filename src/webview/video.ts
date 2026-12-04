@@ -6,7 +6,7 @@
 // does not need to be. The <video> element is handed a webview-resource URI and
 // streams the file straight off disk, seeking with range requests, so a 2 GB
 // clip costs the same in memory as a 2 MB one.
-import { METER_RATE, positionReadout } from './audioInfo';
+import { METER_RATE, layoutLabels, positionReadout } from './audioInfo';
 import { createMeters } from './audioMeters';
 import { unpackLevels } from '../meterCodec';
 import { attachSeekBar, setSeekFill } from './seekBar';
@@ -983,16 +983,61 @@ function readMeters(msg: { channels?: unknown; rate?: unknown; data?: unknown })
   return levels && levels.length <= 32 && levels[0].peak.length > 0 ? levels : undefined;
 }
 
-function onMeters(msg: { channels?: unknown; rate?: unknown; data?: unknown }): void {
+// How the meter strip shares the pane with the picture. The strip may take only what is
+// left after the status line, the control bar and METERS_MIN_VIDEO of picture; within that
+// it scrolls (every channel stays reachable), and where less than one lane would fit it
+// collapses altogether rather than push the video to nothing.
+const METERS_MIN_VIDEO = 120;
+const METERS_MIN_STRIP = 44;
+// The gap above the strip, so the stage and the strip do not touch.
+const METERS_GAP = 8;
+let naturalMeters = 0;
+
+function cssPx(name: string, fallback: number): number {
+  const raw = parseFloat(getComputedStyle(document.body).getPropertyValue(name));
+  return Number.isFinite(raw) ? raw : fallback;
+}
+
+function layoutMeters(): void {
+  if (naturalMeters <= 0) {
+    document.body.style.setProperty('--mc-meters-h', '0px');
+    return;
+  }
+  const chrome = cssPx('--mc-status-h', 30) + cssPx('--mc-notice-h', 0) + cssPx('--mc-bar-h', 44);
+  const room = window.innerHeight - chrome - METERS_MIN_VIDEO - METERS_GAP;
+  if (room < METERS_MIN_STRIP) {
+    metersEl.classList.add('mc-meters-collapsed');
+    meterLanes.style.maxHeight = '';
+    document.body.style.setProperty('--mc-meters-h', '0px');
+    return;
+  }
+  const outer = Math.min(naturalMeters, room);
+  metersEl.classList.remove('mc-meters-collapsed');
+  // max-height is the content box; the 2 px of border come on top.
+  meterLanes.style.maxHeight = `${outer - 2}px`;
+  document.body.style.setProperty('--mc-meters-h', `${outer + METERS_GAP}px`);
+}
+window.addEventListener('resize', layoutMeters);
+function onMeters(msg: {
+  channels?: unknown;
+  rate?: unknown;
+  data?: unknown;
+  layout?: unknown;
+}): void {
   const levels = readMeters(msg);
   if (!levels) {
     return;
   }
   metersNote.hidden = true;
   meterCanvas.hidden = false;
-  meters.setEnvelopes(levels);
-  // The stage gives up the strip's height (canvas, border and the gap above it).
-  document.body.style.setProperty('--mc-meters-h', `${meters.heightPx() + 10}px`);
+  // Lanes are named from the probed layout, or numbered when it is unknown.
+  meters.setEnvelopes(
+    levels,
+    layoutLabels(levels.length, typeof msg.layout === 'string' ? msg.layout : undefined),
+  );
+  // The canvas, plus the strip's 1 px borders.
+  naturalMeters = meters.heightPx() + 2;
+  layoutMeters();
 }
 
 // In Restricted Mode the host may not run ffmpeg, so the strip says why it is
@@ -1003,6 +1048,7 @@ metersNote.textContent = 'Channel meters need a trusted workspace.';
 metersNote.hidden = true;
 metersEl.append(metersNote);
 const meterCanvas = metersEl.querySelector('canvas') as HTMLCanvasElement;
+const meterLanes = metersEl.querySelector('.mc-meters-lanes') as HTMLElement;
 
 function onMetersUntrusted(): void {
   if (meters.heightPx() > 0) {
@@ -1011,8 +1057,21 @@ function onMetersUntrusted(): void {
   meterCanvas.hidden = true;
   metersNote.hidden = false;
   metersEl.hidden = false;
-  const h = Math.ceil(metersEl.getBoundingClientRect().height);
-  document.body.style.setProperty('--mc-meters-h', `${(h || 30) + 10}px`);
+  metersEl.classList.remove('mc-meters-collapsed');
+  naturalMeters = Math.ceil(metersEl.getBoundingClientRect().height) || 30;
+  layoutMeters();
+}
+
+// Trust was granted: the note no longer applies, whether or not the pass has levels
+// (a silent file has none). Real levels, if any, arrive in their own message.
+function onMetersTrusted(): void {
+  if (meters.heightPx() > 0 || metersNote.hidden) {
+    return;
+  }
+  metersNote.hidden = true;
+  metersEl.hidden = true;
+  naturalMeters = 0;
+  layoutMeters();
 }
 
 // The seek thumb's width in px, matching `.mc-video-seek` in src/videoEditor.ts.
@@ -1346,8 +1405,9 @@ window.addEventListener('message', (event: MessageEvent) => {
     | { type: 'error'; message: string }
     | { type: 'setTheme'; value: string }
     | { type: 'toast'; message: string }
-    | { type: 'meters'; channels?: unknown; rate?: unknown; data?: unknown }
-    | { type: 'metersUntrusted' };
+    | { type: 'meters'; channels?: unknown; rate?: unknown; data?: unknown; layout?: unknown }
+    | { type: 'metersUntrusted' }
+    | { type: 'metersTrusted' };
   if (!msg || review.onMessage(msg)) {
     return;
   }
@@ -1365,6 +1425,8 @@ window.addEventListener('message', (event: MessageEvent) => {
     onMeters(msg);
   } else if (msg.type === 'metersUntrusted') {
     onMetersUntrusted();
+  } else if (msg.type === 'metersTrusted') {
+    onMetersTrusted();
   }
 });
 

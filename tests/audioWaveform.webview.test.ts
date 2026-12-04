@@ -20,6 +20,8 @@ for (const target of [window, document]) {
 }
 
 let decodeFails = false;
+// A full-scale sample at 0.06 s, in a 0.15 s file, for the seek test.
+let lateClip = false;
 const closeCtx = vi.fn(() => Promise.resolve());
 
 class FakeAudioContext {
@@ -27,10 +29,13 @@ class FakeAudioContext {
     if (decodeFails) {
       return Promise.reject(new Error('cannot decode'));
     }
-    const left = new Float32Array(4800);
-    const right = new Float32Array(4800);
+    const left = new Float32Array(lateClip ? 7200 : 4800);
+    const right = new Float32Array(lateClip ? 7200 : 4800);
     left[10] = 0.5;
     right[20] = -1;
+    if (lateClip) {
+      right[2880] = 1;
+    }
     return Promise.resolve({
       numberOfChannels: 2,
       sampleRate: 48_000,
@@ -44,6 +49,7 @@ class FakeAudioContext {
 beforeEach(() => {
   vi.resetModules();
   decodeFails = false;
+  lateClip = false;
   closeCtx.mockClear();
   document.body.className = 'mc-audio';
   document.body.removeAttribute('style');
@@ -193,6 +199,50 @@ describe('waveform', () => {
     expect(meters.title).toBe('');
   });
 
+  it('clears a clip light from the keyboard through a named button', async () => {
+    const { audio, clock } = await boot();
+    const meters = document.getElementById('mc-meters') as HTMLElement;
+    await vi.waitFor(() => expect(canvasShown()).toBe(true));
+    const reset = meters.querySelector('button.mc-meters-reset') as HTMLButtonElement;
+    // A native button is a tab stop and answers Enter and Space; it must not be taken out of the order.
+    expect(reset.tagName).toBe('BUTTON');
+    expect(reset.type).toBe('button');
+    expect(reset.disabled).toBe(false);
+    expect(reset.tabIndex).toBe(0);
+    expect(reset.getAttribute('aria-label')).toBe('Clear clip lights');
+    reset.focus();
+    expect(document.activeElement).toBe(reset);
+
+    const status = meters.querySelector('[role="status"]') as HTMLElement;
+    expect(status.textContent).toBe('');
+    Object.defineProperty(audio, 'paused', { configurable: true, get: () => false });
+    clock.time = 0.01;
+    audio.dispatchEvent(new Event('play'));
+    expect(meters.title).toContain('Clipping');
+    expect(status.textContent).toBe('Clipping on R');
+    Object.defineProperty(audio, 'paused', { configurable: true, get: () => true });
+    reset.click();
+    expect(meters.title).toBe('');
+    expect(status.textContent).toBe('');
+  });
+
+  it('does not latch a clip the playhead jumped over on a short seek', async () => {
+    lateClip = true;
+    const { audio, clock } = await boot();
+    const meters = document.getElementById('mc-meters') as HTMLElement;
+    await vi.waitFor(() => expect(canvasShown()).toBe(true));
+    // Start playing at 0.04 s, past the first window's clip.
+    clock.time = 0.04;
+    audio.dispatchEvent(new Event('seeking'));
+    Object.defineProperty(audio, 'paused', { configurable: true, get: () => false });
+    audio.dispatchEvent(new Event('play'));
+    expect(meters.title).toBe('');
+    // A 0.08 s jump over the sample at 0.06 s is under the old 250 ms guess.
+    clock.time = 0.12;
+    audio.dispatchEvent(new Event('seeking'));
+    audio.dispatchEvent(new Event('seeked'));
+    expect(meters.title).toBe('');
+  });
   it('keeps the meters hidden when the waveform is skipped or cannot decode', async () => {
     await boot(200 * 1024 * 1024);
     expect(document.getElementById('mc-meters')?.hidden).toBe(true);

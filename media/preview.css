@@ -3423,6 +3423,41 @@ body.mc-audio #mc-meters-canvas {
   display: block;
   width: 100%;
 }
+/* The clear-clip button sits in the scale row, right of the dBFS ticks, and the status
+   is a live region for screen readers only. */
+body.mc-audio #mc-meters {
+  position: relative;
+}
+.mc-meters-reset {
+  position: absolute;
+  right: 8px;
+  bottom: 3px;
+  padding: 0 6px;
+  font:
+    10px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  line-height: 14px;
+  color: var(--mc-quote-fg);
+  background: transparent;
+  border: 1px solid var(--mc-border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.mc-meters-reset-armed {
+  color: var(--mc-error-fg);
+  border-color: var(--mc-error-fg);
+}
+.mc-meters-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 body.mc-audio #mc-meters[hidden],
 body.mc-audio #mc-wave[hidden],
 body.mc-audio #mc-wave-canvas[hidden],
