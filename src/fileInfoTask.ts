@@ -8,11 +8,12 @@
 import { open } from 'node:fs/promises';
 import { digestBytes, digestHandle, fileSource, type Digest } from './binary/file';
 import { bytesSource, ReadError } from './binary/reader';
+import { readBlend, type BlendInfo } from './blend';
 import { readPe, type PeInfo } from './pe';
 import { readAppended, readPackage, type PackageInfo } from './pkg';
 
 export interface FileInfoRequest {
-  kind: 'exe' | 'package';
+  kind: 'exe' | 'package' | 'blend';
   /** The file's own name, which decides how a gzip-compressed `.apk` is read. */
   fileName: string;
   /** A file on disk, opened here and read in ranges. */
@@ -25,6 +26,7 @@ export type FileInfoResult =
   // `digest` is of the same open file `info` was read from: see digestHandle.
   | { ok: true; kind: 'exe'; info: PeInfo; digest: Digest }
   | { ok: true; kind: 'package'; info: PackageInfo; digest: Digest }
+  | { ok: true; kind: 'blend'; info: BlendInfo; digest: Digest }
   // `expected` is a ReadError: a message written to be shown as it is. Anything
   // else is a bug in a reader, and is shown with a generic lead-in.
   | { ok: false; expected: boolean; message: string };
@@ -65,12 +67,17 @@ export async function runFileInfoTask(request: FileInfoRequest): Promise<FileInf
 }
 
 type Found =
-  { ok: true; kind: 'exe'; info: PeInfo } | { ok: true; kind: 'package'; info: PackageInfo };
+  | { ok: true; kind: 'exe'; info: PeInfo }
+  | { ok: true; kind: 'package'; info: PackageInfo }
+  | { ok: true; kind: 'blend'; info: BlendInfo };
 
 async function read(
   request: FileInfoRequest,
   source: Parameters<typeof readPe>[0],
 ): Promise<Found> {
+  if (request.kind === 'blend') {
+    return { ok: true, kind: 'blend', info: await readBlend(source) };
+  }
   return request.kind === 'exe'
     ? { ok: true, kind: 'exe', info: await readExe(source, request.fileName) }
     : { ok: true, kind: 'package', info: await readPackage(source, request.fileName) };
@@ -78,8 +85,12 @@ async function read(
 
 // The executable's own reading, then what its appended data reads as. The
 // second step never fails the first: a file that cannot be told is left as the
-// executable reading alone.
-async function readExe(source: Parameters<typeof readPe>[0], fileName: string): Promise<PeInfo> {
+// executable reading alone. Exported for the file-source fuzz target, which
+// reads the same way through other sources.
+export async function readExe(
+  source: Parameters<typeof readPe>[0],
+  fileName: string,
+): Promise<PeInfo> {
   const info = await readPe(source);
   if (info.overlay) {
     try {

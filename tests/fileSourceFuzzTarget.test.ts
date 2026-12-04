@@ -4,6 +4,7 @@
 // and fails when they disagree.
 import { describe, expect, it } from 'vitest';
 import { choppyHandle, fuzz } from '../fuzz/targets/file-source.fuzz';
+import { buildBlend, gzipBlend } from './blend/fixture';
 import { buildPe } from './pe/fixture';
 import { buildElf } from './pkg/elfFixture';
 import { buildMsi } from './pkg/msiFixture';
@@ -19,6 +20,9 @@ describe('file-source fuzz target', () => {
         Buffer.from(buildPe({ version: { fileVersion: [1, 0, 0, 0] } })),
       ]),
     );
+    await fuzz(Buffer.concat([Buffer.of(0xe0), Buffer.from(buildBlend({ layout: 'large' }))]));
+    await fuzz(Buffer.concat([Buffer.of(0xef), Buffer.from(gzipBlend(buildBlend()))]));
+    await fuzz(Buffer.concat([Buffer.of(0xe5), Buffer.alloc(3000, 9)]));
     await fuzz(Buffer.concat([Buffer.of(shape('fuzz.msi')), Buffer.from(buildMsi())]));
     await fuzz(Buffer.concat([Buffer.of(shape('fuzz.so')), Buffer.from(buildElf())]));
     for (let i = 0; i < SHAPES.length; i++) {

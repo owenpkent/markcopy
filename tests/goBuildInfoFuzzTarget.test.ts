@@ -22,6 +22,13 @@ describe('go-buildinfo fuzz target', () => {
     await fuzz(seed);
   });
 
+  it('accepts more dependencies than a page draws, up to the reader keeping 500', async () => {
+    // Mode 0 parses the rest of the input as module text. The nightly run of 2026-12-02 failed
+    // here at 202 dependencies, because the check held the reader to the page's 200 rows.
+    const text = Array.from({ length: 600 }, (_, i) => `dep\tx.org/m${i}\tv1.0.${i}`).join('\n');
+    await fuzz(Buffer.concat([Buffer.from([0]), Buffer.from(text)]));
+  });
+
   it('accepts an empty input and junk', async () => {
     await fuzz(Buffer.alloc(0));
     await fuzz(Buffer.alloc(4096, 0x41));

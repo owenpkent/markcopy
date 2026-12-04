@@ -65,6 +65,7 @@ suite('MarkCopy in Restricted Mode', () => {
       'markcopy.tex.enginePath',
       'markcopy.tex.rootFile',
       'markcopy.video.ffmpegPath',
+      'markcopy.blend.blenderPath',
       'markcopy.pdf.browserPath',
       'markcopy.allowRemoteImages',
     ]) {

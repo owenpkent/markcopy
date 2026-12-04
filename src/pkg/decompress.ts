@@ -229,21 +229,22 @@ interface ZstdFrame {
 }
 
 /**
- * Walk every frame of the input, reading only headers, and return the data
- * frames. A check on the first frame is not a check: fzstd sizes its window from
- * each frame's own header, so each one is validated here before any reaches it.
+ * Walk the frames of the input, reading only headers, and yield the data
+ * frames one at a time. A check on the first frame is not a check: fzstd sizes
+ * its window from each frame's own header, so each one is validated here before
+ * it reaches the decoder. The walk is lazy so that the frames before a bad one
+ * (or one that would pass the output budget) are still delivered.
  * Skippable frames are dropped. Throws when a frame asks for more than allowed.
  */
-function zstdFrames(data: Uint8Array, max: number): ZstdFrame[] {
+function* zstdFrames(data: Uint8Array, max: number, limits: ZstdLimits): Generator<ZstdFrame> {
   const view = new DataView(data.buffer, data.byteOffset, data.length);
-  const frames: ZstdFrame[] = [];
   let pos = 0;
   let declared = 0;
   let shifted = 0;
   let seen = 0;
   while (pos < data.length) {
-    if (++seen > ZSTD_MAX_FRAMES || pos + 4 > data.length) {
-      throw new PackageError(seen > ZSTD_MAX_FRAMES ? TOO_MANY : DAMAGED);
+    if (++seen > limits.maxFrames || pos + 4 > data.length) {
+      throw new PackageError(seen > limits.maxFrames ? TOO_MANY : DAMAGED);
     }
     const magic = view.getUint32(pos, true);
     if ((magic & 0xfffffff0) === 0x184d2a50) {
@@ -312,7 +313,7 @@ function zstdFrames(data: Uint8Array, max: number): ZstdFrame[] {
         throw new PackageError(DAMAGED);
       }
       shifted += Math.max(window, 1);
-      if (shifted > ZSTD_MAX_SHIFT) {
+      if (shifted > limits.maxShift) {
         throw new PackageError(TOO_BIG);
       }
       at += 3 + (type === 1 ? 1 : size);
@@ -321,24 +322,39 @@ function zstdFrames(data: Uint8Array, max: number): ZstdFrame[] {
       at += 4;
     }
     pos = Math.min(at, data.length);
-    frames.push({ start, end: pos });
+    yield { start, end: pos };
   }
-  return frames;
 }
 
+/**
+ * How many frames a Zstandard stream may hold, and how many bytes the decoder
+ * may move in all (see ZSTD_MAX_SHIFT). The defaults suit a control archive. A
+ * format that is one long run of small frames, as a compressed .blend is,
+ * passes its own. The window limit is not adjustable.
+ */
+export interface ZstdLimits {
+  maxFrames: number;
+  maxShift: number;
+}
+
+const ZSTD_DEFAULT_LIMITS: ZstdLimits = { maxFrames: ZSTD_MAX_FRAMES, maxShift: ZSTD_MAX_SHIFT };
+
 /** Zstandard, frame by frame, handing each piece to `onChunk`, which may return true to stop. */
-export function unzstdUntil(data: Uint8Array, max: number, onChunk: ChunkHandler): void {
+export function unzstdUntil(
+  data: Uint8Array,
+  max: number,
+  onChunk: ChunkHandler,
+  limits: ZstdLimits = ZSTD_DEFAULT_LIMITS,
+): void {
   if (data.length === 0) {
     throw new PackageError(DAMAGED);
   }
-  const frames = zstdFrames(data, max);
-  if (frames.length === 0) {
-    throw new PackageError(DAMAGED);
-  }
   let total = 0;
+  let any = false;
   try {
     // One decoder per validated frame, so its window is the one that was checked.
-    for (const frame of frames) {
+    for (const frame of zstdFrames(data, max, limits)) {
+      any = true;
       const decoder = new ZstdDecompress((chunk) => {
         total += chunk.length;
         if (total > max) {
@@ -352,6 +368,9 @@ export function unzstdUntil(data: Uint8Array, max: number, onChunk: ChunkHandler
         const end = Math.min(i + ZSTD_SLICE, frame.end);
         decoder.push(data.subarray(i, end), end === frame.end);
       }
+    }
+    if (!any) {
+      throw new PackageError(DAMAGED);
     }
   } catch (error) {
     if (error instanceof Stop) {

@@ -53,6 +53,35 @@ describe('localImageRef', () => {
   it('trims surrounding whitespace', () => {
     expect(localImageRef('  x.png  ')).toMatchObject({ path: 'x.png' });
   });
+
+  // markdown-it percent-escapes a destination before the host sees it, so
+  // these are the spellings a file with a space or an accent arrives in.
+  it('percent-decodes the path, since it names a file on disk', () => {
+    expect(localImageRef('my%20photo.png')).toMatchObject({ path: 'my photo.png' });
+    expect(localImageRef('img/caf%C3%A9.png')).toMatchObject({ path: 'img/café.png' });
+    expect(localImageRef('a%2520b.png')).toMatchObject({ path: 'a%20b.png' });
+  });
+
+  it('decodes after splitting the suffix, so an escaped ? or # stays in the name', () => {
+    expect(localImageRef('what%3F.png?v=2')).toEqual({
+      path: 'what?.png',
+      suffix: '?v=2',
+      absolute: false,
+    });
+    expect(localImageRef('c%23.png#frag')).toMatchObject({ path: 'c#.png', suffix: '#frag' });
+  });
+
+  it('sees an absolute Windows path through its escaped backslashes', () => {
+    expect(localImageRef('C:%5CUsers%5Cme%5Cx.png')).toMatchObject({
+      absolute: true,
+      path: 'C:\\Users\\me\\x.png',
+    });
+  });
+
+  it('keeps a path whose percent sign is not an escape', () => {
+    expect(localImageRef('100%.png')).toMatchObject({ path: '100%.png' });
+    expect(localImageRef('bad%zz.png')).toMatchObject({ path: 'bad%zz.png' });
+  });
 });
 
 describe('classifyLink', () => {
@@ -104,6 +133,8 @@ describe('classifyLink', () => {
     expect(classifyLink('/abs/notes.md')).toMatchObject({ absolute: true, path: '/abs/notes.md' });
     expect(classifyLink('C:/Users/me/notes.md')).toMatchObject({ absolute: true, markdown: true });
     expect(classifyLink('my%20notes.md')).toMatchObject({ path: 'my notes.md', markdown: true });
+    // Decoded once, not twice: `%2520` is a literal `%20` in the file name.
+    expect(classifyLink('a%2520b.md')).toMatchObject({ path: 'a%20b.md' });
   });
 });
 
