@@ -12,7 +12,7 @@ Repositories hold far more than code: notes and specs in Markdown, data in CSV a
 MarkCopy opens each one as what it is, inside the editor, safely, and lets you work with it:
 
 - **Read.** A rendered page, a spreadsheet grid, a slide deck, a PDF with selectable text, a playable video, a model you can orbit. Click a Markdown block or a CSV cell to change it in place. Every change is an ordinary edit to the file, so Ctrl+Z undoes it. Nothing else to install for most formats.
-- **Review.** Leave timecoded notes on a video or an audio file, notes pinned to a point or an area of an image, and comments on a PDF. They are kept in a plain file beside the original, so they travel with the repository.
+- **Review.** Leave timecoded notes on a video or an audio file, notes pinned to a point or an area of an image, comments on a PDF, and comments on selected text in a Markdown preview. They are kept in a plain file beside the original, so they travel with the repository.
 - **Inspect.** See what an executable, package, installer or Blender file is before you trust it: its version, signer, architecture, protections, dependencies, which install scripts it carries, and its SHA-256. It is read as bytes only, never run or installed.
 - **Hand it off.** Right-click anything to copy it in the format the destination wants: rich text that keeps its formatting in Word, Outlook, Gmail and Google Docs, a table as CSV, a diagram or video frame as PNG. Or save the whole document as PDF, Word, or PowerPoint, with real headings, lists and alt text so the result stays accessible.
 

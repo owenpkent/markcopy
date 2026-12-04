@@ -1,9 +1,9 @@
 # MarkCopy user guide
 
-MarkCopy opens the files in a repository that are not code as the real thing, without leaving the editor. You can read documents and edit them lightly, review media and PDFs with notes, inspect executables, installers and Blender files without running them, and hand it off: copy as rich text, Markdown, CSV or PNG, or save a Markdown, CSV, Excel, Word or PowerPoint preview, or an executable, package or Blender info page, as PDF, Word or PowerPoint. The PDF, image, media and 3D viewers have their own actions instead: in the video viewer, for example, you copy or save a frame as PNG and copy your review notes as Markdown. The [Copy Matrix](../COPY-MATRIX.md) lists every viewer's actions.
+MarkCopy opens the files in a repository that are not code as the real thing, without leaving the editor. You can read documents and edit them lightly, review media, PDFs and Markdown with notes, inspect executables, installers and Blender files without running them, and hand it off: copy as rich text, Markdown, CSV or PNG, or save a Markdown, CSV, Excel, Word or PowerPoint preview, or an executable, package or Blender info page, as PDF, Word or PowerPoint. The PDF, image, media and 3D viewers have their own actions instead: in the video viewer, for example, you copy or save a frame as PNG and copy your review notes as Markdown. The [Copy Matrix](../COPY-MATRIX.md) lists every viewer's actions.
 
 - [Getting started](getting-started.md): install, open a file, the Show Preview / Show Source swap, side-by-side preview, editor associations, and auto-preview.
-- [Markdown preview](markdown.md): live preview, themes, Mermaid, math, local images, and edit mode.
+- [Markdown preview](markdown.md): live preview, themes, Mermaid, math, local images, comments on selected text, and edit mode.
 - [Copying out](copy.md): rich text, per-element right-click copy, raw Markdown, and how the copy works.
 - [Export](export.md): Save as PDF, Save as Word, and Save as PowerPoint.
 - [Spreadsheets](spreadsheets.md): the editable CSV and TSV grid and the Excel preview.
