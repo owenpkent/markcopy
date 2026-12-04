@@ -16,6 +16,8 @@ export interface MetersMessage {
   rate: number;
   /** packLevels() output, base64. */
   data: string;
+  /** ffprobe's channel layout (5.1, 3.1), when the track names one; the page labels lanes from it. */
+  layout?: string;
 }
 
 /** ffmpeg arguments for the PCM pass over `input`'s first audio stream. */
@@ -63,8 +65,11 @@ export async function measureLevels(
   sampleRate: number,
   signal?: AbortSignal,
   runTool: typeof run = run,
+  track: { leadSec?: number; layout?: string } = {},
 ): Promise<MetersMessage> {
   const stream = new MeterStream(channels, sampleRate);
+  // PCM has no timestamps: pad a delayed track so window 0 is the media's start.
+  stream.padSilence(track.leadSec ?? 0);
   const result = await runTool(ffmpeg, meterArgs(input), {
     signal,
     onStdoutBytes: (chunk) => stream.push(chunk),
@@ -81,5 +86,6 @@ export async function measureLevels(
     channels,
     rate: STREAM_METER_RATE,
     data: Buffer.from(packLevels(levels)).toString('base64'),
+    ...(track.layout ? { layout: track.layout } : {}),
   };
 }

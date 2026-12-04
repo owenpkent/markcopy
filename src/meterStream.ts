@@ -8,6 +8,9 @@
 /** Meter windows per second, as METER_RATE in src/webview/audioInfo.ts. */
 export const STREAM_METER_RATE = 50;
 
+/** The longest leading silence padSilence will add: a stream starting later than this is not metered in step. */
+export const MAX_PAD_SECONDS = 3600;
+
 /** The most channels the meters accept: a frame wider than this is refused. */
 export const MAX_METER_CHANNELS = 32;
 
@@ -17,23 +20,27 @@ export interface ChannelLevels {
 }
 
 export class MeterStream {
-  private readonly size: number;
+  private readonly samplesPerWindow: number;
   private readonly sums: Float64Array;
   private readonly his: Float64Array;
   private readonly out: { peak: Float32Array; rms: Float32Array }[];
   private windows = 0;
   private inWindow = 0;
+  /** Frames seen so far, and the frame index at which the current window closes. */
+  private position = 0;
+  private windowEnd = 0;
   private carry: Buffer = Buffer.alloc(0);
 
   constructor(
     readonly channels: number,
-    sampleRate: number,
+    private readonly sampleRate: number,
     rate: number = STREAM_METER_RATE,
   ) {
     if (!Number.isInteger(channels) || channels < 1 || channels > MAX_METER_CHANNELS) {
       throw new RangeError(`unsupported channel count ${channels}`);
     }
-    this.size = Math.max(1, Math.round(sampleRate / rate) || 1);
+    this.samplesPerWindow = sampleRate / rate > 1 ? sampleRate / rate : 1;
+    this.windowEnd = this.boundary(1);
     this.sums = new Float64Array(channels);
     this.his = new Float64Array(channels);
     this.out = Array.from({ length: channels }, () => ({
@@ -66,11 +73,32 @@ export class MeterStream {
         }
         this.sums[c] += x * x;
       }
-      if (++this.inWindow === this.size) {
+      this.inWindow++;
+      if (++this.position >= this.windowEnd) {
         this.flushWindow();
       }
     }
     this.carry = Buffer.from(data.subarray(frames * frameBytes));
+  }
+
+  /**
+   * Start the levels seconds late, as silence: raw PCM carries no timestamps, so a track
+   * that starts after the media's own start (a delayed audio stream) is padded to line up
+   * with the page's currentTime. Call before the first push.
+   */
+  padSilence(seconds: number): void {
+    if (!(seconds > 0) || this.position > 0 || this.carry.length > 0) {
+      return;
+    }
+    let frames = Math.round(Math.min(seconds, MAX_PAD_SECONDS) * this.sampleRate);
+    const chunk = Buffer.alloc(Math.min(frames, 4096) * this.channels * 4);
+    while (frames > 0) {
+      const n = Math.min(frames, 4096);
+      this.push(
+        n * this.channels * 4 === chunk.length ? chunk : chunk.subarray(0, n * this.channels * 4),
+      );
+      frames -= n;
+    }
   }
 
   /** Close the last, partial window and return the levels, trimmed to length. */
@@ -100,6 +128,17 @@ export class MeterStream {
     }
     this.windows++;
     this.inWindow = 0;
+    this.windowEnd = Math.max(this.position + 1, this.boundary(this.windows + 1));
+  }
+
+  /**
+   * Where window 
+ ends, as a frame index taken from the cumulative position, so a
+   * fractional samples-per-window (11,025 Hz: 220.5) does not drift the way a rounded
+   * window length would.
+   */
+  private boundary(n: number): number {
+    return Math.max(1, Math.round(n * this.samplesPerWindow));
   }
 }
 

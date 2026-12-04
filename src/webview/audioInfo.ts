@@ -243,16 +243,18 @@ export async function meterEnvelopes(
   yieldFn: () => Promise<void> = () => new Promise((resolve) => setTimeout(resolve, 0)),
 ): Promise<MeterEnvelope[]> {
   const length = channels.length > 0 ? channels[0].length : 0;
-  const size = Math.max(1, Math.round(sampleRate / rate) || 1);
-  const count = Math.ceil(length / size);
+  // Window edges come from the cumulative position, not a rounded window length: at
+  // 11,025 Hz a window is 220.5 samples, and 221 each would drift a minute in.
+  const size = sampleRate / rate > 1 ? sampleRate / rate : 1;
+  const count = Math.ceil(length / size - 1e-9);
   const out: MeterEnvelope[] = [];
   let sinceYield = 0;
   for (const data of channels) {
     const peak = new Float32Array(count);
     const rms = new Float32Array(count);
     for (let w = 0; w < count; w++) {
-      const from = w * size;
-      const to = Math.min(length, from + size);
+      const from = Math.round(w * size);
+      const to = Math.min(length, Math.round((w + 1) * size));
       let hi = 0;
       let sum = 0;
       for (let i = from; i < to; i++) {
@@ -334,6 +336,34 @@ export function channelLabels(count: number): string[] {
   return named[count] ?? Array.from({ length: count }, (_, i) => String(i + 1));
 }
 
+const LAYOUT_LABELS: Record<string, string[]> = {
+  mono: ['M'],
+  stereo: ['L', 'R'],
+  '2.1': ['L', 'R', 'LFE'],
+  '3.0': ['L', 'R', 'C'],
+  '3.1': ['L', 'R', 'C', 'LFE'],
+  quad: ['L', 'R', 'BL', 'BR'],
+  '4.0': ['L', 'R', 'C', 'BC'],
+  '4.1': ['L', 'R', 'C', 'LFE', 'BC'],
+  '5.0': ['L', 'R', 'C', 'BL', 'BR'],
+  '5.0(side)': ['L', 'R', 'C', 'SL', 'SR'],
+  '5.1': ['L', 'R', 'C', 'LFE', 'BL', 'BR'],
+  '5.1(side)': ['L', 'R', 'C', 'LFE', 'SL', 'SR'],
+  '6.1': ['L', 'R', 'C', 'LFE', 'BC', 'SL', 'SR'],
+  '7.1': ['L', 'R', 'C', 'LFE', 'BL', 'BR', 'SL', 'SR'],
+};
+
+/**
+ * Lane names for a file's probed channel layout (ffprobe's `channel_layout`, in the
+ * file's own channel order). A layout that is missing, unknown or does not match the
+ * channel count gets numbered lanes: a guess would send someone to the wrong speaker.
+ */
+export function layoutLabels(count: number, layout: string | undefined): string[] {
+  const named = layout ? LAYOUT_LABELS[layout] : undefined;
+  return named && named.length === count
+    ? named
+    : Array.from({ length: count }, (_, i) => String(i + 1));
+}
 /** The number beside a bar: the held peak to one place, or `-inf` at the floor. */
 export function meterReadout(db: number): string {
   return db > METER_FLOOR_DB ? db.toFixed(1) : '-inf';

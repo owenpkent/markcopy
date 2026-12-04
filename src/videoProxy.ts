@@ -71,6 +71,10 @@ export interface SourceProbe {
   /** The first audio stream's channel count and sample rate in Hz, when ffprobe gave them (the meter pass needs both). */
   audioChannels?: number;
   audioSampleRate?: number;
+  /** ffprobe's channel_layout for that stream (5.1, 3.1, quad), when it names one. */
+  audioLayout?: string;
+  /** Seconds the audio stream starts after the media timeline's start (a delayed track), when over zero. */
+  audioLeadSec?: number;
   /** ffmpeg's codec name, e.g. `prores`. Empty when there is no video stream. */
   codec: string;
   /** ffmpeg's profile name, e.g. `4444`. Often absent. */
@@ -272,7 +276,7 @@ export function probeArgs(input: string): string[] {
     '-print_format',
     'json',
     '-show_entries',
-    'format=duration:stream=index,codec_type,codec_name,profile,pix_fmt,width,height,r_frame_rate,avg_frame_rate,channels,sample_rate:stream_tags=alpha_mode',
+    'format=duration,start_time:stream=index,codec_type,codec_name,profile,pix_fmt,width,height,r_frame_rate,avg_frame_rate,channels,channel_layout,sample_rate,start_time:stream_tags=alpha_mode',
     '-i',
     input,
   ];
@@ -287,6 +291,17 @@ function parseRate(raw: unknown): number {
   const n = Number(num);
   const d = den === undefined ? 1 : Number(den);
   return Number.isFinite(n) && Number.isFinite(d) && d > 0 && n > 0 ? n / d : 0;
+}
+
+/** Seconds an audio stream starts after the media's start, or undefined when it does not (or either time is missing). */
+function audioLead(audioStart: unknown, mediaStart: unknown): number | undefined {
+  if (audioStart === undefined || audioStart === null || audioStart === '') {
+    return undefined;
+  }
+  const a = Number(audioStart);
+  const m =
+    mediaStart === undefined || mediaStart === null || mediaStart === '' ? 0 : Number(mediaStart);
+  return Number.isFinite(a) && Number.isFinite(m) && a - m > 0 ? a - m : undefined;
 }
 
 function firstNumber(raw: unknown): number {
@@ -328,7 +343,10 @@ export function parseProbe(json: string): SourceProbe {
   if (typeof parsed !== 'object' || parsed === null) {
     return empty;
   }
-  const root = parsed as { streams?: unknown; format?: { duration?: unknown } };
+  const root = parsed as {
+    streams?: unknown;
+    format?: { duration?: unknown; start_time?: unknown };
+  };
   // Entries that are not objects (`null`, a number) carry no stream to read.
   const streams = Array.isArray(root.streams)
     ? (root.streams as unknown[]).filter(
@@ -350,6 +368,8 @@ export function parseProbe(json: string): SourceProbe {
     audioCodec: typeof audio?.codec_name === 'string' ? audio.codec_name : '',
     audioChannels: firstNumber(audio?.channels),
     audioSampleRate: firstNumber(audio?.sample_rate),
+    audioLayout: typeof audio?.channel_layout === 'string' ? audio.channel_layout : undefined,
+    audioLeadSec: audioLead(audio?.start_time, root.format?.start_time),
     codec: typeof video?.codec_name === 'string' ? video.codec_name : '',
     profile: typeof video?.profile === 'string' ? video.profile : '',
   };

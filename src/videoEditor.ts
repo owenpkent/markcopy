@@ -359,9 +359,22 @@ export class VideoEditorProvider implements vscode.CustomReadonlyEditorProvider 
   }
   #mc-meters[title]:not([title='']) { cursor: pointer; }
   #mc-meters-canvas { display: block; width: 100%; }
+  /* A capped strip scrolls its lanes; the clear-clip button stays at the corner. */
+  .mc-meters-lanes { overflow-y: auto; }
+  .mc-meters-reset {
+    position: absolute; right: 8px; bottom: 3px; padding: 0 6px;
+    font: 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; line-height: 14px;
+    color: var(--mc-quote-fg); background: transparent; border: 1px solid var(--mc-border);
+    border-radius: 4px; cursor: pointer;
+  }
+  .mc-meters-reset-armed { color: var(--mc-error-fg); border-color: var(--mc-error-fg); }
+  .mc-meters-status {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
   #mc-meters-canvas[hidden], #mc-meters-note[hidden] { display: none; }
   #mc-meters-note { margin: 0; padding: 6px 12px; font-size: 12px; color: var(--mc-quote-fg); }
-  #mc-meters[hidden], body.mc-review #mc-meters, #mc-stage[hidden] ~ #mc-meters { display: none; }
+  #mc-meters[hidden], #mc-meters.mc-meters-collapsed, body.mc-review #mc-meters, #mc-stage[hidden] ~ #mc-meters { display: none; }
   body.mc-review { --mc-meters-h: 0px !important; }
   /* The time, the seek slider and the time left, one group that takes the room
      between the speaker and full screen. Both times always show. */
@@ -584,6 +597,8 @@ class ProxySession {
   // The channel meter pass: one per panel, its result kept for a reloaded page.
   private meterAbort: AbortController | undefined;
   private meters: MetersMessage | undefined;
+  /** Whether the page was told meters need trust, so granting it must take that note down. */
+  private untrustedNoted = false;
 
   constructor(
     private readonly source: vscode.Uri,
@@ -820,6 +835,11 @@ class ProxySession {
    * the setting off, a decode error): the page simply shows no meters.
    */
   async sendMeters(): Promise<void> {
+    // The setting is read first: a reloaded page must not get cached levels once it is off.
+    const cfg = vscode.workspace.getConfiguration('markcopy', this.source);
+    if (!cfg.get<boolean>('video.meters', true) || this.source.scheme !== 'file') {
+      return;
+    }
     if (this.meters) {
       void this.webview.postMessage(this.meters);
       return;
@@ -828,11 +848,13 @@ class ProxySession {
       // Already measuring; the result is posted when it lands.
       return;
     }
-    const cfg = vscode.workspace.getConfiguration('markcopy', this.source);
-    if (!cfg.get<boolean>('video.meters', true) || this.source.scheme !== 'file') {
-      return;
+    if (vscode.workspace.isTrusted && this.untrustedNoted) {
+      // Trust came after the note went up; take it down even if this file has no levels.
+      this.untrustedNoted = false;
+      void this.webview.postMessage({ type: 'metersTrusted' });
     }
     if (!vscode.workspace.isTrusted) {
+      this.untrustedNoted = true;
       // The one silent failure worth a word: everything else (no ffmpeg, no audio)
       // is the file's or the machine's, but this one the reader can fix with a click.
       // Granting trust calls this again, which replaces the note with the meters.
@@ -860,6 +882,8 @@ class ProxySession {
         probe.audioChannels ?? 0,
         probe.audioSampleRate ?? 0,
         abort.signal,
+        undefined,
+        { leadSec: probe.audioLeadSec, layout: probe.audioLayout },
       );
       if (this.disposed) {
         return;

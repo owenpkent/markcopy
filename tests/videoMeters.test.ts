@@ -74,6 +74,25 @@ describe('MeterStream', () => {
     expect(m.peak[2999]).toBeCloseTo(0.5);
   });
 
+  it('keeps windows on the clock at 11,025 Hz', () => {
+    const s = new MeterStream(1, 11_025);
+    const frames = 11_025 * 61;
+    const buf = Buffer.alloc(frames * 4);
+    buf.writeFloatLE(1, 11_025 * 60 * 4);
+    s.push(buf);
+    const [m] = s.finish();
+    expect(Array.from(m.peak).findIndex((p) => p > 0)).toBe(3000);
+    expect(m.peak.length).toBe(3050);
+  });
+
+  it('pads a delayed track with leading silence', () => {
+    const s = new MeterStream(1, 100, 50);
+    s.padSilence(0.1);
+    s.push(pcm([[1], [1]]));
+    const [m] = s.finish();
+    expect(Array.from(m.peak)).toEqual([0, 0, 0, 0, 0, 1]);
+  });
+
   it('refuses a channel count it cannot draw', () => {
     expect(() => new MeterStream(0, 48_000)).toThrow(RangeError);
     expect(() => new MeterStream(MAX_METER_CHANNELS + 1, 48_000)).toThrow(RangeError);
@@ -162,6 +181,25 @@ describe('measureLevels', () => {
     const levels = unpackLevels(new Uint8Array(Buffer.from(msg.data, 'base64')), 2);
     expect(levels?.[0].peak[0]).toBe(1);
     expect(levels?.[1].peak[0]).toBeCloseTo(0.5, 1);
+  });
+
+  it('aligns a delayed track to the media start and carries the layout', async () => {
+    const runTool = vi.fn(
+      async (_c: string, _a: string[], opts: { onStdoutBytes?: (b: Buffer) => void }) => {
+        opts.onStdoutBytes?.(pcm([[1], [1]]));
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    );
+    const msg = await measureLevels('ffmpeg', 'a.mp4', 1, 100, undefined, runTool as never, {
+      leadSec: 2,
+      layout: '3.1',
+    });
+    const peak = unpackLevels(new Uint8Array(Buffer.from(msg.data, 'base64')), 1)?.[0].peak;
+    expect(peak?.length).toBe(101);
+    expect(peak?.[0]).toBe(0);
+    expect(peak?.[99]).toBe(0);
+    expect(peak?.[100]).toBe(1);
+    expect(msg.layout).toBe('3.1');
   });
 
   it('rejects a failed run and a track that decoded to nothing', async () => {

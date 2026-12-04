@@ -274,6 +274,29 @@ describe('parseProbe', () => {
     });
   });
 
+  it('reads the audio layout and how late the track starts', () => {
+    expect(probeArgs('a.mp4').join(' ')).toContain('channel_layout');
+    expect(probeArgs('a.mp4').join(' ')).toContain('start_time');
+    const probe = parseProbe(
+      JSON.stringify({
+        streams: [
+          { codec_type: 'video', start_time: '0.000000' },
+          { codec_type: 'audio', channels: 4, channel_layout: '3.1', start_time: '2.000000' },
+        ],
+        format: { start_time: '0.000000' },
+      }),
+    );
+    expect(probe.audioLayout).toBe('3.1');
+    expect(probe.audioLeadSec).toBe(2);
+    const early = parseProbe(
+      JSON.stringify({
+        streams: [{ codec_type: 'audio', start_time: '0.0' }],
+        format: { start_time: '0.0' },
+      }),
+    );
+    expect(early.audioLeadSec).toBeUndefined();
+  });
+
   it('works out a fractional frame rate', () => {
     const ntsc = parseProbe(
       JSON.stringify({ streams: [{ codec_type: 'video', r_frame_rate: '30000/1001' }] }),
@@ -284,7 +307,7 @@ describe('parseProbe', () => {
   it('reads the average rate beside the nominal one, and asks for both', () => {
     expect(probeArgs('a.mp4').join(' ')).toContain('r_frame_rate,avg_frame_rate');
     // The meter pass needs the audio stream's layout.
-    expect(probeArgs('a.mp4').join(' ')).toContain('channels,sample_rate');
+    expect(probeArgs('a.mp4').join(' ')).toContain('channels,channel_layout,sample_rate');
     const avg = (raw: unknown) =>
       parseProbe(
         JSON.stringify({

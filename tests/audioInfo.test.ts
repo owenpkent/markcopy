@@ -13,6 +13,7 @@ import {
   WAVEFORM_SIZE_CAP,
   analyzeChannels,
   channelLabels,
+  layoutLabels,
   decodedBytes,
   meterDb,
   meterEnvelopes,
@@ -135,6 +136,24 @@ describe('channel meters', () => {
     expect(await meterEnvelopes([], 48_000, METER_RATE, noYield)).toEqual([]);
     const [env] = await meterEnvelopes([new Float32Array(3)], NaN, METER_RATE, noYield);
     expect(env.peak.length).toBe(3);
+  });
+
+  it('keeps windows on the clock at a fractional samples-per-window', async () => {
+    // 11,025 Hz is 220.5 samples a window; one full-scale sample at 60.0 s is window 3000.
+    const data = new Float32Array(11_025 * 61);
+    data[11_025 * 60] = 1;
+    const [env] = await meterEnvelopes([data], 11_025, METER_RATE, noYield);
+    expect(env.peak.findIndex((p) => p > 0)).toBe(3000);
+    expect(env.peak.length).toBe(Math.ceil(61 * 50));
+  });
+
+  it('names lanes from the probed layout, and numbers them when it is unknown', () => {
+    expect(layoutLabels(4, '3.1')).toEqual(['L', 'R', 'C', 'LFE']);
+    expect(layoutLabels(4, 'quad')).toEqual(['L', 'R', 'BL', 'BR']);
+    expect(layoutLabels(6, '5.1(side)')[5]).toBe('SR');
+    expect(layoutLabels(4, undefined)).toEqual(['1', '2', '3', '4']);
+    expect(layoutLabels(4, '5.1')).toEqual(['1', '2', '3', '4']);
+    expect(layoutLabels(2, 'bogus')).toEqual(['1', '2']);
   });
 
   it('maps time to a window and takes the loudest across a span', () => {

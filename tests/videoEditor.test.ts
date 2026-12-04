@@ -29,6 +29,7 @@ const reviewSetting = vi.hoisted(() => ({ on: false }));
 // An error for the next readFile to throw, once: a transient failure on a file that is there.
 const readFailure = vi.hoisted(() => ({ next: undefined as Error | undefined }));
 // Workspace trust: whether it is granted, and who is waiting to hear that it was.
+const meterSetting = vi.hoisted(() => ({ on: true }));
 const trust = vi.hoisted(() => ({ granted: true, listeners: [] as (() => void)[] }));
 
 vi.mock('vscode', () => {
@@ -62,7 +63,13 @@ vi.mock('vscode', () => {
       },
       getConfiguration: vi.fn(() => ({
         get: (key: string, fallback: unknown) =>
-          key === 'video.transcode' ? 'auto' : key === 'video.review' ? reviewSetting.on : fallback,
+          key === 'video.transcode'
+            ? 'auto'
+            : key === 'video.review'
+              ? reviewSetting.on
+              : key === 'video.meters'
+                ? meterSetting.on
+                : fallback,
         inspect: () => undefined,
         update: configUpdate,
       })),
@@ -1073,12 +1080,79 @@ describe('VideoEditorProvider channel meters', () => {
       2,
       48_000,
       expect.any(AbortSignal),
+      undefined,
+      { leadSec: undefined, layout: undefined },
     );
     expect(posted.filter((m) => m.type === 'meters')).toEqual([meters]);
     await send({ type: 'ready' });
     await settle();
     expect(meterTools.measureLevels).toHaveBeenCalledTimes(1);
     expect(posted.filter((m) => m.type === 'meters')).toHaveLength(2);
+  });
+
+  it('does not resend cached levels once the setting is turned off', async () => {
+    const vs = await import('vscode');
+    const original = vi.mocked(vs.workspace.getConfiguration).getMockImplementation();
+    // Earlier tests leave their own configuration stub behind; read the setting from this one.
+    vi.mocked(vs.workspace.getConfiguration).mockImplementation(
+      () =>
+        ({
+          get: (key: string, fallback: unknown) =>
+            key === 'video.meters' ? meterSetting.on : fallback,
+          inspect: () => undefined,
+          update: configUpdate,
+        }) as never,
+    );
+    const { posted, send } = await open({});
+    try {
+      await send({ type: 'ready' });
+      await settle();
+      expect(posted.filter((m) => m.type === 'meters')).toHaveLength(1);
+      meterSetting.on = false;
+      await send({ type: 'ready' });
+      await settle();
+      expect(posted.filter((m) => m.type === 'meters')).toHaveLength(1);
+    } finally {
+      meterSetting.on = true;
+      vi.mocked(vs.workspace.getConfiguration).mockImplementation(original as never);
+    }
+  });
+
+  it('takes the restricted-mode note down when trust is granted for a silent file', async () => {
+    trust.granted = false;
+    trust.listeners.length = 0;
+    try {
+      const { posted, send } = await open({ hasAudio: false });
+      await send({ type: 'ready' });
+      await settle();
+      expect(posted.filter((m) => m.type === 'metersUntrusted')).toHaveLength(1);
+      expect(posted.some((m) => m.type === 'metersTrusted')).toBe(false);
+
+      trust.granted = true;
+      for (const listener of [...trust.listeners]) {
+        listener();
+      }
+      await settle();
+      expect(posted.filter((m) => m.type === 'metersTrusted')).toHaveLength(1);
+      expect(posted.some((m) => m.type === 'meters')).toBe(false);
+    } finally {
+      trust.granted = true;
+      trust.listeners.length = 0;
+    }
+  });
+  it('passes the track start offset and channel layout to the pass', async () => {
+    const { send } = await open({ audioChannels: 4, audioLayout: '3.1', audioLeadSec: 2 });
+    await send({ type: 'ready' });
+    await settle();
+    expect(meterTools.measureLevels).toHaveBeenCalledWith(
+      'ffmpeg',
+      '/videos/clip.mp4',
+      4,
+      48_000,
+      expect.any(AbortSignal),
+      undefined,
+      { leadSec: 2, layout: '3.1' },
+    );
   });
 
   it('sends nothing for a file with no audio or an unknown channel count', async () => {
