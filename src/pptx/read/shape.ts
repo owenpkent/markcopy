@@ -233,6 +233,9 @@ function transformGeom(raw: Geometry, frame: GroupFrame): ShapeGeometry {
   };
 }
 
+/** Placeholder types that hold slide furniture rather than the slide's content. */
+const FURNITURE_PLACEHOLDERS = new Set(['dt', 'ftr', 'hdr', 'sldNum', 'sldImg']);
+
 function buildSpShape(
   sp: XNode,
   frame: GroupFrame,
@@ -256,8 +259,18 @@ function buildSpShape(
   // treatment -- it bullets only when its own <a:pPr> says so. The same
   // three-way split picks which of the master's titleStyle/bodyStyle/
   // otherStyle a run falls back to.
-  const kind: TextStyleKind = isTitle ? 'title' : ref !== undefined ? 'body' : 'other';
-  const defaultBullet = kind === 'body';
+  //
+  // Slide furniture (the footer, date, header and slide number) is a
+  // placeholder but not body text: it takes otherStyle and never bullets on
+  // its own. A subtitle does take bodyStyle, and what stops it bulleting in a
+  // real deck is its layout's <a:buNone/>, which the chain now reads; the
+  // default is off for it too, for a deck whose layout says nothing.
+  const kind: TextStyleKind = isTitle
+    ? 'title'
+    : ref === undefined || FURNITURE_PLACEHOLDERS.has(ref.type ?? '')
+      ? 'other'
+      : 'body';
+  const defaultBullet = kind === 'body' && ref?.type !== 'subTitle';
 
   const txBody = child(sp, 'txBody');
   const paragraphs =
