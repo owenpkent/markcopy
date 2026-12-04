@@ -4,6 +4,13 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Planned
+
+- PlantUML support.
+- An email-safe export profile (table-based layout, fully inlined).
+
+## [1.10.0] - 2026-12-03
+
 ### Added
 
 - **Comments on Markdown.** Select text in a Markdown preview, right-click and choose **Add Comment** to write a note about it. Comments are listed in a panel beside the page (below it in a narrow pane) in document order, and the commented text is coloured on the page with the CSS Custom Highlight API, which changes nothing in the document, so copy, export and editing in place are as before. Clicking a comment scrolls to its text and clicking the text selects its comment; a comment whose text was edited away stays in the panel under **Text not found** with its data. Comments are saved in the OK Studio review format with `media: text`, in `notes.md.review.yaml` beside the document (a `quote` of the displayed text with up to 32 characters either side, and the source `lines`), with the Markdown export `notes.md.review.md` beside it, so the okstudio-video-kit and other tools read them. MarkCopy finds the quote again by scoring the text around each occurrence and then the stored lines. The selected comment has a **Done** checkbox and an **Edit** button: Edit changes the text in place (Enter saves, Escape cancels), and both write only that note's `done` or `text` in the sidecar, leaving every other byte as it was. A fenced code block now carries its source line range on the rendered block (it lost it to the highlighter), so it can be commented on and takes part in scroll sync, copy as Markdown and editing in place like the other blocks. A sidecar over 1 MiB is refused from its size, without reading it. Checked by unit tests against kit-written fixtures (byte-identical YAML for every add, remove and update, and the kit's Markdown export), jsdom tests of the menu, panel and highlights, and the fuzz seeds; tried by hand in the Extension Development Host for Add Comment, the highlight and the menu (which led to the yellow highlight and the Show Comments / Hide Comments item); the panel actions, editing and re-anchoring after edits are checked by tests and headless screenshots only.
@@ -29,11 +36,6 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - Fuzzing: three nightly failures were false alarms in the checks, now fixed, with each case kept as a generated seed. The key-material check took marker text that a reader joined by dropping a control byte for a leak, and now reads the file again with the marker bytes changed and counts what is still shown (#347). The Go build information check held the reader to the page's 200 rows instead of its own 500 dependencies (#349). The `file-source` target compared an executable without the reading of an appended zip that the real task adds (#350).
 - Dependency bumps: eslint 10.16.0, typescript-eslint 8.74.0 and mermaid 12.4.0 (the development dependency group, #353) and the CodeQL action 4.39.5 (#352).
 - Test stability: the Blender **Try Again** test waits for the retried export instead of 10 ms, which a loaded full run outlasted (#346).
-
-### Planned
-
-- PlantUML support.
-- An email-safe export profile (table-based layout, fully inlined).
 
 ## [1.9.1] - 2026-11-29
 
@@ -802,7 +804,8 @@ Initial release.
 - GitHub and VS Code style profiles (`markcopy.styleProfile`) and a scroll-sync toggle (`markcopy.syncScroll`).
 - Mermaid diagrams and highlight.js syntax highlighting.
 
-[Unreleased]: https://github.com/owenpkent/markcopy/compare/v1.9.1...HEAD
+[Unreleased]: https://github.com/owenpkent/markcopy/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/owenpkent/markcopy/compare/v1.9.1...v1.10.0
 [1.9.1]: https://github.com/owenpkent/markcopy/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/owenpkent/markcopy/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/owenpkent/markcopy/compare/v1.7.0...v1.8.0
