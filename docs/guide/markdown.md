@@ -42,7 +42,7 @@ Inline `$...$` and display `$$...$$` Markdown math render as equations. Right-cl
 
 ## Local images
 
-Local images render in the preview. Relative and absolute paths (`![](media/x.png)`, `![](./diagram.png)`) resolve to the right file. HTML images such as `<img src="docs/logo.png" width="200">` work too. An image that gives both a width and a height keeps its shape when a narrow pane shrinks it.
+Local images render in the preview. Relative and absolute paths (`![](media/x.png)`, `![](./diagram.png)`) resolve to the right file, and a name with a space or an accent works when the path is written in angle brackets, as in `![](<my photo.png>)`, or percent-encoded. HTML images such as `<img src="docs/logo.png" width="200">` work too. An image that gives both a width and a height keeps its shape when a narrow pane shrinks it.
 
 Remote images are blocked by default. When a preview reports blocked images, its settings link opens MarkCopy settings. Enable `markcopy.allowRemoteImages` in your user settings to allow HTTPS images in previews and PDF exports. Plain HTTP images are always blocked.
 
