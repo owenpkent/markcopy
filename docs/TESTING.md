@@ -273,7 +273,7 @@ Most of this is automated in `tests/docxExport.test.ts`, which asserts against t
 
 ### Markdown comments
 
-Needs a Markdown file with a few paragraphs, a table, a list and a code block, and a second window of the same file. Not yet run in a real window.
+Needs a Markdown file with a few paragraphs, a table, a list and a code block, and a second window of the same file. Tried by hand in the Extension Development Host only for **Add Comment**, the highlight and the menu; the rest of this list has not been run in a real window.
 
 - [ ] Select a few words in a paragraph, right-click: **Add Comment** is in the selection group and **Show Comments** (or **Hide Comments** when the panel is open) is in the document group. With nothing selected, or a selection that starts in a paragraph and ends past the document (the notice, the pill), **Add Comment** is absent.
 - [ ] **Add Comment** opens the panel with the note field focused and the quote shown; Enter saves, the words turn yellow with a solid underline (other comments yellow with a dotted one, never the blue of a selection), the card appears selected, and `<name>.md.review.yaml` and `<name>.md.review.md` exist beside the file. Escape cancels a draft.
