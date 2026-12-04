@@ -69,6 +69,22 @@ describe('cell values', () => {
     expect(cells(html)[0]).toEqual(['1', '2', '3']);
   });
 
+  it('starts each row of cells with no r attribute back at the first column', () => {
+    const html = render(
+      sheetData([
+        row(1, '<c><v>1</v></c><c><v>2</v></c><c><v>3</v></c>'),
+        row(2, '<c><v>4</v></c><c><v>5</v></c>'),
+        // A row that names its first cell and leaves the next one implicit.
+        row(3, '<c r="B3"><v>6</v></c><c><v>7</v></c>'),
+      ]),
+    );
+    expect(cells(html)).toEqual([
+      ['1', '2', '3'],
+      ['4', '5', ''],
+      ['', '6', '7'],
+    ]);
+  });
+
   it('escapes cell text rather than letting it become markup', () => {
     const html = render(
       sheetData([
@@ -135,9 +151,64 @@ describe('number formats', () => {
     expect(cells(money)[0]).toEqual(['100.00']);
   });
 
+  it('leaves a duration alone in a 1904 workbook: it is a length of time, not a date', () => {
+    const in1904 = (code: string, value: string): string[] =>
+      cells(
+        render(sheetData([row(1, `<c r="A1" s="0"><v>${value}</v></c>`)]), {
+          numFmts: [{ id: 164, code }],
+          cellXfs: [164],
+          date1904: true,
+        }),
+      )[0];
+    expect(in1904('[h]:mm:ss', '1.5')).toEqual(['36:00:00']);
+    expect(in1904('[m]:ss', '0.5')).toEqual(['720:00']);
+    expect(in1904('h:mm', '0.25')).toEqual(['6:00']);
+    // A format with a calendar part still shifts, time of day and all.
+    expect(in1904('yyyy-mm-dd h:mm', '0.25')).toEqual(['1904-01-01 6:00']);
+  });
+
+  // The fixture writes a code straight into an XML attribute, hence the entities.
+  it('goes by the section of the format the value lands in, in a 1904 workbook', () => {
+    const in1904 = (code: string, value: string): string[] =>
+      cells(
+        render(sheetData([row(1, `<c r="A1" s="0"><v>${value}</v></c>`)]), {
+          numFmts: [{ id: 164, code }],
+          cellXfs: [164],
+          date1904: true,
+        }),
+      )[0];
+    // Under a day shows as a time, anything later as a date.
+    const timeThenDate = '[&lt;1]h:mm;yyyy-mm-dd';
+    expect(in1904(timeThenDate, '1.5')).toEqual(['1904-01-02']);
+    expect(in1904(timeThenDate, '0.25')).toEqual(['6:00']);
+    // The other way round. The shifted serial is no longer under a day, and
+    // must still be shown by the section the stored value chose.
+    const dateThenTime = '[&lt;1]yyyy-mm-dd;h:mm';
+    expect(in1904(dateThenTime, '0.25')).toEqual(['1904-01-01']);
+    expect(in1904(dateThenTime, '1.5')).toEqual(['12:00']);
+    // Sections chosen by sign, with a text section a number never takes.
+    expect(in1904('yyyy-mm-dd;&quot;neg&quot;;&quot;zero&quot;;@', '1')).toEqual(['1904-01-02']);
+    // A semicolon inside a literal does not start a section.
+    expect(in1904('&quot;a;b&quot; yyyy', '1')).toEqual(['a;b 1904']);
+    // A value no section accepts is left to the formatter, unshifted.
+    expect(in1904('[&gt;10]yyyy;[&lt;5]h:mm', '0.25')).toEqual(['6:00']);
+  });
+
   it('falls back to the raw number when a format code is malformed', () => {
     // numfmt throws on these, and workbooks do contain them.
     expect(cells(styled('[[[bogus', '12.5'))[0]).toEqual(['12.5']);
+  });
+
+  it('falls back to the raw number in a 1904 workbook too, when only the whole code is malformed', () => {
+    // Each section here is a fine date format by itself. Four numeric sections
+    // is what makes the code invalid, and that must not be lost by formatting
+    // one section alone.
+    const html = render(sheetData([row(1, '<c r="A1" s="0"><v>1</v></c>')]), {
+      numFmts: [{ id: 164, code: 'yyyy;yyyy;yyyy;yyyy' }],
+      cellXfs: [164],
+      date1904: true,
+    });
+    expect(cells(html)[0]).toEqual(['1']);
   });
 });
 

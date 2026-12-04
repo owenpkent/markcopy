@@ -203,35 +203,79 @@ export function checkPage(
 /** The formats that show only what a file states in the clear (src/pkg/labels.ts). */
 const CONTAINER = /7-Zip|RAR|KeePass|LUKS|\bage\b|OpenPGP|PKCS#12|PEM/;
 
+/** What a marker byte becomes when the file is read again (see checkNoSecrets). */
+const SWAPPED_BYTE = 0xcd;
+
 /**
- * Throws a PageError when the page of an encrypted container or key file shows the marker that
- * stands in for a salt, IV or key in the seeds. `format` is the format the reader gave the file.
+ * Rejects with a PageError when the page of an encrypted container or key file shows the marker
+ * that stands in for a salt, IV or key in the seeds. `format` is the format the reader gave the
+ * file. `reread` reads and renders another file the same way and returns its shownText; without
+ * it, any marker the file does not hold as shown is a finding.
  */
-export function checkNoSecrets(
+export async function checkNoSecrets(
   label: string,
   format: string,
   html: string,
   input: Uint8Array,
   decoded: unknown = undefined,
-): void {
+  reread?: (input: Uint8Array) => Promise<string>,
+): Promise<void> {
   if (!CONTAINER.test(format)) {
     return;
   }
-  const readerText = decodedStrings(decoded);
-  if (holdsSecretRun(input)) {
-    // A method ID (7z), a cipher or KDF ID (KeePass) and a key ID (OpenPGP) are public identifiers the
-    // readers print as hex on purpose, and a mutated file can put the marker in one of those fields.
-    const shown = (html + '\n' + readerText)
-      .replace(/<[^>]*>/g, ' ')
-      .replace(/method [0-9a-f]+|\(id [0-9a-f]+\)|key ID 0x[0-9A-Fa-f]+/g, ' ');
-    for (const form of SECRET_FORMS) {
-      const hex = form.startsWith('a');
-      const where = (hex ? shown.toLowerCase() : shown).indexOf(form);
-      if (where >= 0 && !fileHolds(input, form) && !fileHolds(input, form.toUpperCase())) {
-        throw new PageError(
-          `${label}: the page shows key-material marker bytes (${hex ? 'hex' : 'base64'})`,
-        );
+  if (!holdsSecretRun(input)) {
+    return;
+  }
+  const shown = shownText(html, decoded);
+  let swapped: string | undefined;
+  for (const form of SECRET_FORMS) {
+    const hex = form.startsWith('a');
+    const fold = (text: string): string => (hex ? text.toLowerCase() : text);
+    if (
+      !fold(shown).includes(form) ||
+      fileHolds(input, form) ||
+      fileHolds(input, form.toUpperCase())
+    ) {
+      continue;
+    }
+    // The file does not hold the marker as it is shown, but a reader cleans and joins text (a field
+    // whose control bytes are dropped shows "q6urq6", a control byte and "urq6" as one run). So the
+    // file is read again with every marker byte changed: markers the page still shows were made from
+    // the file's text, and any that went with the bytes were key material. Occurrences are counted,
+    // so a leaked one is caught beside a public field that shows the marker too.
+    if (reread !== undefined) {
+      swapped ??= await reread(withoutSecretBytes(input));
+      if (occurrences(fold(swapped), form) >= occurrences(fold(shown), form)) {
+        continue;
       }
     }
+    throw new PageError(
+      `${label}: the page shows key-material marker bytes (${hex ? 'hex' : 'base64'})`,
+    );
   }
+}
+
+/**
+ * A page and its reader's result as the secrets check reads them: tags removed, and the public
+ * identifiers the readers print as hex on purpose (a 7z method ID, a KeePass cipher or KDF ID, an
+ * OpenPGP key ID) removed too, since a mutated file can put the marker in one of those fields.
+ */
+export function shownText(html: string, decoded: unknown): string {
+  return (html + '\n' + decodedStrings(decoded))
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/method [0-9a-f]+|\(id [0-9a-f]+\)|key ID 0x[0-9A-Fa-f]+/g, ' ');
+}
+
+/** How many times `form` occurs in `text`, overlapping ones included. */
+function occurrences(text: string, form: string): number {
+  let count = 0;
+  for (let at = text.indexOf(form); at >= 0; at = text.indexOf(form, at + 1)) {
+    count++;
+  }
+  return count;
+}
+
+/** `input` with every marker byte changed to another value, which no marker form is made of. */
+function withoutSecretBytes(input: Uint8Array): Uint8Array {
+  return input.map((byte) => (byte === SECRET_BYTE ? SWAPPED_BYTE : byte));
 }

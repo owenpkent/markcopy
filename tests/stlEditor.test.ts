@@ -3,7 +3,21 @@
 // Host-side coverage for src/stlEditor.ts: which settings the viewer's menu may
 // write, what the saveFrame handler accepts, and what the load message carries. vscode is mocked just enough
 // for resolveCustomEditor to run, as in tests/videoEditor.test.ts.
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
+
+// Where a test's exports live: the real export code, in a folder of the test's own.
+const exportsRoot = vi.hoisted(() => ({ path: '' }));
+vi.mock('../src/blendExport', async (importOriginal) => {
+  const real = await importOriginal<typeof BlendExport>();
+  return {
+    ...real,
+    exportSource: (file: string) => real.exportSource(file, exportsRoot.path),
+    isExportFolder: (folder: string) => real.isExportFolder(folder, exportsRoot.path),
+  };
+});
 
 const configUpdate = vi.hoisted(() => vi.fn(async () => undefined));
 const showSaveDialog = vi.hoisted(() => vi.fn());
@@ -27,9 +41,11 @@ const readDirectory = vi.hoisted(() =>
 );
 const showOpenDialog = vi.hoisted(() => vi.fn());
 const executeCommand = vi.hoisted(() => vi.fn(async () => undefined));
+const showErrorMessage = vi.hoisted(() => vi.fn());
 
 vi.mock('vscode', () => {
   const asUri = (fsPath: string) => ({
+    scheme: 'file',
     fsPath,
     path: fsPath,
     with: () => asUri(fsPath),
@@ -54,12 +70,14 @@ vi.mock('vscode', () => {
       fs: { stat, readFile, writeFile, readDirectory },
       onDidChangeConfiguration: vi.fn(() => ({ dispose: () => undefined })),
     },
-    window: { showSaveDialog, showOpenDialog, showErrorMessage: vi.fn() },
+    window: { showSaveDialog, showOpenDialog, showErrorMessage },
   };
 });
 
-import { StlEditorProvider, isStlSetting } from '../src/stlEditor';
+import { StlEditorProvider, isStlSetting, modelSizeProblem } from '../src/stlEditor';
+import { acceptExport, prepareExport } from '../src/blendExport';
 import type * as vscode from 'vscode';
+import type * as BlendExport from '../src/blendExport';
 
 function createPanel() {
   let handler: ((msg: unknown) => unknown) | undefined;
@@ -81,11 +99,19 @@ function createPanel() {
       return { dispose: () => undefined };
     },
   };
-  const panel = { webview, onDidDispose: () => ({ dispose: () => undefined }) };
+  let onDispose: (() => void) | undefined;
+  const panel = {
+    webview,
+    onDidDispose: (cb: () => void) => {
+      onDispose = cb;
+      return { dispose: () => undefined };
+    },
+  };
   return {
     panel: panel as unknown as vscode.WebviewPanel,
     webview,
     posted,
+    dispose: () => onDispose?.(),
     send: async (msg: unknown) => {
       await handler?.(msg);
     },
@@ -97,8 +123,10 @@ async function open(file = '/models/part.stl') {
     extensionUri: { path: '/ext', fsPath: '/ext' },
   } as unknown as vscode.ExtensionContext);
   const document = provider.openCustomDocument({
+    scheme: 'file',
     path: file,
     fsPath: file,
+    toString: () => file,
   } as vscode.Uri);
   const harness = createPanel();
   await provider.resolveCustomEditor(document, harness.panel);
@@ -107,6 +135,7 @@ async function open(file = '/models/part.stl') {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  exportsRoot.path = join(mkdtempSync(join(exportsParent, 'case-')), 'markcopy-blend');
   readFile.mockResolvedValue(new Uint8Array(Buffer.from(TRIANGLE)));
   stat.mockResolvedValue({ size: TRIANGLE.length });
 });
@@ -125,6 +154,162 @@ describe('isStlSetting', () => {
     expect(isStlSetting('theme', 1)).toBe(false);
     expect(isStlSetting('video.loop', true)).toBe(false);
     expect(isStlSetting('video.ffmpegPath', 'C:/evil.exe')).toBe(false);
+  });
+});
+
+const exportsParent = mkdtempSync(join(tmpdir(), 'markcopy-stl-test-'));
+afterAll(() => rmSync(exportsParent, { recursive: true, force: true }));
+
+describe('modelSizeProblem', () => {
+  const LIMIT = 256 * 1024 * 1024;
+
+  it('says nothing at the limit', () => {
+    expect(modelSizeProblem('a.glb', LIMIT, 'GLB')).toBeUndefined();
+    expect(modelSizeProblem('a.glb', 3, 'GLB')).toBeUndefined();
+  });
+
+  it('gives the limit message above it', () => {
+    expect(modelSizeProblem('a.glb', 300 * 1024 * 1024, 'GLB')).toBe(
+      "a.glb is 300 MiB, above MarkCopy's 256 MiB limit for GLB previews.",
+    );
+  });
+});
+
+describe('an older read that finishes after a refresh', () => {
+  const uri = (path: string) => ({ toString: () => path }) as vscode.Uri;
+  const OLD = TRIANGLE.replace('vertex 1 0 0', 'vertex 2 0 0');
+  const b64 = (text: string) => Buffer.from(text).toString('base64');
+
+  it('is ignored: the page gets one load, with the newer bytes', async () => {
+    const { send, posted } = await open('/models/race.stl');
+    let releaseFirst: (bytes: Uint8Array) => void = () => undefined;
+    readFile.mockImplementationOnce(
+      () => new Promise<Uint8Array>((resolve) => (releaseFirst = resolve)),
+    );
+    const first = send({ type: 'ready' });
+    await vi.waitFor(() => expect(readFile).toHaveBeenCalledTimes(1));
+
+    readFile.mockResolvedValueOnce(new Uint8Array(Buffer.from(TRIANGLE)));
+    expect(StlEditorProvider.reload(uri('/models/race.stl'))).toBe(true);
+    await vi.waitFor(() => expect(posted.filter((m) => m.type === 'load')).toHaveLength(1));
+
+    releaseFirst(new Uint8Array(Buffer.from(OLD)));
+    await first;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const loads = posted.filter((m) => m.type === 'load');
+    expect(loads).toHaveLength(1);
+    expect(loads[0].bytes).toBe(b64(TRIANGLE));
+  });
+
+  it('posts no error when the older read is the one that fails', async () => {
+    const { send, posted } = await open('/models/race-fail.stl');
+    let failFirst: (reason: Error) => void = () => undefined;
+    readFile.mockImplementationOnce(
+      () => new Promise<Uint8Array>((_resolve, reject) => (failFirst = reject)),
+    );
+    const first = send({ type: 'ready' });
+    await vi.waitFor(() => expect(readFile).toHaveBeenCalledTimes(1));
+
+    readFile.mockResolvedValueOnce(new Uint8Array(Buffer.from(TRIANGLE)));
+    StlEditorProvider.reload(uri('/models/race-fail.stl'));
+    await vi.waitFor(() => expect(posted.filter((m) => m.type === 'load')).toHaveLength(1));
+
+    failFirst(new Error('the file was in the middle of being replaced'));
+    await first;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(posted.filter((m) => m.type === 'error')).toEqual([]);
+    expect(showErrorMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('the Compare with list', () => {
+  const siblingsOf = async (file: string): Promise<string[]> => {
+    const { send, posted } = await open(file);
+    await send({ type: 'ready' });
+    return posted.find((m) => m.type === 'load')?.siblings as string[];
+  };
+
+  it('lists a file named like a staging file in an ordinary folder', async () => {
+    readDirectory.mockResolvedValue([
+      ['.incoming-cafe.glb', 1],
+      ['.incoming-0123456789abcdef.glb', 1],
+      ['other.stl', 1],
+      ['part.stl', 1],
+    ]);
+    try {
+      const listed = await siblingsOf('/models/part.stl');
+      expect(listed).toContain('other.stl');
+      expect(listed).toContain('.incoming-cafe.glb');
+      expect(listed).toContain('.incoming-0123456789abcdef.glb');
+    } finally {
+      readDirectory.mockResolvedValue([]);
+    }
+  });
+
+  it('leaves out a file an export is still being written to, in an export folder', async () => {
+    const pending = await prepareExport(
+      join(exportsParent, 'blend-src-dir', 'cmp.blend'),
+      '0123456789abcdef01234567',
+      exportsRoot.path,
+    );
+    writeFileSync(pending.incoming, 'half');
+    writeFileSync(pending.model, 'glTF');
+    // A GLB header: the magic, version 2 and the length of a file with no chunks.
+    const header = Buffer.alloc(12);
+    header.write('glTF', 0, 'latin1');
+    header.writeUInt32LE(2, 4);
+    header.writeUInt32LE(12, 8);
+    readFile.mockResolvedValue(new Uint8Array(header));
+    stat.mockResolvedValue({ size: header.length });
+    const staged = basename(pending.incoming);
+    readDirectory.mockResolvedValue([
+      [staged, 1],
+      [basename(pending.model), 1],
+      ['.incoming-cafe.glb', 1],
+      ['mine.glb', 1],
+    ]);
+    try {
+      const listed = await siblingsOf(pending.model);
+      expect(listed).toContain('mine.glb');
+      expect(listed).not.toContain(staged);
+      expect(listed).toContain('.incoming-cafe.glb');
+    } finally {
+      readDirectory.mockResolvedValue([]);
+    }
+  });
+});
+
+describe('StlEditorProvider.reload', () => {
+  it('has the preview of that model read it again, and says so', async () => {
+    const { send, posted } = await open('/models/again.stl');
+    await send({ type: 'ready' });
+    expect(posted.filter((m) => m.type === 'load')).toHaveLength(1);
+
+    expect(StlEditorProvider.reload({ toString: () => '/models/again.stl' } as vscode.Uri)).toBe(
+      true,
+    );
+    await vi.waitFor(() => expect(posted.filter((m) => m.type === 'load')).toHaveLength(2));
+  });
+
+  it('says no for a model no preview shows', () => {
+    expect(StlEditorProvider.reload({ toString: () => '/models/nobody.stl' } as vscode.Uri)).toBe(
+      false,
+    );
+  });
+
+  it('says no and posts nothing once the preview is disposed', async () => {
+    const { send, posted, dispose } = await open('/models/gone.stl');
+    await send({ type: 'ready' });
+    dispose();
+    const before = posted.length;
+
+    expect(StlEditorProvider.reload({ toString: () => '/models/gone.stl' } as vscode.Uri)).toBe(
+      false,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(posted).toHaveLength(before);
   });
 });
 
@@ -372,6 +557,97 @@ describe('StlEditorProvider', () => {
         format: 'stl',
       });
     });
+
+    describe('a comparison read that a refresh of the model overtakes', () => {
+      /** Hold the next file read, and release it with the comparison's bytes. */
+      const holdRead = (): { release: () => void } => {
+        let release: () => void = () => undefined;
+        readFile.mockImplementationOnce(
+          () =>
+            new Promise<Uint8Array>((resolve) => {
+              release = () => resolve(new Uint8Array(Buffer.from(TRIANGLE)));
+            }),
+        );
+        return { release: () => release() };
+      };
+      const refreshFails = async (posted: { type: string }[]): Promise<void> => {
+        // Every panel left open by earlier tests reloads too, so the failure is not once-only.
+        readFile.mockRejectedValue(new Error('the file was replaced'));
+        StlEditorProvider.reload({ toString: () => '/models/part.stl' } as vscode.Uri);
+        await vi.waitFor(() => expect(posted.map((m) => m.type)).toContain('error'));
+      };
+
+      it('posts no compare after the error, for a model from the list', async () => {
+        const { send, posted } = await open();
+        await send({ type: 'ready' });
+        readFile.mockClear();
+        const held = holdRead();
+        const compare = send({ type: 'compare', name: 'other.stl' });
+        await vi.waitFor(() => expect(readFile).toHaveBeenCalledTimes(1));
+
+        await refreshFails(posted);
+        held.release();
+        await compare;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        expect(posted.some((m) => m.type === 'compare')).toBe(false);
+        expect(posted.at(-1)?.type).toBe('error');
+      });
+
+      it('posts no compare after the error, for a file picked with Browse', async () => {
+        const { send, posted } = await open();
+        await send({ type: 'ready' });
+        readFile.mockClear();
+        const held = holdRead();
+        showOpenDialog.mockResolvedValueOnce([
+          { path: '/elsewhere/old.stl', fsPath: '/elsewhere/old.stl' },
+        ]);
+        const compare = send({ type: 'compareBrowse' });
+        await vi.waitFor(() => expect(readFile).toHaveBeenCalledTimes(1));
+
+        await refreshFails(posted);
+        held.release();
+        await compare;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        expect(posted.some((m) => m.type === 'compare')).toBe(false);
+        expect(posted.at(-1)?.type).toBe('error');
+      });
+
+      /** Hold the Browse dialog, refresh the model, then pick `path` in the dialog. */
+      const pickAfterRefresh = async (path: string): Promise<{ posted: { type: string }[] }> => {
+        const { send, posted } = await open();
+        await send({ type: 'ready' });
+        let pick: (value: unknown) => void = () => undefined;
+        showOpenDialog.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              pick = resolve;
+            }),
+        );
+        const compare = send({ type: 'compareBrowse' });
+        await vi.waitFor(() => expect(showOpenDialog).toHaveBeenCalled());
+        await refreshFails(posted);
+        readFile.mockClear();
+        const before = posted.length;
+        pick([{ path, fsPath: path }]);
+        await compare;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return { posted: posted.slice(before) };
+      };
+
+      it('reads nothing for an STL picked after a refresh overtook the dialog', async () => {
+        const { posted } = await pickAfterRefresh('/elsewhere/old.stl');
+        expect(readFile).not.toHaveBeenCalled();
+        expect(posted).toEqual([]);
+      });
+
+      it('posts no G-code toast for a file picked after a refresh overtook the dialog', async () => {
+        const { posted } = await pickAfterRefresh('/elsewhere/old.gcode');
+        expect(readFile).not.toHaveBeenCalled();
+        expect(posted.some((m) => m.type === 'toast')).toBe(false);
+      });
+    });
   });
 
   it('names the file in the error when it cannot be read', async () => {
@@ -399,6 +675,21 @@ describe('StlEditorProvider', () => {
     expect(showSaveDialog.mock.calls[0][0].defaultUri.path).toContain('part.png');
     expect(writeFile).toHaveBeenCalledTimes(1);
     expect(posted).toContainEqual({ type: 'toast', message: 'Frame saved' });
+  });
+
+  it('offers a place beside the .blend for a model exported from one, from the record on disk', async () => {
+    showSaveDialog.mockResolvedValue(undefined);
+    const blend = join(exportsParent, 'blend-src-dir', 'part.blend');
+    const pending = await prepareExport(blend, '0123456789abcdef01234567', exportsRoot.path);
+    writeFileSync(pending.incoming, 'glTF');
+    await acceptExport(pending, exportsRoot.path);
+
+    const { send } = await open(pending.model);
+    await send({ type: 'saveFrame', name: 'part.png', data: 'iVBORw0K' });
+
+    const offered = String(showSaveDialog.mock.calls[0][0].defaultUri.path);
+    expect(offered).toContain('blend-src-dir');
+    expect(offered).not.toContain(dirname(pending.model));
   });
 
   it('writes nothing when the save dialog is cancelled', async () => {

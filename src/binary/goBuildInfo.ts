@@ -29,11 +29,12 @@ const ALIGN = 16;
 const MAX_VERSION_BYTES = 64;
 const MAX_MODINFO_BYTES = 256 * 1024;
 const MAX_LINES = 2000;
-const MAX_DEPS = 500;
 const MAX_SETTINGS = 64;
 const MAX_FIELD_CHARS = 512;
 const SENTINEL = 16;
 
+/** The most dependencies the reader keeps; the rest are only counted (`depTotal`). */
+export const GO_MAX_DEPS = 500;
 /** The most module rows a page draws. */
 export const GO_MODULE_ROWS = 200;
 
@@ -273,7 +274,7 @@ export function parseModinfo(input: Uint8Array | string): ParsedModinfo {
         break;
       case 'dep': {
         out.depTotal++;
-        if (out.deps.length < MAX_DEPS) {
+        if (out.deps.length < GO_MAX_DEPS) {
           last = { path: field(parts[1] ?? ''), version: field(parts[2] ?? '') };
           out.deps.push(last);
         } else {

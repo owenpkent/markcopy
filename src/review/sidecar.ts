@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { isMap, isScalar, isSeq, parseDocument, type Pair, type YAMLMap, type YAMLSeq } from 'yaml';
 import type { ImageNote, ImageRegion } from './imageProtocol';
 import type { FpsSource, ReviewNote } from './protocol';
-import type { ReviewFile, ReviewMedia } from './schema';
+import type { TextNote } from './textProtocol';
+import type { ReviewFile, ReviewLines, ReviewMedia, ReviewQuote } from './schema';
 
 export type { ReviewMedia };
 import { isNumber, isObject, isPair, isRegion, isString } from './validate';
@@ -19,8 +20,9 @@ export function reviewStem(videoName: string): string {
 
 /**
  * The part of the file name the sidecar is named after: the stem for a video, the
- * whole name for an image or audio file (`photo.png` gives `photo.png.review.yaml`,
- * `song.mp3` gives `song.mp3.review.yaml`), as the kit's `review_path` does.
+ * whole name for an image, audio or text file (`photo.png` gives `photo.png.review.yaml`,
+ * `song.mp3` gives `song.mp3.review.yaml`, `notes.md` gives `notes.md.review.yaml`), as
+ * the kit's `review_path` does.
  */
 const nameBase = (name: string, media: ReviewMedia): string =>
   media === 'video' ? reviewStem(name) : name;
@@ -50,18 +52,20 @@ export interface SidecarLoad {
   media?: ReviewMedia;
 }
 
-/** A loaded note: a video's or an image's. */
-export type SidecarNote = ReviewNote | ImageNote;
+/** A loaded note: a video's, an image's or a Markdown document's. */
+export type SidecarNote = ReviewNote | ImageNote | TextNote;
 
 // Read as YAML 1.1 because PyYAML does: `yes`, `on` and `1:30` mean what Marker sees.
 const YAML_OPTS = { version: '1.1' } as const;
 
 const KINDS = ['note', 'keep', 'reject'];
-const MEDIA = ['video', 'image', 'audio'];
+const MEDIA = ['video', 'image', 'audio', 'text'];
 
 /** `media` as the file says it; a missing or unknown value reads as video. */
 function mediaOf(data: Record<string, unknown>): ReviewMedia {
-  return data.media === 'image' || data.media === 'audio' ? data.media : 'video';
+  return data.media === 'image' || data.media === 'audio' || data.media === 'text'
+    ? data.media
+    : 'video';
 }
 const STATUSES = ['none', 'needs_review', 'in_progress', 'approved', 'rejected'];
 const TOOLS = ['arrow', 'line', 'box', 'free'];
@@ -69,6 +73,36 @@ const TOOLS = ['arrow', 'line', 'box', 'free'];
 /** A key the schema does not list: it sets additionalProperties false everywhere. */
 function unknownKey(obj: Record<string, unknown>, allowed: string[]): string | undefined {
   return Object.keys(obj).find((k) => !allowed.includes(k));
+}
+
+/** The kit's `_clean_quote`: exact, then optional prefix and suffix, all strings, exact not empty. */
+function quoteError(quote: unknown, at: string): string | null {
+  if (!isObject(quote) || unknownKey(quote, ['exact', 'prefix', 'suffix'])) {
+    return `${at}.quote must be an object with exact, and optionally prefix and suffix`;
+  }
+  for (const key of ['exact', 'prefix', 'suffix']) {
+    if (key in quote && !isString(quote[key])) {
+      return `${at}.quote.${key} must be a string`;
+    }
+  }
+  if (!isString(quote.exact) || quote.exact === '') {
+    return `${at}.quote needs a non-empty exact`;
+  }
+  return null;
+}
+
+/** The kit's `_clean_lines` plus the schema: two whole numbers, 1 or more, the last not before the first. */
+function linesError(lines: unknown, at: string): string | null {
+  const ok =
+    Array.isArray(lines) &&
+    lines.length === 2 &&
+    lines.every((v) => isNumber(v) && Number.isInteger(v) && v >= 1);
+  if (!ok) {
+    return `${at}.lines must be two whole numbers, first and last, from 1`;
+  }
+  return (lines as number[])[1] < (lines as number[])[0]
+    ? `${at}.lines last must be at least first`
+    : null;
 }
 
 function noteError(note: unknown, index: number, media: ReviewMedia): string | null {
@@ -87,6 +121,8 @@ function noteError(note: unknown, index: number, media: ReviewMedia): string | n
     'author',
     'point',
     'region',
+    'quote',
+    'lines',
     'done',
     'applied_op',
     'checkpoint',
@@ -98,9 +134,12 @@ function noteError(note: unknown, index: number, media: ReviewMedia): string | n
   }
   const image = media === 'image';
   const audio = media === 'audio';
+  const text = media === 'text';
   for (const key of image
     ? ['id', 'target', 'kind', 'done', 'created']
-    : ['id', 'target', 'at', 'kind', 'done', 'created']) {
+    : text
+      ? ['id', 'target', 'quote', 'kind', 'done', 'created']
+      : ['id', 'target', 'at', 'kind', 'done', 'created']) {
     if (!(key in note)) {
       return `${at} is missing "${key}"`;
     }
@@ -111,14 +150,15 @@ function noteError(note: unknown, index: number, media: ReviewMedia): string | n
   if (note.target !== 'source' && note.target !== 'render') {
     return `${at}.target must be source or render`;
   }
-  if (image) {
-    // A still has no time, and nothing to render.
+  if (image || text) {
+    // A still or a document has no time, and nothing to render.
+    const noun = image ? 'an image' : 'a text';
     if (note.target !== 'source') {
-      return `${at}.target must be source in an image review`;
+      return `${at}.target must be source in ${noun} review`;
     }
     for (const key of ['at', 'out']) {
       if (key in note) {
-        return `${at} has "${key}", which an image review does not use`;
+        return `${at} has "${key}", which ${noun} review does not use`;
       }
     }
   } else {
@@ -157,14 +197,27 @@ function noteError(note: unknown, index: number, media: ReviewMedia): string | n
       return `${at}.${key} must be a string or null`;
     }
   }
-  if (audio) {
+  if (audio || text) {
+    const noun = audio ? 'an audio' : 'a text';
     for (const key of ['point', 'region']) {
       if (key in note) {
-        return `${at} has "${key}", which an audio review does not use`;
+        return `${at} has "${key}", which ${noun} review does not use`;
       }
     }
     if (Array.isArray(note.drawing) && note.drawing.length > 0) {
-      return `${at} has a drawing, which an audio review does not use`;
+      return `${at} has a drawing, which ${noun} review does not use`;
+    }
+  }
+  if (!text) {
+    for (const key of ['quote', 'lines']) {
+      if (key in note) {
+        return `${at} has "${key}", which only a text review uses`;
+      }
+    }
+  } else {
+    const bad = quoteError(note.quote, at) ?? ('lines' in note ? linesError(note.lines, at) : null);
+    if (bad) {
+      return bad;
     }
   }
   if ('point' in note && !isPair(note.point)) {
@@ -218,10 +271,10 @@ export function reviewFileError(data: unknown): string | null {
     return `Unknown field "${extra}"`;
   }
   if ('media' in data && !MEDIA.includes(data.media as string)) {
-    return '"media" must be video, image or audio';
+    return '"media" must be video, image, audio or text';
   }
   const media = mediaOf(data);
-  // An image or an audio file has no frame rate, so only a video must name one.
+  // An image, an audio file or a document has no frame rate, so only a video must name one.
   for (const key of media === 'video' ? ['version', 'source', 'fps'] : ['version', 'source']) {
     if (!(key in data)) {
       return `Missing "${key}"`;
@@ -325,6 +378,33 @@ function toImageNote(n: Record<string, unknown>): ImageNote {
   return note;
 }
 
+/** A text note as the page shows it: its quote, and the source lines when it has them. */
+function toTextNote(n: Record<string, unknown>): TextNote {
+  const q = (isObject(n.quote) ? n.quote : {}) as Record<string, unknown>;
+  const quote: TextNote['quote'] = { exact: isString(q.exact) ? q.exact : '' };
+  if (isString(q.prefix)) {
+    quote.prefix = q.prefix;
+  }
+  if (isString(q.suffix)) {
+    quote.suffix = q.suffix;
+  }
+  const note: TextNote = {
+    id: n.id as string,
+    text: isString(n.text) ? n.text : '',
+    kind: isString(n.kind) ? n.kind : 'note',
+    done: n.done === true,
+    created: isString(n.created) ? n.created : '',
+    quote,
+  };
+  if (isString(n.author)) {
+    note.author = n.author;
+  }
+  if (Array.isArray(n.lines) && linesError(n.lines, '') === null) {
+    note.lines = [...(n.lines as ReviewLines)] as ReviewLines;
+  }
+  return note;
+}
+
 /** The notes of a document that parsed but failed validation, as far as they make sense. */
 function lenientNotes(data: unknown, media: ReviewMedia): SidecarNote[] {
   if (!isObject(data) || !Array.isArray(data.notes)) {
@@ -334,6 +414,11 @@ function lenientNotes(data: unknown, media: ReviewMedia): SidecarNote[] {
     return data.notes
       .filter((n) => isObject(n) && isString(n.id))
       .map((n) => toImageNote(n as Record<string, unknown>));
+  }
+  if (media === 'text') {
+    return data.notes
+      .filter((n) => isObject(n) && isString(n.id) && isObject(n.quote) && isString(n.quote.exact))
+      .map((n) => toTextNote(n as Record<string, unknown>));
   }
   return data.notes
     .filter((n) => isObject(n) && isString(n.id) && isNumber(n.at) && n.at >= 0)
@@ -363,7 +448,7 @@ export function loadSidecar(text: string): SidecarLoad {
     return { notes: lenientNotes(data, media ?? 'video'), readOnly: error, fps, media };
   }
   const file = data as ReviewFile;
-  const toNote = media === 'image' ? toImageNote : toReviewNote;
+  const toNote = media === 'image' ? toImageNote : media === 'text' ? toTextNote : toReviewNote;
   return {
     file,
     notes: (file.notes ?? []).map((n) => toNote(n as unknown as Record<string, unknown>)),
@@ -464,13 +549,15 @@ function needsEscape(ch: string): boolean {
  * resolve back to a string, which PyYAML decides with its implicit resolvers and
  * this decides by reading it as YAML 1.1. The two differ on `y`, `n` and `1e3`
  * (PyYAML leaves them plain, this quotes them, and both read the quoted form as a
- * string) and on `=` and `<<`, which PyYAML quotes as reserved.
+ * string) and on `=` and `<<`, which PyYAML quotes as reserved. `flow` is a value
+ * inside `{...}` or `[...]`, where `,?[]{}` and any `:` also rule plain out (`allow_flow_plain`).
  */
-function stringStyle(s: string): 'plain' | 'single' | 'double' {
+function stringStyle(s: string, flow = false): 'plain' | 'single' | 'double' {
   const chars = Array.from(s);
   const white = (ch: string | undefined) =>
     ch === undefined || (' \t\r\n\x85' + LS + PS).includes(ch);
   let blockIndicators = s.startsWith('---') || s.startsWith('...');
+  let flowIndicators = blockIndicators;
   let lineBreaks = false;
   let special = false;
   let leading = false;
@@ -483,17 +570,26 @@ function stringStyle(s: string): 'plain' | 'single' | 'double' {
     const next = chars[i + 1];
     if (i === 0) {
       if ('#,[]{}&*!|>\'"%@`'.includes(ch) || (ch === '-' && white(next))) {
-        blockIndicators = true;
+        blockIndicators = flowIndicators = true;
       }
-      if ('?:'.includes(ch) && white(next)) {
-        blockIndicators = true;
+      if ('?:'.includes(ch)) {
+        flowIndicators = true;
+        if (white(next)) {
+          blockIndicators = true;
+        }
       }
     } else {
-      if (ch === ':' && white(next)) {
-        blockIndicators = true;
+      if (',?[]{}'.includes(ch)) {
+        flowIndicators = true;
+      }
+      if (ch === ':') {
+        flowIndicators = true;
+        if (white(next)) {
+          blockIndicators = true;
+        }
       }
       if (ch === '#' && white(chars[i - 1])) {
-        blockIndicators = true;
+        blockIndicators = flowIndicators = true;
       }
     }
     if (BREAKS.includes(ch)) {
@@ -516,7 +612,7 @@ function stringStyle(s: string): 'plain' | 'single' | 'double' {
       prevSpace = prevBreak = false;
     }
   });
-  let plain = !(leading || trailing || lineBreaks || blockIndicators);
+  let plain = !(leading || trailing || lineBreaks || (flow ? flowIndicators : blockIndicators));
   let single = true;
   if (breakSpace) {
     plain = single = false;
@@ -566,7 +662,7 @@ function escapeInQuotes(ch: string): boolean {
  * `indent` the column continuation lines start at. The result starts with the
  * space after the colon.
  */
-export function pyString(value: string, prefix: number, indent: number): string {
+export function pyString(value: string, prefix: number, indent: number, flow = false): string {
   const chars = Array.from(value);
   const n = chars.length;
   let out = ' ';
@@ -586,7 +682,7 @@ export function pyString(value: string, prefix: number, indent: number): string 
     out += ' '.repeat(Math.max(0, indent - col));
     col = Math.max(col, indent);
   };
-  const style = stringStyle(value);
+  const style = stringStyle(value, flow);
 
   if (style === 'plain') {
     let spaces = false;
@@ -695,6 +791,48 @@ export interface NewNote {
   point?: readonly [number, number];
   /** An area as the page sent it, `[x, y, w, h]`; written as `cleanRegion` leaves it. */
   region?: readonly [number, number, number, number];
+  /** A text note's anchor, written as the kit's `_clean_quote` leaves it. */
+  quote?: ReviewQuote;
+  /** A text note's source lines, `[first, last]`, 1-based inclusive. */
+  lines?: readonly [number, number];
+}
+
+/** Where a flow mapping's continuation lines start inside a note (PyYAML's indent there). */
+const FLOW_INDENT = 6;
+
+/**
+ * `quote: {exact: ..., prefix: ..., suffix: ...}` as PyYAML writes a flow mapping:
+ * keys in the kit's order, a line break before a key once the column is past 80,
+ * and each value styled for a flow context. Returns what follows `quote:`.
+ */
+export function pyQuote(quote: ReviewQuote): string {
+  let out = ' {';
+  let col = '  quote: {'.length;
+  let first = true;
+  for (const key of ['exact', 'prefix', 'suffix'] as const) {
+    const value = quote[key];
+    if (value === undefined) {
+      continue;
+    }
+    let lead = first ? '' : ' ';
+    if (!first) {
+      out += ',';
+      col++;
+    }
+    if (col > WIDTH) {
+      out += `\n${' '.repeat(FLOW_INDENT)}`;
+      col = FLOW_INDENT;
+      lead = '';
+    }
+    first = false;
+    out += `${lead}${key}:`;
+    col += lead.length + key.length + 1;
+    const written = pyString(value, col, FLOW_INDENT, true);
+    out += written;
+    const nl = written.lastIndexOf('\n');
+    col = nl < 0 ? col + Array.from(written).length : Array.from(written.slice(nl + 1)).length;
+  }
+  return `${out}}`;
 }
 
 /**
@@ -741,7 +879,14 @@ export function noteYaml(note: NewNote, media: ReviewMedia = 'video'): string {
   const lines = [
     `- id: ${note.id}`,
     '  target: source',
-    ...(media === 'image' ? [] : [`  at: ${pyFloat(note.at ?? 0)}`]),
+    ...(media === 'text'
+      ? [
+          `  quote:${pyQuote(note.quote ?? { exact: '' })}`,
+          ...(note.lines ? [`  lines: [${note.lines[0]}, ${note.lines[1]}]`] : []),
+        ]
+      : media === 'image'
+        ? []
+        : [`  at: ${pyFloat(note.at ?? 0)}`]),
     '  kind: note',
     `  text:${pyString(note.text, '  text:'.length, 4)}`,
     '  done: false',
@@ -782,11 +927,20 @@ export function newSidecarText(source: string, fps: number, id: string): string 
 
 /** What `Review.new(..., media="image")` followed by `save` writes: no `fps`, `media` after `source`. */
 export function newImageSidecarText(source: string, id: string): string {
+  return newMediaSidecarText(source, id, 'image');
+}
+
+/** The one writer of the no-`fps` initial file: `media` is emitted directly, never substituted into text. */
+function newMediaSidecarText(
+  source: string,
+  id: string,
+  media: 'image' | 'audio' | 'text',
+): string {
   return [
     'version: 1',
     `id:${pyString(id, 'id:'.length, 2)}`,
     `source:${pyString(source, 'source:'.length, 2)}`,
-    'media: image',
+    `media: ${media}`,
     'next_note_id: 1',
     'asset:',
     '  rating: 0',
@@ -800,7 +954,12 @@ export function newImageSidecarText(source: string, id: string): string {
 
 /** What `Review.new(..., media="audio")` followed by `save` writes: no `fps`, `media` after `source`. */
 export function newAudioSidecarText(source: string, id: string): string {
-  return newImageSidecarText(source, id).replace('media: image', 'media: audio');
+  return newMediaSidecarText(source, id, 'audio');
+}
+
+/** What `Review.new(..., media="text")` followed by `save` writes: no `fps`, `media` after `source`. */
+export function newTextSidecarText(source: string, id: string): string {
+  return newMediaSidecarText(source, id, 'text');
 }
 
 /** Twelve lowercase hex characters, as `uuid.uuid4().hex[:12]`. */
@@ -827,6 +986,13 @@ const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
 const withEol = (s: string, eol: string) => (eol === '\n' ? s : s.replace(/\n/g, eol));
 
 /** The start of the line holding `pos`. */
+/** The offset of the line end (before `\r` and `\n`) of the line holding `pos`. */
+function lineEndOf(text: string, pos: number): number {
+  const nl = text.indexOf('\n', pos);
+  const end = nl < 0 ? text.length : nl;
+  return end > pos && text[end - 1] === '\r' ? end - 1 : end;
+}
+
 const lineStart = (text: string, pos: number) =>
   pos <= 0 ? 0 : text.lastIndexOf('\n', pos - 1) + 1;
 
@@ -991,4 +1157,83 @@ export function removeNoteText(
 /** Put a removed note back at its old index (clamped), under its old id. */
 export function restoreNoteText(text: string, removed: RemovedNote): string {
   return insertNote(text, removed.raw, removed.index, false);
+}
+
+/** What an update may change on a note: its text and whether it is done. */
+export interface NoteUpdate {
+  text?: string;
+  done?: boolean;
+}
+
+/**
+ * `Review.update_note(id, text=..., done=...)` on the sidecar's text: only the value of
+ * each field changes, every other byte stays. A value is written as PyYAML would write
+ * it. A field the note lacks is added after its last line. Null when no note has the id.
+ */
+export function updateNoteText(text: string, id: string, update: NoteUpdate): string | null {
+  const { seq } = locate(text);
+  if (!seq) {
+    return null;
+  }
+  const item = noteMaps(seq).find((m) => m.get('id') === id);
+  if (!item) {
+    return null;
+  }
+  if (item.flow) {
+    throw new EditError(UNSUPPORTED);
+  }
+  const eol = eolOf(text);
+  const keyCol = rangeOf(item)[0] - lineStart(text, rangeOf(item)[0]);
+  const fields: [string, string][] = [];
+  if (update.text !== undefined) {
+    fields.push(['text', pyString(update.text, keyCol + 'text:'.length, keyCol + 2)]);
+  }
+  if (update.done !== undefined) {
+    fields.push(['done', ` ${update.done ? 'true' : 'false'}`]);
+  }
+  // Edits later in the file first, so the offsets of the earlier ones hold.
+  const edits: { from: number; to: number; value: string }[] = [];
+  let appended = '';
+  for (const [key, value] of fields) {
+    const pair = item.items.find((p) => isScalar(p.key) && p.key.value === key);
+    if (!pair) {
+      appended += `${' '.repeat(keyCol)}${key}:${withEol(value, eol)}${eol}`;
+      continue;
+    }
+    const from = colonEnd(text, pair);
+    const range = (pair.value as { range?: Range | null } | null)?.range;
+    let to = range ? range[1] : from;
+    while (to > from && (text[to - 1] === '\n' || text[to - 1] === '\r')) {
+      to--;
+    }
+    let kept = '';
+    if (range) {
+      // A comment on the line of a block scalar's header (`text: |- # why`) belongs to the
+      // value being replaced; it moves to the end of the new value rather than vanish.
+      const header = text.slice(range[0], lineEndOf(text, range[0]));
+      const type = (pair.value as { type?: string }).type;
+      const comment =
+        /^[|>]/.test(header) && type?.startsWith('BLOCK_') ? /\s(#.*)$/.exec(header) : null;
+      if (comment) {
+        kept = ` ${comment[1].replace(/\s+$/, '')}`;
+      }
+      // A comment between the key and a value on the next line cannot be carried over.
+      if (text.slice(from, range[0]).includes('#')) {
+        throw new EditError(
+          'That note has a comment MarkCopy cannot keep when it changes the text',
+        );
+      }
+    }
+    edits.push({ from, to: Math.max(from, to), value: withEol(value, eol) + kept });
+  }
+  let out = text;
+  if (appended) {
+    const pos = lineAfter(text, rangeOf(item));
+    const gap = pos === text.length && !text.endsWith('\n') ? eol : '';
+    edits.push({ from: pos, to: pos, value: gap + appended });
+  }
+  for (const e of edits.sort((a, b) => b.from - a.from)) {
+    out = out.slice(0, e.from) + e.value + out.slice(e.to);
+  }
+  return out;
 }

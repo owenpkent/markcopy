@@ -183,6 +183,10 @@ export function readSheet(xml: string, ctx: SheetContext): Sheet {
           rowHidden = boolAttr(attrs, 'hidden');
           // `r` is optional; without it the row is one past the last seen.
           rowIndex = intAttr(attrs, 'r') ?? rowIndex + 1;
+          // Implicit cell positions count from the start of their own row. Left
+          // alone, the cursor would carry over and a second row of cells with
+          // no `r` would start one past where the first row ended.
+          col = -1;
           break;
         }
         case 'c': {

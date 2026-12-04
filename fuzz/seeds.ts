@@ -9,9 +9,11 @@
 //   fuzz/corpus/cpio/, dex/, go-buildinfo/, signer/, ooxml-encrypted/
 //                                          one byte choosing the stage, then the input,
 //                                          as each of those targets reads it
+//   fuzz/corpus/blend/<name>.blend         a Blender file, as the blend target reads it
 //   fuzz/corpus/file-source/               every seed above, as the file-source
 //                                          target reads it: a pkg seed as it is,
-//                                          a PE image after a 0xff byte
+//                                          a PE image after a 0xff byte,
+//                                          a Blender file after a 0xe0 byte
 //
 // Everything here is deterministic, so a rerun writes identical bytes.
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -67,6 +69,17 @@ import { buildCertificate, buildProduct, buildXar, packageInfoXml } from '../tes
 import { buildZip, type FixtureEntry } from '../tests/pkg/zipFixture';
 import { buildAxml, type AxmlAttr, type AxmlElement } from '../tests/pkg/axmlFixture';
 import { buildApk } from '../tests/pkg/alpineFixture';
+import {
+  buildBlend,
+  filler,
+  gzipBlend,
+  NEW_NAMES,
+  OLD_NAMES,
+  zstdBlend,
+  type BlendLayout,
+  type BlendSpec,
+  type BlockSpec,
+} from '../tests/blend/fixture';
 import * as fx from '../tests/pkg/encryptionFixture';
 import {
   buildDmg,
@@ -714,6 +727,9 @@ polyglot(
 );
 polyglot('zip-then-pe', 1, NAME_AT('fuzz.jar'), cat(aZip(), buildPe()));
 polyglot('pe-then-zip', 1, NAME_AT('fuzz.exe'), cat(buildPe(), aZip()));
+// The same file for pe and file-source: file-source compares the appended zip's reading under short
+// reads, which it skipped until a fuzzed input with an appended zip failed it on 2026-12-02 (#350).
+emit(peDir, 'appended-zip.exe', cat(buildPe(), aZip()));
 polyglot('deb-then-pdf', 1, NAME_AT('fuzz.pdf'), cat(buildDeb({ dataSize: 64 }), aPdf()));
 polyglot('zip-with-pdf-comment', 1, NAME_AT('fuzz.pdf'), aZip(aPdf(), 'startxref 0 %%EOF'));
 polyglot(
@@ -815,6 +831,12 @@ pkgNth(
 // LUKS: version 1 slots, and version 2 with its JSON area
 pkgNth('luks', 0, 'luks1-slots', fx.luks1({ slots: [200000, undefined, 150000] }));
 pkgNth('luks', 0, 'luks1-no-key-size', fx.luks1({ keyBytes: 0 }));
+pkgNth(
+  'luks',
+  0,
+  'luks1-hash-spec-split-marker',
+  fx.luks1({ hash: 'q6urq6urq6' + String.fromCharCode(0x0c) + 'urq6urq6ur' }),
+);
 const luksJson = {
   keyslots: {
     '0': {
@@ -939,6 +961,16 @@ const ageStanzas = [
   '-> plugin-fido2 x',
 ];
 pkgNth('age', 0, 'stanzas', text(fx.ageFile(ageStanzas)));
+// Marker text split by a control byte, which the reader drops, so the page shows the whole marker
+// although the file never holds it. The secrets check took it for key material until #347. The
+// payload is marker bytes, as encrypted data would be, so the check runs at all.
+const SPLIT_MARKER = 'q6urq6urq6' + String.fromCharCode(1) + 'urq6urq6ur';
+pkgNth(
+  'age',
+  0,
+  'stanza-type-split-marker',
+  cat(text(fx.ageFile([`-> ${SPLIT_MARKER} x`])), Uint8Array.from(fx.secret(16))),
+);
 pkgNth(
   'age',
   0,
@@ -1568,6 +1600,14 @@ only('dex', 'header-only', 0, buildDex({ size: 0x70 }));
 // go-buildinfo target: stage 0 module text, 1 the section as it is, 2 the section with the magic written over its start.
 const BASE_GO = 0x400000;
 only('go-buildinfo', 'modinfo-lines', 0, cat(ascii(SAMPLE_LINES.map((l) => `${l}\n`).join(''))));
+// More dependencies than the 200 rows a page draws: the reader keeps up to 500, and the check held
+// it to the page's 200 until a fuzzed input with 202 failed it on 2026-12-02 (#349).
+only(
+  'go-buildinfo',
+  'modinfo-past-page-rows',
+  0,
+  ascii(Array.from({ length: 250 }, (_, i) => `dep\tm${i}\tv1\n`).join('')),
+);
 only(
   'go-buildinfo',
   'modinfo-quoted',
@@ -1823,6 +1863,131 @@ only('pdf-encryption', 'handler-name-nul', 1, ascii('<< /Filter /Standar#00V /V 
 only('pdf-encryption', 'xref-stream', 2, ascii(encryptDicts['aes-256']));
 only('pdf-encryption', 'inline-dictionary', 3, ascii(encryptDicts['aes-128']));
 only('pdf-encryption', 'file-xref-stream', 0, ascii(pdfWith(2, encryptDicts['aes-128'])));
+// ---- Blender files ----------------------------------------------------------
+//
+//   fuzz/corpus/blend/<name>.blend   a file as the blend target reads it
+//   fuzz/corpus/file-source/blend-<name>.blend
+//                                    the same after a 0xe0 byte, which the
+//                                    file-source target reads as a Blender file
+const blendDir = join(out, 'blend');
+mkdirSync(blendDir, { recursive: true });
+
+function blend(name: string, bytes: Uint8Array): void {
+  const seed = (dir: string, prefix: Uint8Array, file: string): boolean => {
+    const all = Buffer.concat([prefix, bytes]);
+    if (all.length > MAX_BYTES) {
+      skipped.push(`${file} (${all.length} bytes)`);
+      return false;
+    }
+    writeFileSync(join(dir, file), all);
+    return true;
+  };
+  if (seed(blendDir, Buffer.alloc(0), `${name}.blend`)) {
+    seed(fileSourceDir, Buffer.of(0xe0), `blend-${name}.blend`);
+    console.log(`${name}.blend\t${bytes.length}`);
+  }
+}
+
+const blendScenes = [{ name: 'Scene', start: 1, end: 250 }];
+const blendMesh = { code: 'ME', name: 'Cube', vertices: 8, edges: 12, faces: 6 };
+const blendObjects = (): BlockSpec[] => [
+  { code: 'OB', name: 'Cube' },
+  blendMesh,
+  { code: 'MA', name: 'Material' },
+  filler(64),
+];
+const blendFull = (layout: BlendLayout): BlendSpec => ({
+  layout,
+  scenes: blendScenes,
+  global: {
+    subversion: 3,
+    buildHash: 'a1b2c3d4e5f6',
+    buildTimestamp: 1700000000n,
+    savedPath: '//cube.blend',
+  },
+  blocks: blendObjects(),
+});
+
+blend('legacy64', buildBlend(blendFull('legacy64')));
+blend('legacy32', buildBlend(blendFull('legacy32')));
+blend('large', buildBlend(blendFull('large')));
+blend('minimal', buildBlend());
+blend('thumbnail', buildBlend({ ...blendFull('legacy64'), thumbnail: { width: 8, height: 8 } }));
+blend('large-thumbnail', buildBlend({ ...blendFull('large'), thumbnail: { width: 4, height: 6 } }));
+blend(
+  'libraries',
+  buildBlend({
+    layout: 'large',
+    global: { savedPath: '//scene.blend' },
+    blocks: [
+      { code: 'LI', name: 'props', path: '//lib/props.blend', linked: 3 },
+      { code: 'LI', name: 'rig', path: '//../rig.blend', linked: 2 },
+      { code: 'IM', name: 'Wood', path: '//tex/wood.png' },
+      { code: 'OB', name: 'Chair' },
+    ],
+  }),
+);
+blend(
+  'old-names',
+  buildBlend({
+    layout: 'legacy64',
+    names: OLD_NAMES,
+    scenes: blendScenes,
+    global: { savedPath: 'C:\\blend\\old.blend' },
+    blocks: [
+      { code: 'LI', name: 'lib', path: '//old/lib.blend', linked: 1 },
+      { code: 'IM', name: 'Tex', path: '//old.png' },
+      blendMesh,
+    ],
+  }),
+);
+blend(
+  'old-names-32',
+  buildBlend({
+    layout: 'legacy32',
+    names: OLD_NAMES,
+    blocks: [{ code: 'LI', name: 'lib', path: '//lib.blend' }, blendMesh],
+  }),
+);
+blend(
+  'new-names',
+  buildBlend({
+    layout: 'legacy64',
+    names: NEW_NAMES,
+    blocks: [blendMesh, { code: 'LI', name: 'l', path: '//l.blend' }],
+  }),
+);
+blend(
+  'image-pointer-path',
+  buildBlend({
+    layout: 'legacy64',
+    names: { imagePath: 'pointer' },
+    blocks: [{ code: 'IM', name: 'Img' }],
+  }),
+);
+blend('no-dna', buildBlend({ ...blendFull('legacy64'), dna: false }));
+blend('no-endb', buildBlend({ ...blendFull('large'), end: false }));
+const blendWhole = buildBlend(blendFull('legacy64'));
+blend('truncated', blendWhole.slice(0, Math.floor(blendWhole.length / 2)));
+blend('truncated-in-header', blendWhole.slice(0, 40));
+blend(
+  'declared-too-long',
+  buildBlend({ layout: 'large', blocks: [{ ...blendMesh, declaredLength: 0x7fffff00 }] }),
+);
+blend('gzip', gzipBlend(buildBlend(blendFull('legacy64'))));
+blend('gzip-32', gzipBlend(buildBlend(blendFull('legacy32'))));
+blend('zstd', zstdBlend(buildBlend(blendFull('large'))));
+blend(
+  'zstd-frames',
+  zstdBlend(buildBlend(blendFull('large')), { frameSize: 256, seekTable: true }),
+);
+blend('zstd-frames-no-table', zstdBlend(buildBlend(blendFull('legacy64')), { frameSize: 300 }));
+blend(
+  'not-blend-prefix',
+  Buffer.from('BLENDER-v405 this is not a blend file, only text after a header\n'),
+);
+blend('not-blend-short', Buffer.from('BLENDER'));
+
 if (skipped.length > 0) {
   console.log(`SKIPPED (over ${MAX_BYTES} bytes): ${skipped.join(', ')}`);
 }

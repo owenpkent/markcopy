@@ -9,6 +9,7 @@ regenerates; run it by hand when the kit's format changes and commit the result.
     python generate.py          # every fixture
     python generate.py image    # only image/ (Image Notes, needs the kit's feat/image-region)
     python generate.py audio    # only audio/ (Audio Notes, needs the kit's feat/audio-media)
+    python generate.py text     # only text/ (Markdown comments, needs the kit's feat/text-review)
 
 Ids and timestamps are fixed below so a rerun gives identical files.
 
@@ -24,6 +25,10 @@ file name: photo.png.review.yaml) and a video review whose notes carry a region.
 The audio/ folder holds the same for Audio Notes (media: audio, no fps, wall-clock
 `at`/`out`, markdown times as HH:MM:SS.mmm, named after the full file name:
 song.mp3.review.yaml), with add and remove edit pairs and edit/cases.json.
+
+The text/ folder holds the same for Markdown comments (media: text, no fps and no
+time, a `quote` and an optional `lines` on every note, named after the full file
+name: notes.md.review.yaml), with add and remove edit pairs and edit/cases.json.
 
 The kit is not pip-installed; point PYTHONPATH at its checkout:
     PYTHONPATH=/path/to/okstudio-video-kit python generate.py audio
@@ -156,6 +161,9 @@ def edits() -> None:
             note["created"] = CREATED
         elif op == "done":
             rev.update_note(args["id"], done=args["done"])
+        elif op == "update":
+            fields = {k: v for k, v in args.items() if k != "id"}
+            rev.update_note(args["id"], **fields)
         else:
             assert rev.remove_note(args["id"])
         rev.validate()
@@ -258,6 +266,15 @@ AUDIO_CASES = [
     ("remove-first", "full", "remove", {"id": "n1"}),
     ("remove-middle", "full", "remove", {"id": "n4"}),
     ("remove-last", "full", "remove", {"id": "n8"}),
+    ("update-done", "full", "update", {"id": "n1", "done": True}),
+    ("update-undone", "full", "update", {"id": "n5", "done": False}),
+    ("update-text", "full", "update", {"id": "n1", "text": "Say which editor this is for, and which version."}),
+    ("update-text-long", "full", "update", {"id": "n3", "text": LONG}),
+    ("update-text-short-on-empty", "full", "update", {"id": "n6", "text": "Short now."}),
+    ("update-text-awkward", "full", "update", {"id": "n2", "text": "a: b, c [d] # e 'f' \"g\""}),
+    ("update-text-reserved", "full", "update", {"id": "n4", "text": "yes"}),
+    ("update-text-empty", "full", "update", {"id": "n2", "text": ""}),
+    ("update-both", "full", "update", {"id": "n3", "text": "Kept and closed.", "done": True}),
 ]
 
 
@@ -300,12 +317,117 @@ def audios() -> None:
         if op == "add":
             note = rev.add_note(at=args["at"], out=args.get("out"), text=args["text"])
             note["created"] = CREATED
+        elif op == "update":
+            fields = {k: v for k, v in args.items() if k != "id"}
+            rev.update_note(args["id"], **fields)
         else:
             assert rev.remove_note(args["id"])
         rev.validate()
         rev.save()
         after.write_bytes(after.read_bytes().replace(b"\r\n", b"\n"))
     cases = [{"name": n, "base": b, "op": o, "args": a} for n, b, o, a in AUDIO_CASES]
+    (out / "cases.json").write_text(json.dumps(cases, indent=2) + "\n", encoding="utf-8")
+
+
+TEXT = HERE / "text"
+LONG_QUOTE = (
+    "The extension reads the document's rendered text, so a quote is what the reader "
+    "sees and not the Markdown source that produced it, however long it runs"
+)
+TEXT_AWKWARD = {"exact": "a, b: c [d] {e} - \"q\" 'z' # not a comment"}
+TEXT_CASES = [
+    # name, base, op, arguments
+    ("add-exact-only", "empty", "add", {"quote": {"exact": "the commented text"}, "text": "Fix this."}),
+    ("add-with-context", "empty", "add", {
+        "quote": {"exact": "the commented text", "prefix": "before ", "suffix": " after"},
+        "lines": [12, 14], "text": "Fix this."}),
+    ("add-lines-only", "empty", "add", {"quote": {"exact": "Heading"}, "lines": [1, 1], "text": ""}),
+    ("add-multiline-exact", "empty", "add", {
+        "quote": {"exact": "First paragraph.\nSecond paragraph, with a comma."},
+        "lines": [3, 5], "text": "Merge these."}),
+    ("add-long-exact", "empty", "add", {
+        "quote": {"exact": LONG_QUOTE, "prefix": "x" * 32, "suffix": "y" * 32},
+        "lines": [20, 22], "text": "Too long."}),
+    ("add-long-context", "empty", "add", {
+        "quote": {"exact": "short", "prefix": "a longer run of words before the quote, ok", "suffix": " and a longer run of words after the quote, ok"},
+        "lines": [7, 7], "text": "Context wraps."}),
+    ("add-awkward", "empty", "add", {"quote": TEXT_AWKWARD, "lines": [2, 2], "text": "Punctuation."}),
+    ("add-unicode", "empty", "add", {
+        "quote": {"exact": "Café ☃ 😀", "prefix": "“quoted” ", "suffix": "…"},
+        "lines": [9, 9], "text": "Café, ☃, 😀"}),
+    ("add-spaces", "empty", "add", {"quote": {"exact": "x", "prefix": " lead", "suffix": "trail "}, "text": "Edges."}),
+    ("add-reserved-words", "empty", "add", {"quote": {"exact": "yes", "prefix": "no", "suffix": "12"}, "text": "yes"}),
+    ("add-empty-context", "empty", "add", {"quote": {"exact": "word", "prefix": "", "suffix": ""}, "text": "Empty."}),
+    ("add-to-full", "full", "add", {"quote": {"exact": "New on a rich file."}, "lines": [30, 30], "text": "Added."}),
+    ("remove-first", "full", "remove", {"id": "n1"}),
+    ("remove-middle", "full", "remove", {"id": "n3"}),
+    ("remove-last", "full", "remove", {"id": "n8"}),
+    ("update-done", "full", "update", {"id": "n1", "done": True}),
+    ("update-undone", "full", "update", {"id": "n5", "done": False}),
+    ("update-text", "full", "update", {"id": "n1", "text": "Say which editor this is for, and which version."}),
+    ("update-text-long", "full", "update", {"id": "n3", "text": LONG}),
+    ("update-text-short-on-empty", "full", "update", {"id": "n6", "text": "Short now."}),
+    ("update-text-awkward", "full", "update", {"id": "n2", "text": "a: b, c [d] # e 'f' \"g\""}),
+    ("update-text-reserved", "full", "update", {"id": "n4", "text": "yes"}),
+    ("update-text-empty", "full", "update", {"id": "n2", "text": ""}),
+    ("update-both", "full", "update", {"id": "n3", "text": "Kept and closed.", "done": True}),
+]
+
+
+def text_review(name: str, rid: str) -> Review:
+    rev = Review.new(name, None, TEXT / f"{name}.review.yaml", media="text")
+    rev.data["id"] = rid
+    return rev
+
+
+def texts() -> None:
+    TEXT.mkdir(exist_ok=True)
+    (TEXT / "edit").mkdir(exist_ok=True)
+
+    # A rich text review and its markdown ("L12-14" in the heading, the quote as a blockquote).
+    rev = text_review("full.md", "778899aabbcc")
+    rev.set_asset(rating=1, status="needs_review", keywords=["draft", "tone"], notes="First read.")
+    add(rev, quote={"exact": "Install the extension"}, lines=[3, 3], text="Say which editor.")
+    add(rev, quote={"exact": "the commented text", "prefix": "before ", "suffix": " after"},
+        lines=[12, 14], text="Fix this.", author="Dana")
+    add(rev, quote={"exact": "First paragraph.\nSecond paragraph, with a comma."},
+        lines=[5, 7], text="Merge these.")
+    add(rev, quote={"exact": "Café ☃ 😀", "prefix": "“quoted” ", "suffix": "…"},
+        text="No lines on this one.")
+    done = add(rev, quote={"exact": "Fixed already"}, lines=[20, 20], text="Done in the last edit.")
+    done["done"] = True
+    add(rev, quote={"exact": LONG_QUOTE, "prefix": "x" * 32, "suffix": "y" * 32},
+        lines=[22, 24], text="")
+    add(rev, quote={"exact": "__init__ and *args, [link](url) # not a heading\n\n1. not a list, run `ls` or ```fence```"},
+        lines=[26, 27], text="Markdown stays verbatim in a fenced block in the export.")
+    add(rev, quote={"exact": "def f(obj):\n    return obj.value()\n\t\t  x = 1"},
+        lines=[30, 32], text="Indented lines keep their indent in the fenced block.")
+    finish(rev)
+
+    # A text review with no notes yet: what Review.new saves.
+    rev = text_review("empty.md", "dddddddddddd")
+    finish(rev)
+
+    out = TEXT / "edit"
+    bases = {"empty": TEXT / "empty.md.review.yaml", "full": TEXT / "full.md.review.yaml"}
+    for name, base, op, args in TEXT_CASES:
+        before = out / f"{name}.before.review.yaml"
+        after = out / f"{name}.after.review.yaml"
+        before.write_bytes(bases[base].read_bytes())
+        rev = Review.load(before)
+        rev.path = after
+        if op == "add":
+            note = rev.add_note(quote=args["quote"], lines=args.get("lines"), text=args["text"])
+            note["created"] = CREATED
+        elif op == "update":
+            fields = {k: v for k, v in args.items() if k != "id"}
+            rev.update_note(args["id"], **fields)
+        else:
+            assert rev.remove_note(args["id"])
+        rev.validate()
+        rev.save()
+        after.write_bytes(after.read_bytes().replace(b"\r\n", b"\n"))
+    cases = [{"name": n, "base": b, "op": o, "args": a} for n, b, o, a in TEXT_CASES]
     (out / "cases.json").write_text(json.dumps(cases, indent=2) + "\n", encoding="utf-8")
 
 
@@ -321,3 +443,5 @@ if __name__ == "__main__":
         images()
     if not modes or "audio" in modes:
         audios()
+    if not modes or "text" in modes:
+        texts()
