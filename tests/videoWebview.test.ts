@@ -583,3 +583,173 @@ describe('video webview failed build', () => {
     expect(posted).toHaveBeenCalledWith({ type: 'proxyStart' });
   });
 });
+
+describe('video webview channel meters', () => {
+  it('shows a strip for a well-formed meters message and makes room for it', async () => {
+    await import('../src/webview/video');
+    const meters = document.getElementById('mc-meters') as HTMLElement;
+    expect(meters.hidden).toBe(true);
+    // Two channels, two windows: peak then RMS bytes per channel.
+    const data = btoa(String.fromCharCode(255, 200, 150, 100, 10, 20, 5, 5));
+    fromHost({ type: 'meters', channels: 2, rate: 50, data });
+    expect(meters.hidden).toBe(false);
+    expect(meters.querySelector('canvas')?.getAttribute('aria-hidden')).toBe('true');
+    expect(document.body.style.getPropertyValue('--mc-meters-h')).toMatch(/^\d+px$/);
+  });
+
+  it('ignores a malformed meters message', async () => {
+    await import('../src/webview/video');
+    const meters = document.getElementById('mc-meters') as HTMLElement;
+    for (const bad of [
+      { type: 'meters', channels: 2, rate: 50, data: btoa('abc') },
+      { type: 'meters', channels: 2, rate: 25, data: btoa('abcd') },
+      { type: 'meters', channels: 0, rate: 50, data: btoa('abcd') },
+      { type: 'meters', channels: 2, rate: 50, data: '%%%' },
+      { type: 'meters', channels: 2, rate: 50, data: '' },
+      { type: 'meters', channels: '2', rate: 50, data: btoa('abcd') },
+    ]) {
+      fromHost(bad);
+      expect(meters.hidden).toBe(true);
+    }
+  });
+
+  it('says meters need trust in Restricted Mode, then swaps in the levels', async () => {
+    await import('../src/webview/video');
+    const meters = document.getElementById('mc-meters') as HTMLElement;
+    const note = document.getElementById('mc-meters-note') as HTMLElement;
+    const canvas = meters.querySelector('canvas') as HTMLCanvasElement;
+    fromHost({ type: 'metersUntrusted' });
+    expect(meters.hidden).toBe(false);
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toBe('Channel meters need a trusted workspace.');
+    expect(canvas.hidden).toBe(true);
+    expect(document.body.style.getPropertyValue('--mc-meters-h')).toMatch(/^\d+px$/);
+
+    const data = btoa(String.fromCharCode(200, 150, 20, 5));
+    fromHost({ type: 'meters', channels: 1, rate: 50, data });
+    expect(note.hidden).toBe(true);
+    expect(canvas.hidden).toBe(false);
+    expect(meters.hidden).toBe(false);
+  });
+});
+
+describe('video webview meter strip layout and labels', () => {
+  const bytesFor = (channels: number) =>
+    btoa(String.fromCharCode(...Array.from({ length: channels * 2 }, () => 100)));
+  const resizeTo = (height: number, barHeight: number) => {
+    Object.defineProperty(window, 'innerHeight', { value: height, configurable: true });
+    document.body.style.setProperty('--mc-status-h', '30px');
+    document.body.style.setProperty('--mc-bar-h', `${barHeight}px`);
+    window.dispatchEvent(new Event('resize'));
+  };
+  const metersH = () => parseFloat(document.body.style.getPropertyValue('--mc-meters-h'));
+
+  it('collapses the strip in a short pane rather than take the picture', async () => {
+    await import('../src/webview/video');
+    resizeTo(240, 76);
+    fromHost({ type: 'meters', channels: 6, rate: 50, data: bytesFor(6) });
+    const meters = document.getElementById('mc-meters') as HTMLElement;
+    expect(meters.classList.contains('mc-meters-collapsed')).toBe(true);
+    expect(metersH()).toBe(0);
+    // The picture keeps everything above the status line and control bar.
+    expect(240 - 30 - 76 - metersH()).toBeGreaterThanOrEqual(120);
+  });
+
+  it('caps the strip so the picture keeps its height, and scrolls the lanes', async () => {
+    await import('../src/webview/video');
+    resizeTo(400, 44);
+    fromHost({ type: 'meters', channels: 8, rate: 50, data: bytesFor(8) });
+    const meters = document.getElementById('mc-meters') as HTMLElement;
+    const lanes = meters.querySelector('.mc-meters-lanes') as HTMLElement;
+    expect(meters.classList.contains('mc-meters-collapsed')).toBe(false);
+    expect(metersH()).toBeGreaterThan(0);
+    expect(400 - 30 - 44 - metersH()).toBeGreaterThanOrEqual(120);
+    // Eight lanes want more than that, so the lanes box is capped (and scrolls).
+    expect(parseFloat(lanes.style.maxHeight)).toBeGreaterThan(0);
+    // A taller pane gives it back, uncapped.
+    resizeTo(900, 44);
+    expect(parseFloat(lanes.style.maxHeight)).toBe(170);
+  });
+
+  it('names lanes from the probed layout and numbers them without one', async () => {
+    const drawn: string[] = [];
+    const ctx = new Proxy({ measureText: () => ({ width: 10 }) } as Record<string, unknown>, {
+      get: (t, k: string) =>
+        k === 'fillText' ? (s: string) => drawn.push(s) : k in t ? t[k] : () => undefined,
+      set: () => true,
+    });
+    HTMLCanvasElement.prototype.getContext = (() => ctx) as never;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 500,
+      height: 100,
+    } as DOMRect);
+    await import('../src/webview/video');
+    resizeTo(1200, 44);
+    fromHost({ type: 'meters', channels: 4, rate: 50, data: bytesFor(4), layout: '3.1' });
+    expect(drawn).toContain('LFE');
+    expect(drawn).not.toContain('SR');
+    drawn.length = 0;
+    fromHost({ type: 'meters', channels: 4, rate: 50, data: bytesFor(4), layout: 'quad' });
+    expect(drawn).toContain('BR');
+    expect(drawn).not.toContain('LFE');
+    drawn.length = 0;
+    fromHost({ type: 'meters', channels: 4, rate: 50, data: bytesFor(4) });
+    expect(drawn).toContain('4');
+    expect(drawn).not.toContain('SR');
+  });
+
+  it('drops the restricted-mode note when trust is granted and there are no levels', async () => {
+    await import('../src/webview/video');
+    resizeTo(900, 44);
+    const meters = document.getElementById('mc-meters') as HTMLElement;
+    fromHost({ type: 'metersUntrusted' });
+    expect(meters.hidden).toBe(false);
+    expect(metersH()).toBeGreaterThan(0);
+    fromHost({ type: 'metersTrusted' });
+    expect(meters.hidden).toBe(true);
+    expect(document.getElementById('mc-meters-note')?.hidden).toBe(true);
+    expect(metersH()).toBe(0);
+  });
+
+  it('re-caps the strip when a sound notice appears after the meters', async () => {
+    const callbacks: (() => void)[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          callbacks.push(cb);
+        }
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    );
+    await import('../src/webview/video');
+    resizeTo(250, 44);
+    fromHost({ type: 'meters', channels: 6, rate: 50, data: bytesFor(6) });
+    expect(250 - 30 - 44 - metersH()).toBeGreaterThanOrEqual(120);
+    const notice = document.getElementById('mc-notice') as HTMLElement;
+    notice.hidden = false;
+    Object.defineProperty(notice, 'offsetHeight', { value: 64, configurable: true });
+    // Only the observers fire, as in a real pane: no window resize.
+    for (const cb of [...callbacks]) {
+      cb();
+    }
+    const noticeH = parseFloat(document.body.style.getPropertyValue('--mc-notice-h'));
+    expect(noticeH).toBe(64);
+    // The notice alone leaves 112 px, so the strip gives way entirely.
+    expect(metersH()).toBe(0);
+    expect(250 - 30 - 44 - noticeH - metersH()).toBe(112);
+  });
+
+  it('keeps the Clear button out of the page until there are levels to clear', async () => {
+    await import('../src/webview/video');
+    resizeTo(900, 44);
+    const reset = document.querySelector('.mc-meters-reset') as HTMLButtonElement;
+    fromHost({ type: 'metersUntrusted' });
+    expect(document.getElementById('mc-meters-note')?.hidden).toBe(false);
+    expect(reset.hidden).toBe(true);
+    fromHost({ type: 'meters', channels: 1, rate: 50, data: bytesFor(1) });
+    expect(reset.hidden).toBe(false);
+  });
+});

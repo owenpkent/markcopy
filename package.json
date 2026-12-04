@@ -1113,6 +1113,11 @@
           "default": false,
           "description": "Start playing as soon as a video preview opens. Autoplay tries to play with sound; if VS Code requires a click first, it starts muted and the first click or key press in the preview turns the sound on. Also toggled from the preview's right-click Playback menu."
         },
+        "markcopy.video.meters": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a level meter for each audio channel above a video's controls. MarkCopy runs ffmpeg once over the file's audio track to measure the levels (on one CPU core, nothing written to disk), so this needs ffmpeg and a trusted workspace; the meters appear when the pass finishes."
+        },
         "markcopy.video.loop": {
           "type": "boolean",
           "default": false,
