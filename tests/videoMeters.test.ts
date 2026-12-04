@@ -94,6 +94,18 @@ describe('meter codec', () => {
     expect(quantizeLevel(0.998)).toBe(254);
   });
 
+  it('keeps a peak under the clip threshold below it after decoding', () => {
+    const clipped = (level: number) => {
+      const back = unpackLevels(packLevels([{ peak: [level], rms: [level] }]), 1);
+      return (back?.[0].peak[0] ?? 0) >= CLIP_THRESHOLD;
+    };
+    expect(clipped(0.99)).toBe(false);
+    expect(clipped(0.998)).toBe(false);
+    expect(clipped(Math.fround(0.9989))).toBe(false);
+    expect(clipped(1)).toBe(true);
+    expect(clipped(0.999)).toBe(true);
+  });
+
   it('round-trips a level within a quarter of a dB', () => {
     for (const db of [-59, -48, -24.3, -12, -6, -3, -0.5]) {
       const back = 20 * Math.log10(dequantizeLevel(quantizeLevel(10 ** (db / 20))));

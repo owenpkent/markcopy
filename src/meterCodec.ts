@@ -2,7 +2,7 @@
 // measures them with ffmpeg) and the page (which draws them). One byte per value:
 //
 //   0        silence, or anything at or below the -60 dBFS meter floor
-//   1..254   -60 dBFS to just under full scale, in steps of 60/253 dB (~0.24 dB)
+//   1..254   -60 dBFS to just under full scale, in steps of 60/253 dB (~0.24 dB); the\n//            top byte decodes to no more than 0.998, so it never reads as clipped
 //   255      full scale (|x| >= METER_CLIP), which lights the clip light
 //
 // Bytes are channel-major: for each channel, its peak windows then its RMS windows.
@@ -13,6 +13,8 @@
 export const METER_CLIP = 0.999;
 const FLOOR_DB = -60;
 const STEPS = 253;
+/** The loudest level a byte below 255 decodes to, so a level under METER_CLIP never reads as clipped. */
+const UNCLIPPED_MAX = 0.998;
 
 export interface LevelPair {
   peak: ArrayLike<number>;
@@ -42,7 +44,7 @@ export function dequantizeLevel(byte: number): number {
   if (byte >= 255) {
     return 1;
   }
-  return 10 ** ((FLOOR_DB + ((byte - 1) / STEPS) * -FLOOR_DB) / 20);
+  return Math.min(UNCLIPPED_MAX, 10 ** ((FLOOR_DB + ((byte - 1) / STEPS) * -FLOOR_DB) / 20));
 }
 
 /** Every channel's peak and RMS windows as bytes. All channels must have the same length. */
