@@ -244,6 +244,40 @@ describe('measureLevels', () => {
       leadSec: 2,
     });
     expect(msg.type).toBe('meters');
+    // A track of real silent samples is audio: one full frame of zeros still meters.
+    const silent = vi.fn(
+      async (_c: string, _a: string[], opts: { onStdoutBytes?: (b: Buffer) => void }) => {
+        opts.onStdoutBytes?.(pcm([[0]]));
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    );
+    const quiet = await measureLevels('ffmpeg', 'a.mp4', 1, 100, undefined, silent as never, {
+      leadSec: 2,
+    });
+    expect(quiet.type).toBe('meters');
+  });
+  it('needs one complete PCM frame: real silence meters, a partial frame does not', async () => {
+    const feed = (bytes: Buffer) =>
+      vi.fn(async (_c: string, _a: string[], opts: { onStdoutBytes?: (b: Buffer) => void }) => {
+        opts.onStdoutBytes?.(bytes);
+        return { code: 0, stdout: '', stderr: '' };
+      });
+    const silent = await measureLevels(
+      'ffmpeg',
+      'a.mp4',
+      2,
+      100,
+      undefined,
+      feed(pcm([[0, 0]])) as never,
+      { leadSec: 2 },
+    );
+    expect(silent.type).toBe('meters');
+    // One float of a two-channel frame is not a frame.
+    await expect(
+      measureLevels('ffmpeg', 'a.mp4', 2, 100, undefined, feed(Buffer.alloc(4)) as never, {
+        leadSec: 2,
+      }),
+    ).rejects.toThrow('no audio decoded');
   });
   it('rejects a failed run and a track that decoded to nothing', async () => {
     const failed = vi.fn(async () => ({ code: 1, stdout: '', stderr: 'bad' }));
