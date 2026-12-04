@@ -93,6 +93,33 @@ describe('MeterStream', () => {
     expect(Array.from(m.peak)).toEqual([0, 0, 0, 0, 0, 1]);
   });
 
+  it('pads a long lead without feeding silence through push', () => {
+    const push = vi.spyOn(MeterStream.prototype, 'push');
+    try {
+      // Three minutes of 48 kHz six-channel silence: 51.84 million samples if materialised.
+      const s = new MeterStream(6, 48_000);
+      s.padSilence(180);
+      expect(push).not.toHaveBeenCalled();
+      s.push(Buffer.alloc(6 * 4 * 480));
+      expect(s.finish()[0].peak.length).toBe(9001);
+    } finally {
+      push.mockRestore();
+    }
+  });
+
+  it('places a sample at a fractional lead and refuses a lead it cannot pad', () => {
+    const s = new MeterStream(1, 100, 50);
+    s.padSilence(0.03);
+    const one = Buffer.alloc(4);
+    one.writeFloatLE(1);
+    s.push(one);
+    // 3 frames of lead, then the sample is frame 3: window 1 (frames 2 and 3).
+    expect(Array.from(s.finish()[0].peak)).toEqual([0, 1]);
+    expect(() => new MeterStream(1, 100).padSilence(3661)).toThrow(RangeError);
+    expect(canMeter(1, 48_000, 3661)).toBe(false);
+    expect(canMeter(1, 48_000, 3600)).toBe(true);
+  });
+
   it('refuses a channel count it cannot draw', () => {
     expect(() => new MeterStream(0, 48_000)).toThrow(RangeError);
     expect(() => new MeterStream(MAX_METER_CHANNELS + 1, 48_000)).toThrow(RangeError);

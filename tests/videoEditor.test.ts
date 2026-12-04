@@ -1140,6 +1140,68 @@ describe('VideoEditorProvider channel meters', () => {
       trust.listeners.length = 0;
     }
   });
+  it('does not deliver an in-flight measurement once the setting is off', async () => {
+    const vs = await import('vscode');
+    const original = vi.mocked(vs.workspace.getConfiguration).getMockImplementation();
+    vi.mocked(vs.workspace.getConfiguration).mockImplementation(
+      () =>
+        ({
+          get: (key: string, fallback: unknown) =>
+            key === 'video.meters' ? meterSetting.on : fallback,
+          inspect: () => undefined,
+          update: configUpdate,
+        }) as never,
+    );
+    const { posted, send } = await open({});
+    try {
+      let finish: (m: unknown) => void = () => undefined;
+      meterTools.measureLevels.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+      await send({ type: 'ready' });
+      await settle();
+      meterSetting.on = false;
+      await send({ type: 'ready' });
+      finish(meters);
+      await settle();
+      expect(posted.some((m) => m.type === 'meters')).toBe(false);
+    } finally {
+      meterSetting.on = true;
+      vi.mocked(vs.workspace.getConfiguration).mockImplementation(original as never);
+    }
+  });
+
+  it('takes the trust note down on a grant even when meters were turned off', async () => {
+    const vs = await import('vscode');
+    const original = vi.mocked(vs.workspace.getConfiguration).getMockImplementation();
+    vi.mocked(vs.workspace.getConfiguration).mockImplementation(
+      () =>
+        ({
+          get: (key: string, fallback: unknown) =>
+            key === 'video.meters' ? meterSetting.on : fallback,
+          inspect: () => undefined,
+          update: configUpdate,
+        }) as never,
+    );
+    trust.granted = false;
+    trust.listeners.length = 0;
+    try {
+      const { posted, send } = await open({ hasAudio: false });
+      await send({ type: 'ready' });
+      await settle();
+      expect(posted.filter((m) => m.type === 'metersUntrusted')).toHaveLength(1);
+      meterSetting.on = false;
+      trust.granted = true;
+      for (const listener of [...trust.listeners]) {
+        listener();
+      }
+      await settle();
+      expect(posted.filter((m) => m.type === 'metersTrusted')).toHaveLength(1);
+    } finally {
+      meterSetting.on = true;
+      trust.granted = true;
+      trust.listeners.length = 0;
+      vi.mocked(vs.workspace.getConfiguration).mockImplementation(original as never);
+    }
+  });
   it('passes the track start offset and channel layout to the pass', async () => {
     const { send } = await open({ audioChannels: 4, audioLayout: '3.1', audioLeadSec: 2 });
     await send({ type: 'ready' });

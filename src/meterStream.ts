@@ -8,7 +8,7 @@
 /** Meter windows per second, as METER_RATE in src/webview/audioInfo.ts. */
 export const STREAM_METER_RATE = 50;
 
-/** The longest leading silence padSilence will add: a stream starting later than this is not metered in step. */
+/** The longest leading silence padSilence will add: a stream starting later than this is not metered (padSilence throws). */
 export const MAX_PAD_SECONDS = 3600;
 
 /** The most channels the meters accept: a frame wider than this is refused. */
@@ -90,17 +90,23 @@ export class MeterStream {
     if (!(seconds > 0) || this.position > 0 || this.carry.length > 0) {
       return;
     }
-    let frames = Math.round(Math.min(seconds, MAX_PAD_SECONDS) * this.sampleRate);
-    const chunk = Buffer.alloc(Math.min(frames, 4096) * this.channels * 4);
-    while (frames > 0) {
-      const n = Math.min(frames, 4096);
-      this.push(
-        n * this.channels * 4 === chunk.length ? chunk : chunk.subarray(0, n * this.channels * 4),
+    if (seconds > MAX_PAD_SECONDS) {
+      throw new RangeError(
+        `a lead of ${seconds} s is past the ${MAX_PAD_SECONDS} s the meters pad`,
       );
-      frames -= n;
     }
+    // Silence is not run through push(): whole windows are closed one at a time (a few
+    // thousand at most, however many samples they hold) and the remainder is counted.
+    let frames = Math.round(seconds * this.sampleRate);
+    while (frames >= this.windowEnd - this.position) {
+      frames -= this.windowEnd - this.position;
+      this.inWindow += this.windowEnd - this.position;
+      this.position = this.windowEnd;
+      this.flushWindow();
+    }
+    this.position += frames;
+    this.inWindow += frames;
   }
-
   /** Close the last, partial window and return the levels, trimmed to length. */
   finish(): ChannelLevels[] {
     if (this.inWindow > 0) {

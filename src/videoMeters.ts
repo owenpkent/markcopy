@@ -5,7 +5,7 @@
 // the PCM is never held whole. The pass runs on one thread (`-threads 1`) so a long
 // file costs one core for a while rather than the whole machine. Free of `vscode`.
 import { packLevels } from './meterCodec';
-import { MAX_METER_CHANNELS, MeterStream, STREAM_METER_RATE } from './meterStream';
+import { MAX_METER_CHANNELS, MAX_PAD_SECONDS, MeterStream, STREAM_METER_RATE } from './meterStream';
 import { run } from './videoProxy';
 
 /** The meters message the host posts to the video page. */
@@ -43,9 +43,14 @@ export function meterArgs(input: string): string[] {
   ];
 }
 
-/** Whether a probed track can be metered: some channels, within the cap, and a rate. */
-export function canMeter(channels: number | undefined, sampleRate: number | undefined): boolean {
+/** Whether a probed track can be metered: some channels, within the cap, and a rate, and a start offset the stream can pad (a later track is not metered, not metered early). */
+export function canMeter(
+  channels: number | undefined,
+  sampleRate: number | undefined,
+  leadSec = 0,
+): boolean {
   return (
+    leadSec <= MAX_PAD_SECONDS &&
     Number.isInteger(channels) &&
     (channels ?? 0) >= 1 &&
     (channels ?? 0) <= MAX_METER_CHANNELS &&

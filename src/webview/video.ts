@@ -276,6 +276,8 @@ let noticeFill: HTMLDivElement | undefined;
 new ResizeObserver(() => {
   const height = noticeEl.hidden ? 0 : noticeEl.offsetHeight;
   document.body.style.setProperty('--mc-notice-h', `${height}px`);
+  // The meter strip's cap depends on this height, so it is worked out again.
+  layoutMeters();
 }).observe(noticeEl);
 
 function hideNotice(): void {
@@ -1018,6 +1020,12 @@ function layoutMeters(): void {
   document.body.style.setProperty('--mc-meters-h', `${outer + METERS_GAP}px`);
 }
 window.addEventListener('resize', layoutMeters);
+// The control bar and status line change height without the window changing (the bar
+// wraps below 560 px; the status text wraps), and the cap follows them.
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(layoutMeters).observe(controlBar);
+  new ResizeObserver(layoutMeters).observe(statusEl);
+}
 function onMeters(msg: {
   channels?: unknown;
   rate?: unknown;
@@ -1030,6 +1038,7 @@ function onMeters(msg: {
   }
   metersNote.hidden = true;
   meterCanvas.hidden = false;
+  meterReset.hidden = false;
   // Lanes are named from the probed layout, or numbered when it is unknown.
   meters.setEnvelopes(
     levels,
@@ -1048,6 +1057,7 @@ metersNote.textContent = 'Channel meters need a trusted workspace.';
 metersNote.hidden = true;
 metersEl.append(metersNote);
 const meterCanvas = metersEl.querySelector('canvas') as HTMLCanvasElement;
+const meterReset = metersEl.querySelector('.mc-meters-reset') as HTMLButtonElement;
 const meterLanes = metersEl.querySelector('.mc-meters-lanes') as HTMLElement;
 
 function onMetersUntrusted(): void {
@@ -1055,6 +1065,7 @@ function onMetersUntrusted(): void {
     return;
   }
   meterCanvas.hidden = true;
+  meterReset.hidden = true;
   metersNote.hidden = false;
   metersEl.hidden = false;
   metersEl.classList.remove('mc-meters-collapsed');

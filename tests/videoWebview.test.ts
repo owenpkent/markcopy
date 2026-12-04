@@ -710,4 +710,46 @@ describe('video webview meter strip layout and labels', () => {
     expect(document.getElementById('mc-meters-note')?.hidden).toBe(true);
     expect(metersH()).toBe(0);
   });
+
+  it('re-caps the strip when a sound notice appears after the meters', async () => {
+    const callbacks: (() => void)[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          callbacks.push(cb);
+        }
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    );
+    await import('../src/webview/video');
+    resizeTo(250, 44);
+    fromHost({ type: 'meters', channels: 6, rate: 50, data: bytesFor(6) });
+    expect(250 - 30 - 44 - metersH()).toBeGreaterThanOrEqual(120);
+    const notice = document.getElementById('mc-notice') as HTMLElement;
+    notice.hidden = false;
+    Object.defineProperty(notice, 'offsetHeight', { value: 64, configurable: true });
+    // Only the observers fire, as in a real pane: no window resize.
+    for (const cb of [...callbacks]) {
+      cb();
+    }
+    const noticeH = parseFloat(document.body.style.getPropertyValue('--mc-notice-h'));
+    expect(noticeH).toBe(64);
+    // The notice alone leaves 112 px, so the strip gives way entirely.
+    expect(metersH()).toBe(0);
+    expect(250 - 30 - 44 - noticeH - metersH()).toBe(112);
+  });
+
+  it('keeps the Clear button out of the page until there are levels to clear', async () => {
+    await import('../src/webview/video');
+    resizeTo(900, 44);
+    const reset = document.querySelector('.mc-meters-reset') as HTMLButtonElement;
+    fromHost({ type: 'metersUntrusted' });
+    expect(document.getElementById('mc-meters-note')?.hidden).toBe(false);
+    expect(reset.hidden).toBe(true);
+    fromHost({ type: 'meters', channels: 1, rate: 50, data: bytesFor(1) });
+    expect(reset.hidden).toBe(false);
+  });
 });

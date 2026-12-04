@@ -837,6 +837,12 @@ class ProxySession {
   async sendMeters(): Promise<void> {
     // The setting is read first: a reloaded page must not get cached levels once it is off.
     const cfg = vscode.workspace.getConfiguration('markcopy', this.source);
+    if (vscode.workspace.isTrusted && this.untrustedNoted) {
+      // Trust came after the note went up. Take it down first, even with the setting
+      // off or a file with no levels: it needs no measurement.
+      this.untrustedNoted = false;
+      void this.webview.postMessage({ type: 'metersTrusted' });
+    }
     if (!cfg.get<boolean>('video.meters', true) || this.source.scheme !== 'file') {
       return;
     }
@@ -847,11 +853,6 @@ class ProxySession {
     if (this.meterAbort) {
       // Already measuring; the result is posted when it lands.
       return;
-    }
-    if (vscode.workspace.isTrusted && this.untrustedNoted) {
-      // Trust came after the note went up; take it down even if this file has no levels.
-      this.untrustedNoted = false;
-      void this.webview.postMessage({ type: 'metersTrusted' });
     }
     if (!vscode.workspace.isTrusted) {
       this.untrustedNoted = true;
@@ -871,7 +872,7 @@ class ProxySession {
       const probe = await this.probe(tools.ffprobe);
       if (
         !probe.hasAudio ||
-        !canMeter(probe.audioChannels, probe.audioSampleRate) ||
+        !canMeter(probe.audioChannels, probe.audioSampleRate, probe.audioLeadSec) ||
         this.disposed
       ) {
         return;
@@ -889,7 +890,15 @@ class ProxySession {
         return;
       }
       this.meters = message;
-      void this.webview.postMessage(message);
+      // The setting may have been turned off while ffmpeg ran; a page that reloaded in
+      // the meantime must not get the strip back. The levels stay cached for a re-enable.
+      if (
+        vscode.workspace
+          .getConfiguration('markcopy', this.source)
+          .get<boolean>('video.meters', true)
+      ) {
+        void this.webview.postMessage(message);
+      }
     } catch {
       // No meters for this file; playback is unaffected.
     } finally {
