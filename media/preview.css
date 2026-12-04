@@ -25,6 +25,10 @@ body {
   --mc-row-hover: #d8e6fa;
   --mc-accent: #0969da;
   --mc-muted-fg: #8c959f;
+  /* Commented text (Primer attention yellow), apart from the blue selection. */
+  --mc-comment-mark: rgba(212, 167, 44, 0.3);
+  --mc-comment-mark-active: rgba(212, 167, 44, 0.6);
+  --mc-comment-line: #9a6700;
   --hljs-comment: #6a737d;
   --hljs-keyword: #d73a49;
   --hljs-string: #032f62;
@@ -58,6 +62,9 @@ body.vscode-high-contrast:not([data-mc-theme='light']):not([data-mc-theme='dark'
   --mc-row-hover: #253040;
   --mc-accent: #4493f8;
   --mc-muted-fg: #7d8590;
+  --mc-comment-mark: rgba(210, 153, 34, 0.25);
+  --mc-comment-mark-active: rgba(210, 153, 34, 0.5);
+  --mc-comment-line: #d29922;
   --hljs-comment: #8b949e;
   --hljs-keyword: #ff7b72;
   --hljs-string: #a5d6ff;
@@ -3407,6 +3414,58 @@ body.mc-audio #mc-wave {
   touch-action: none;
   user-select: none;
 }
+/* Channel meters: one bar per channel, drawn on a canvas sized by its channel count. */
+body.mc-audio #mc-meters {
+  flex: none;
+  width: min(100%, 880px);
+  border: 1px solid var(--mc-border);
+  border-radius: 6px;
+  background: var(--mc-pre-bg);
+  user-select: none;
+}
+body.mc-audio #mc-meters[title]:not([title='']) {
+  cursor: pointer;
+}
+body.mc-audio #mc-meters-canvas {
+  display: block;
+  width: 100%;
+}
+/* The clear-clip button sits in the scale row, right of the dBFS ticks, and the status
+   is a live region for screen readers only. */
+body.mc-audio #mc-meters {
+  position: relative;
+}
+.mc-meters-reset {
+  position: absolute;
+  right: 8px;
+  bottom: 3px;
+  padding: 0 6px;
+  font:
+    10px ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  line-height: 14px;
+  color: var(--mc-quote-fg);
+  background: transparent;
+  border: 1px solid var(--mc-border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.mc-meters-reset-armed {
+  color: var(--mc-error-fg);
+  border-color: var(--mc-error-fg);
+}
+.mc-meters-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+body.mc-audio #mc-meters[hidden],
 body.mc-audio #mc-wave[hidden],
 body.mc-audio #mc-wave-canvas[hidden],
 body.mc-audio .mc-wave-status[hidden],
@@ -3657,4 +3716,334 @@ body.mc-parts.mc-section #section {
 }
 #btn-parts[hidden] {
   display: none;
+}
+
+/* ---- Markdown comments ----------------------------------------------------
+   Built by src/webview/comments.ts. The panel sits outside #content, so no copy or
+   export carries it, and uses the preview's own --mc-* tokens (set on the body for
+   the light, dark and green themes). The commented text is coloured with the CSS
+   Custom Highlight API, which adds nothing to the DOM. A side panel below 720px of
+   width becomes a bottom sheet. Targets are 44px and 8px apart, as in the video,
+   image and audio notes. */
+.mc-cm {
+  --cm-surface: var(--mc-pre-bg);
+  --cm-card: var(--mc-bg);
+  --cm-line: var(--mc-border);
+  --cm-edge: color-mix(in srgb, var(--mc-fg) 60%, var(--mc-bg));
+  --cm-muted: var(--mc-quote-fg);
+  --cm-hover: color-mix(in srgb, var(--mc-accent) 14%, var(--mc-bg));
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 320px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 52px 12px 12px; /* clear of the fixed view-mode pill */
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--mc-fg);
+  background: var(--cm-surface);
+  border-left: 1px solid var(--cm-line);
+  z-index: 5;
+}
+.mc-cm[hidden] {
+  display: none;
+}
+body.mc-cm-open {
+  padding-right: 320px;
+}
+@media (max-width: 719px) {
+  body.mc-cm-open {
+    padding-right: 0;
+    padding-bottom: 42vh;
+  }
+  .mc-cm {
+    top: auto;
+    left: 0;
+    width: auto;
+    height: 42vh;
+    border-left: 0;
+    border-top: 1px solid var(--cm-line);
+    padding-top: 12px;
+  }
+}
+.mc-cm-titlerow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mc-cm-count {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.mc-cm-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mc-cm-btn {
+  min-height: 44px;
+  min-width: 44px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  font: inherit;
+  color: var(--mc-fg);
+  background: transparent;
+  border: 1px solid var(--cm-line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.mc-cm-btn:hover:not(:disabled) {
+  background: var(--cm-hover);
+}
+.mc-cm-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.mc-cm-btn:focus-visible,
+.mc-cm-card:focus-visible,
+.mc-cm-field:focus-visible {
+  outline: 2px solid var(--mc-accent);
+  outline-offset: 1px;
+}
+.mc-cm-btn[hidden] {
+  display: none;
+}
+.mc-cm-close {
+  font-size: 22px;
+  line-height: 1;
+  padding: 0;
+  border-color: transparent;
+}
+.mc-cm-send {
+  color: var(--mc-bg);
+  background: var(--mc-accent);
+  border-color: var(--mc-accent);
+}
+.mc-cm-send:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--mc-accent) 85%, var(--mc-fg));
+}
+.mc-cm-delete {
+  color: var(--mc-error-fg);
+}
+.mc-cm-banner {
+  padding: 8px 12px;
+  background: var(--cm-card);
+  border: 1px solid var(--cm-line);
+  border-left: 3px solid var(--mc-error-fg);
+  border-radius: 6px;
+}
+.mc-cm-banner[hidden] {
+  display: none;
+}
+.mc-cm-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mc-cm-empty {
+  margin: 0;
+  color: var(--cm-muted);
+}
+.mc-cm-lost {
+  margin: 8px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--cm-muted);
+}
+.mc-cm-item {
+  position: relative;
+  flex: none;
+}
+.mc-cm-card {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  box-sizing: border-box;
+  text-align: left;
+  font: inherit;
+  color: var(--mc-fg);
+  background: var(--cm-card);
+  border: 1px solid var(--cm-line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.mc-cm-card:hover {
+  background: var(--cm-hover);
+}
+.mc-cm-card--selected {
+  border-color: var(--mc-accent);
+  box-shadow: inset 3px 0 0 var(--mc-accent);
+  background: var(--cm-hover);
+}
+.mc-cm-card[data-missing='true'] {
+  border-style: dashed;
+}
+.mc-cm-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+.mc-cm-id {
+  font:
+    600 14px/1.4 ui-monospace,
+    SFMono-Regular,
+    'SF Mono',
+    Menlo,
+    Consolas,
+    monospace;
+}
+.mc-cm-kind,
+.mc-cm-done {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--cm-muted);
+}
+/* A comment marked done by another tool: the word with a dot, never colour alone. */
+.mc-cm-done::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--cm-muted);
+}
+.mc-cm-quote {
+  font-style: italic;
+  color: var(--cm-muted);
+  overflow-wrap: anywhere;
+  border-left: 2px solid var(--cm-line);
+  padding-left: 8px;
+}
+.mc-cm-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.mc-cm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.mc-cm-donebox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin-right: auto;
+  padding: 0 4px;
+  cursor: pointer;
+}
+.mc-cm-donebox input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--mc-accent);
+}
+.mc-cm-edit {
+  margin-top: 8px;
+  background: var(--cm-card);
+  border: 1px solid var(--cm-line);
+  border-radius: 8px;
+  padding: 8px 4px 0;
+}
+.mc-cm-composer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 4px 0;
+  background: var(--cm-card);
+  border: 1px solid var(--cm-line);
+  border-radius: 8px;
+}
+.mc-cm-composer[hidden] {
+  display: none;
+}
+.mc-cm-draftquote {
+  margin: 0;
+  padding: 0 8px;
+  font-style: italic;
+  color: var(--cm-muted);
+  overflow-wrap: anywhere;
+}
+.mc-cm-write {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 0 4px 8px;
+}
+/* The shared note field (src/webview/noteField.ts), which grows to six lines. */
+.mc-cm .mc-rv-field {
+  flex: 1 1 100%;
+  min-width: 0;
+  height: 32px;
+  min-height: 32px;
+  max-height: calc(6 * 18px + 14px);
+  padding: 6px 11px;
+  box-sizing: border-box;
+  font: inherit;
+  line-height: 18px;
+  resize: none;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  color: var(--mc-fg);
+  background: var(--mc-bg);
+  border: 1px solid var(--cm-edge);
+  border-radius: 6px;
+}
+.mc-cm .mc-rv-field::placeholder {
+  color: var(--cm-muted);
+}
+.mc-cm .mc-rv-field:focus-visible {
+  outline: 2px solid var(--mc-accent);
+  outline-offset: 1px;
+  border-color: var(--mc-accent);
+}
+.mc-cm .mc-rv-field:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+/* The commented text: yellow with a dotted underline, so it never reads as the blue
+   selection; the active comment is stronger, with a solid line. `color` is left
+   alone, so text keeps its own contrast. */
+::highlight(mc-comments) {
+  background-color: var(--mc-comment-mark);
+  text-decoration: underline dotted var(--mc-comment-line);
+  text-decoration-thickness: 1px;
+}
+::highlight(mc-comment-active) {
+  background-color: var(--mc-comment-mark-active);
+  text-decoration: underline solid var(--mc-comment-line);
+  text-decoration-thickness: 2px;
+}
+/* Green on black: a translucent green under green text is low contrast, so the
+   active comment is inverted. */
+body[data-mc-theme='green'] ::highlight(mc-comments) {
+  background-color: rgba(0, 255, 0, 0.22);
+}
+body[data-mc-theme='green'] ::highlight(mc-comment-active) {
+  background-color: #00ff00;
+  color: #000000;
+  text-decoration: none;
 }

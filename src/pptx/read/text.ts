@@ -77,8 +77,8 @@ export interface TextResolveCtx {
  *
  * `defaultBullet` is the placeholder's own default (body/obj placeholders
  * bullet unless told not to; titles and plain text boxes never do on their
- * own), applied to any paragraph whose `<a:pPr>` does not say one way or the
- * other.
+ * own), applied to a paragraph only when nothing says one way or the other:
+ * not its own `<a:pPr>`, and no level of the inheritance chain below it.
  */
 export function readTextBody(
   txBody: XNode,
@@ -91,26 +91,50 @@ export function readTextBody(
     const fallbacks = ctx.levelProviders(level);
     return {
       level,
-      listType: readListType(pPr, defaultBullet),
+      listType: resolveListType(pPr, fallbacks, defaultBullet),
       align: resolveAlign(pPr, fallbacks),
       runs: readRuns(p, pPr, fallbacks, ctx),
     };
   });
 }
 
-function readListType(pPr: XNode | undefined, defaultBullet: boolean): ListType {
-  if (pPr !== undefined) {
-    if (child(pPr, 'buNone') !== undefined) {
-      return 'none';
-    }
-    if (child(pPr, 'buAutoNum') !== undefined) {
-      return 'number';
-    }
-    if (child(pPr, 'buChar') !== undefined) {
-      return 'bullet';
+/**
+ * Whether a paragraph is a list item, resolved like every other paragraph
+ * property: its own `<a:pPr>` first, then each level of the chain.
+ *
+ * Reading only the paragraph's own `<a:pPr>` gets the common case wrong in
+ * both directions. A title slide's subtitle never says `<a:buNone/>` itself,
+ * because its layout placeholder already does, and it came out as a bulleted
+ * list. A body paragraph in a template whose master turns bullets off for a
+ * level came out bulleted for the same reason.
+ */
+function resolveListType(
+  pPr: XNode | undefined,
+  fallbacks: (XNode | undefined)[],
+  defaultBullet: boolean,
+): ListType {
+  for (const level of [pPr, ...fallbacks]) {
+    const declared = level === undefined ? undefined : declaredListType(level);
+    if (declared !== undefined) {
+      return declared;
     }
   }
   return defaultBullet ? 'bullet' : 'none';
+}
+
+/** What one `<a:pPr>`-shaped node says about bullets, or undefined when it says nothing. */
+function declaredListType(pPrLike: XNode): ListType | undefined {
+  if (child(pPrLike, 'buNone') !== undefined) {
+    return 'none';
+  }
+  if (child(pPrLike, 'buAutoNum') !== undefined) {
+    return 'number';
+  }
+  // A picture bullet is still a bullet; the preview draws it as a plain one.
+  if (child(pPrLike, 'buChar') !== undefined || child(pPrLike, 'buBlip') !== undefined) {
+    return 'bullet';
+  }
+  return undefined;
 }
 
 /** `algn` lives on the pPr-shaped node itself, not on a defRPr, at every level. */

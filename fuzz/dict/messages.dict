@@ -46,6 +46,7 @@ t_reviewCopy="reviewCopy"
 t_reviewDelete="reviewDelete"
 t_reviewEnable="reviewEnable"
 t_reviewRestore="reviewRestore"
+t_reviewUpdate="reviewUpdate"
 # Field names read from the payloads.
 k_kind="\"kind\":"
 k_surface="\"surface\":"

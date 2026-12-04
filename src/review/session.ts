@@ -38,6 +38,10 @@ interface HeldNote extends RemovedNote {
 /** What a queued edit decided: the new text, or the reason it will not happen. */
 export type Change = { text: string; added?: string; applied?: () => void } | string;
 
+/** What `read` returns for a sidecar over the session's byte limit, which is never decoded. */
+const OVERSIZE = '\u0000oversize';
+const MIB = 1024 * 1024;
+
 const idsOf = (loaded: SidecarLoad | undefined): string[] => (loaded?.notes ?? []).map((n) => n.id);
 
 /**
@@ -62,6 +66,7 @@ const MEDIA_NOUN: Record<ReviewMedia, string> = {
   video: 'a video',
   image: 'an image',
   audio: 'an audio',
+  text: 'a text',
 };
 
 /**
@@ -94,7 +99,7 @@ export abstract class NotesSession {
 
   /**
    * `setting` is the `markcopy.*` key that turns notes on without a sidecar
-   * (`video.review`, `image.review`, `audio.review`).
+   * (`video.review`, `image.review`, `audio.review`; a Markdown document has none).
    */
   protected constructor(
     protected readonly source: vscode.Uri,
@@ -111,6 +116,14 @@ export abstract class NotesSession {
 
   /** The state message for the page, from the fields every session shares. */
   protected abstract stateMessage(loaded: SidecarLoad | undefined, fields: StateFields): unknown;
+
+  /**
+   * The most bytes of sidecar this session reads, or undefined for no limit. A file over it
+   * is refused as read-only from its size alone: it is not read, and is never decoded.
+   */
+  protected get sidecarLimit(): number | undefined {
+    return undefined;
+  }
 
   /** Called on each post with the freshly loaded sidecar, before the state goes out. */
   protected afterLoad(_loaded: SidecarLoad | undefined): void {
@@ -136,6 +149,13 @@ export abstract class NotesSession {
    * a video's sidecar seen by an image panel (or the reverse) is read-only.
    */
   protected load(text: string): SidecarLoad {
+    if (text === OVERSIZE) {
+      return {
+        notes: [],
+        readOnly: `The notes file is larger than MarkCopy reads (${(this.sidecarLimit ?? 0) / MIB} MiB)`,
+        media: this.media,
+      };
+    }
     const loaded = loadSidecar(text);
     if (loaded.media !== undefined && loaded.media !== this.media) {
       return {
@@ -155,7 +175,9 @@ export abstract class NotesSession {
     const setting = vscode.workspace
       .getConfiguration('markcopy', this.source)
       .get<boolean>(this.setting, false);
-    // An unreadable sidecar is still a sidecar: turn on and let post() report it.
+    // An unreadable sidecar is still a sidecar: turn on and let post() report it. The read
+    // here only decides that; the state comes from post()'s own read, made after the watcher
+    // is registered and numbered before it starts, like every reload.
     const exists = await this.read().then(
       (text) => text !== undefined,
       () => true,
@@ -170,20 +192,26 @@ export abstract class NotesSession {
     if (this.disposed) {
       return;
     }
-    if (!this.active) {
-      this.active = true;
-      // A RelativePattern on the media file's folder, not the workspace, so a file
-      // opened from outside the workspace is watched as well.
-      const watcher = vscode.workspace.createFileSystemWatcher(
-        new vscode.RelativePattern(this.dir, escapeGlobName(this.sidecarFile)),
-      );
-      const reload = () => void this.reload();
-      watcher.onDidChange(reload);
-      watcher.onDidCreate(reload);
-      watcher.onDidDelete(reload);
-      this.watcher = watcher;
-    }
+    this.active = true;
+    this.watch();
     await this.post();
+  }
+
+  /** Watch the sidecar (idempotent). */
+  private watch(): void {
+    if (this.watcher || this.disposed) {
+      return;
+    }
+    // A RelativePattern on the media file's folder, not the workspace, so a file
+    // opened from outside the workspace is watched as well.
+    const watcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(this.dir, escapeGlobName(this.sidecarFile)),
+    );
+    const reload = () => void this.reload();
+    watcher.onDidChange(reload);
+    watcher.onDidCreate(reload);
+    watcher.onDidDelete(reload);
+    this.watcher = watcher;
   }
 
   /** Build the markdown from the sidecar, save it beside the sidecar, and copy it. */
@@ -343,6 +371,17 @@ export abstract class NotesSession {
       this.error(result, failed);
       return;
     }
+    // A file the next read would refuse as too large must never be written: it would turn the
+    // notes it holds into a read-only page with none of them.
+    const limit = this.sidecarLimit;
+    if (limit !== undefined && Buffer.byteLength(result.text, 'utf8') > limit) {
+      this.editing = false;
+      this.error(
+        `That would make the notes file larger than MarkCopy reads (${limit / MIB} MiB), so nothing was saved`,
+        failed,
+      );
+      return;
+    }
     // A splice that misjudged the layout must never reach the disk.
     const candidate = this.load(result.text);
     if (!candidate.file || candidate.readOnly) {
@@ -394,8 +433,17 @@ export abstract class NotesSession {
    * as absent would let the next add replace it.
    */
   private async read(): Promise<string | undefined> {
+    const limit = this.sidecarLimit;
     try {
-      return Buffer.from(await vscode.workspace.fs.readFile(this.sidecarUri)).toString('utf8');
+      if (limit !== undefined && (await vscode.workspace.fs.stat(this.sidecarUri)).size > limit) {
+        return OVERSIZE;
+      }
+      const bytes = await vscode.workspace.fs.readFile(this.sidecarUri);
+      // The file may have grown since the stat, and the stat may not say: count the bytes read.
+      if (limit !== undefined && bytes.byteLength > limit) {
+        return OVERSIZE;
+      }
+      return Buffer.from(bytes).toString('utf8');
     } catch (err) {
       if (isNotFound(err)) {
         return undefined;

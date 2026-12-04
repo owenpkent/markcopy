@@ -1,0 +1,23 @@
+version: 1
+id: dddddddddddd
+source: empty.md
+media: text
+next_note_id: 2
+asset:
+  rating: 0
+  status: none
+  keywords: []
+  notes: ''
+notes:
+- id: n1
+  target: source
+  quote: {exact: short, prefix: 'a longer run of words before the quote, ok', suffix: ' and
+      a longer run of words after the quote, ok'}
+  lines: [7, 7]
+  kind: note
+  text: Context wraps.
+  done: false
+  applied_op: null
+  checkpoint: null
+  drawing: []
+  created: '2026-01-02T03:04:05'

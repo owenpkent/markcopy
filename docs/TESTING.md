@@ -271,6 +271,23 @@ Most of this is automated in `tests/docxExport.test.ts`, which asserts against t
 - [ ] The exported file opens in **Google Docs** and **LibreOffice Writer** too, with headings, tables, lists and images intact.
 - [ ] **Save as Word…** from the right-click menu of a CSV grid and of a sheet preview exports the grid as a Word table, with no row-number gutter and no tab strip.
 
+### Markdown comments
+
+Needs a Markdown file with a few paragraphs, a table, a list and a code block, and a second window of the same file. Not yet run in a real window.
+
+- [ ] Select a few words in a paragraph, right-click: **Add Comment** is in the selection group and **Show Comments** (or **Hide Comments** when the panel is open) is in the document group. With nothing selected, or a selection that starts in a paragraph and ends past the document (the notice, the pill), **Add Comment** is absent.
+- [ ] **Add Comment** opens the panel with the note field focused and the quote shown; Enter saves, the words turn yellow with a solid underline (other comments yellow with a dotted one, never the blue of a selection), the card appears selected, and `<name>.md.review.yaml` and `<name>.md.review.md` exist beside the file. Escape cancels a draft.
+- [ ] A selection across two paragraphs, across a list and in a table cell each save and colour the right text. Selecting inside a block being edited (**edit mode**) offers no **Add Comment**.
+- [ ] Click a card: the page scrolls to the text and its colour gets stronger. Click coloured text: its card is selected.
+- [ ] Edit the document above a comment (add paragraphs): the comment still colours the same words after the preview redraws. Delete the commented words: the card moves to **Text not found** and keeps its text. Undo: it goes back.
+- [ ] Two paragraphs with the same sentence, a comment on the second: after editing the first, the comment is still on the second.
+- [ ] Light, Dark and Green on black themes: the coloured text, the active colour, the panel, the cards and the focus ring are all legible. At a narrow pane (under 720 px) the panel is a sheet below the page.
+- [ ] Copy a paragraph that holds a comment, and **Copy Whole Document**, **Save as Word** and **Save as PDF**: the output has no panel text and no colour.
+- [ ] On the selected card, tick **Done**: the card shows Done and `done: true` is written, nothing else in the file changes. Untick it. Press **Edit**: the field opens focused with the text; Escape leaves the note as it was; change it and press Enter: the card and the file show the new text, with the quote and lines untouched. Edit the `.review.yaml` in another window while editing: the panel keeps what you typed.
+- [ ] Delete a card, then **Restore nX** brings it back. Edit the `.review.yaml` in another window: the panel updates. Make it invalid: the panel says Read-only and offers no **Add Comment**.
+- [ ] Open the `.review.yaml` with `okstudio_video.review` from the kit (or `python -c` with `Review.load`): it validates, and `export_markdown` gives the same file as `<name>.md.review.md`.
+- [ ] An untitled Markdown document has no **Show Comments** row.
+
 ## Spreadsheet preview (.xlsx)
 
 Open [sample.xlsx](../sample.xlsx) (repo root). It has three sheets (one hidden), a merged title, dates, currency, a percentage, a formula with a stored result, and a formula without one.
@@ -513,6 +530,8 @@ Open [sample.csv](../sample.csv).
 - [ ] After resizing, right-click the grid: **Reset Column Widths** appears and restores the original layout. It does not appear on a grid you have not resized.
 - [ ] Double-click a **header** cell, press **Escape**, then drag that same column's divider: it still resizes. (Ending an edit must not take the divider with it; likewise after committing an unchanged value.)
 - [ ] Tab to a divider and press **Enter**: the column auto-fits and no cell editor opens. Left/Right resize without also moving the cell selection.
+- [ ] In a CSV with a few hundred rows and many columns, widen a column, scroll well down and to the right, then edit a cell and press **Enter**: the grid stays where it was and the column keeps its width. Type a change in the text editor too: same. Insert a column: the scroll position holds and the widths go back to automatic.
+- [ ] ☑ In a CSV with one column, clear a cell and use **Insert** > **Row Below**: the cleared row stays in the grid as an empty row, a new empty row appears, and the file shows `""` on both lines.
 
 ### Editing
 
@@ -796,7 +815,7 @@ Open [sample.obj](../sample.obj) (with [sample.mtl](../sample.mtl) beside it). I
 
 ## Audio player
 
-Automated tests cover the keys, folder stepping, error message, peak and level maths, ffprobe shaping, the details panel and click-to-seek on jsdom; real playback, real decoding and how the waveform looks need a real VS Code window.
+Automated tests cover the keys, folder stepping, error message, peak and level maths, ffprobe shaping, the details panel, click-to-seek and the meter levels, ballistics and clip latch on jsdom; real playback, real decoding and how the waveform looks need a real VS Code window.
 
 - [ ] Open an `.mp3`, `.wav`, `.ogg`, `.opus` and `.flac` file: each plays, the time, the seek slider and the time left advance, and the info line shows format, size and duration.
 - [ ] Open a file from outside the workspace (Downloads, or a drag onto the window): it plays.
@@ -811,6 +830,7 @@ Automated tests cover the keys, folder stepping, error message, peak and level m
 - [ ] Waveform: a stereo MP3 shows two lanes, a mono WAV one; "Drawing waveform..." appears briefly, then the wave. The played part is accent-coloured and the rest dimmer, in the `light`, `dark` and `green` (terminal) themes, and the playhead and hover time are legible in each.
 - [ ] Click the waveform: playback jumps to that point; drag to scrub (the sound follows, also when the pointer leaves the box while held); the hover time matches where it lands. Resize the pane and change `markcopy.theme`: the wave redraws sharply (try a 150% display scale) with the right colours.
 - [ ] A long file (an hour or more) shows a wave within a few seconds and the page stays responsive while it draws. A file over 150 MB shows the "Waveform skipped" line and still plays.
+- [ ] Channel meters: a stereo file shows L and R bars, a mono file one M bar, a 5.1 WAV six labelled bars. While playing the bars follow the sound and the peak tick holds then falls; on pause they empty. A file with full-scale samples lights the red clip light, which stays until you click the meters or reach the Clear button with Tab and press Enter or Space; a seek past a loud sample does not light it. Check the bars, scale numbers and readouts are legible in `light`, `dark` and `green`, and at a narrow pane width.
 - [ ] An `.m4a` (AAC): the waveform area disappears if VS Code cannot decode it, the details panel still lists the codec, bitrate and tags with ffmpeg installed, and no error is shown.
 - [ ] With Notes on: set In and Out and the range is shaded on the wave; a saved range note is tinted; each note has a marker at the top, and clicking it selects the note and seeks to it. Arrow keys seek once per press, not twice, with the pointer over the wave.
 - [ ] Details: with ffmpeg installed an MP3 with tags lists Format, Codec, Sample rate, Channels, Bitrate, Duration, File size, Peak, RMS, Clipping, then the tags; a tag with `<b>` in it shows as plain text and a long comment wraps. With `markcopy.video.ffmpegPath` pointing nowhere (or ffmpeg removed from PATH) the panel keeps the rows the page knows and shows no error. **Copy details** pastes Markdown.
@@ -848,6 +868,7 @@ Open [sample.mov](../sample.mov). It is two seconds of moving test pattern with 
 - [ ] Play, pause, seek (drag the slider, and click along it), and volume all work from the control bar, and the tone is audible. The time and slider keep up during playback and do not fight a drag.
 - [ ] ★ Seek bar, in every theme: the played part is filled in the accent colour, ending at the thumb's centre at 0, the middle and the end. There is no thumb and no focus ring until the pointer is over it (or it has keyboard focus); under the pointer the track thickens, a round thumb shows, and the stretch from the playhead to the pointer is lightly shaded; a tip above the bar gives the frame and the time under the pointer, stays inside the pane at both ends (also once the frame widens it), and follows the thumb while dragging; a fast sweep across a long clip keeps up without the playing picture stuttering, and a portrait clip gives a narrow frame. On a proxied `.mov` the frames come from the proxy. Press or drag the slider while playing: the video pauses at once and is still paused after you let go, also when you let go outside the bar (the tip then goes). Repeat on the Video Notes scrubber: same pause, the tip shows a timecode, and the fill stops at the playhead line.
 - [ ] Clicking the picture itself toggles play/pause; clicking the control bar does not do it twice.
+- [ ] Channel meters (needs ffmpeg): a moment after the video opens, a strip with one bar per audio channel appears above the control bar, and the picture shrinks to make room rather than being covered. The bars follow the tone while playing and empty on pause. In a split pane about 240 px tall the strip is hidden and the picture keeps its height; a taller one shows the strip, scrolling if it does not fit. A 3.1 or quad file's lanes are named for its speakers, and a file whose audio starts late shows silence until its audio begins. A clip with no audio track, or `markcopy.video.meters` off, shows no strip. In Restricted Mode the strip reads "Channel meters need a trusted workspace."; trusting the folder replaces it with the bars (or removes the note, for a silent file) without reopening the tab. Review mode hides it; closing review mode brings it back. A file that gets a sound copy keeps its meters after the swap. Legible in `light`, `dark` and `green`. Closing the tab during the pass of a long file leaves no ffmpeg process running.
 - [ ] The video is letterboxed and fully visible at any pane width, and never pushes the controls off-screen. Try a very narrow split and a very short one.
 - [ ] Switching to another tab and back keeps the playback position instead of restarting.
 
