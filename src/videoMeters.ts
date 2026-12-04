@@ -83,7 +83,8 @@ export async function measureLevels(
     throw new Error(`ffmpeg exited with code ${result.code}`);
   }
   const levels = stream.finish();
-  if (stream.length === 0) {
+  // Padding windows are not measured: a track with no PCM after its lead has no meters.
+  if (stream.decodedFrames === 0 || stream.length === 0) {
     throw new Error('no audio decoded');
   }
   return {

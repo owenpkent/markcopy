@@ -229,6 +229,22 @@ describe('measureLevels', () => {
     expect(msg.layout).toBe('3.1');
   });
 
+  it('sends no meters when a delayed track decodes to no PCM, and meters when it does', async () => {
+    const empty = vi.fn(async () => ({ code: 0, stdout: '', stderr: '' }));
+    await expect(
+      measureLevels('ffmpeg', 'a.mp4', 1, 100, undefined, empty as never, { leadSec: 2 }),
+    ).rejects.toThrow('no audio decoded');
+    const some = vi.fn(
+      async (_c: string, _a: string[], opts: { onStdoutBytes?: (b: Buffer) => void }) => {
+        opts.onStdoutBytes?.(pcm([[0.5]]));
+        return { code: 0, stdout: '', stderr: '' };
+      },
+    );
+    const msg = await measureLevels('ffmpeg', 'a.mp4', 1, 100, undefined, some as never, {
+      leadSec: 2,
+    });
+    expect(msg.type).toBe('meters');
+  });
   it('rejects a failed run and a track that decoded to nothing', async () => {
     const failed = vi.fn(async () => ({ code: 1, stdout: '', stderr: 'bad' }));
     await expect(

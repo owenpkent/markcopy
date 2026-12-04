@@ -28,6 +28,7 @@ export class MeterStream {
   private inWindow = 0;
   /** Frames seen so far, and the frame index at which the current window closes. */
   private position = 0;
+  private decoded = 0;
   private windowEnd = 0;
   private carry: Buffer = Buffer.alloc(0);
 
@@ -47,6 +48,11 @@ export class MeterStream {
       peak: new Float32Array(1024),
       rms: new Float32Array(1024),
     }));
+  }
+
+  /** Frames of real PCM pushed, not counting padSilence. */
+  get decodedFrames(): number {
+    return this.decoded;
   }
 
   /** Windows finished so far. */
@@ -78,6 +84,7 @@ export class MeterStream {
         this.flushWindow();
       }
     }
+    this.decoded += frames;
     this.carry = Buffer.from(data.subarray(frames * frameBytes));
   }
 
