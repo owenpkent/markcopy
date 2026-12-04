@@ -271,6 +271,23 @@ Most of this is automated in `tests/docxExport.test.ts`, which asserts against t
 - [ ] The exported file opens in **Google Docs** and **LibreOffice Writer** too, with headings, tables, lists and images intact.
 - [ ] **Save as Word…** from the right-click menu of a CSV grid and of a sheet preview exports the grid as a Word table, with no row-number gutter and no tab strip.
 
+### Markdown comments
+
+Needs a Markdown file with a few paragraphs, a table, a list and a code block, and a second window of the same file. Not yet run in a real window.
+
+- [ ] Select a few words in a paragraph, right-click: **Add Comment** is in the selection group and **Show Comments** (or **Hide Comments** when the panel is open) is in the document group. With nothing selected, or a selection that starts in a paragraph and ends past the document (the notice, the pill), **Add Comment** is absent.
+- [ ] **Add Comment** opens the panel with the note field focused and the quote shown; Enter saves, the words turn yellow with a solid underline (other comments yellow with a dotted one, never the blue of a selection), the card appears selected, and `<name>.md.review.yaml` and `<name>.md.review.md` exist beside the file. Escape cancels a draft.
+- [ ] A selection across two paragraphs, across a list and in a table cell each save and colour the right text. Selecting inside a block being edited (**edit mode**) offers no **Add Comment**.
+- [ ] Click a card: the page scrolls to the text and its colour gets stronger. Click coloured text: its card is selected.
+- [ ] Edit the document above a comment (add paragraphs): the comment still colours the same words after the preview redraws. Delete the commented words: the card moves to **Text not found** and keeps its text. Undo: it goes back.
+- [ ] Two paragraphs with the same sentence, a comment on the second: after editing the first, the comment is still on the second.
+- [ ] Light, Dark and Green on black themes: the coloured text, the active colour, the panel, the cards and the focus ring are all legible. At a narrow pane (under 720 px) the panel is a sheet below the page.
+- [ ] Copy a paragraph that holds a comment, and **Copy Whole Document**, **Save as Word** and **Save as PDF**: the output has no panel text and no colour.
+- [ ] On the selected card, tick **Done**: the card shows Done and `done: true` is written, nothing else in the file changes. Untick it. Press **Edit**: the field opens focused with the text; Escape leaves the note as it was; change it and press Enter: the card and the file show the new text, with the quote and lines untouched. Edit the `.review.yaml` in another window while editing: the panel keeps what you typed.
+- [ ] Delete a card, then **Restore nX** brings it back. Edit the `.review.yaml` in another window: the panel updates. Make it invalid: the panel says Read-only and offers no **Add Comment**.
+- [ ] Open the `.review.yaml` with `okstudio_video.review` from the kit (or `python -c` with `Review.load`): it validates, and `export_markdown` gives the same file as `<name>.md.review.md`.
+- [ ] An untitled Markdown document has no **Show Comments** row.
+
 ## Spreadsheet preview (.xlsx)
 
 Open [sample.xlsx](../sample.xlsx) (repo root). It has three sheets (one hidden), a merged title, dates, currency, a percentage, a formula with a stored result, and a formula without one.
@@ -513,6 +530,8 @@ Open [sample.csv](../sample.csv).
 - [ ] After resizing, right-click the grid: **Reset Column Widths** appears and restores the original layout. It does not appear on a grid you have not resized.
 - [ ] Double-click a **header** cell, press **Escape**, then drag that same column's divider: it still resizes. (Ending an edit must not take the divider with it; likewise after committing an unchanged value.)
 - [ ] Tab to a divider and press **Enter**: the column auto-fits and no cell editor opens. Left/Right resize without also moving the cell selection.
+- [ ] In a CSV with a few hundred rows and many columns, widen a column, scroll well down and to the right, then edit a cell and press **Enter**: the grid stays where it was and the column keeps its width. Type a change in the text editor too: same. Insert a column: the scroll position holds and the widths go back to automatic.
+- [ ] ☑ In a CSV with one column, clear a cell and use **Insert** > **Row Below**: the cleared row stays in the grid as an empty row, a new empty row appears, and the file shows `""` on both lines.
 
 ### Editing
 

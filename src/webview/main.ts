@@ -4,7 +4,12 @@ import DOMPurify from 'dompurify';
 import { htmlToMarkdown } from './markdownConvert';
 import { addMedia, applyMedia, beginMediaSet, materializeMedia, snapshotMedia } from './ooxmlMedia';
 import { tableToDelimited, tableToMarkdown } from './table';
-import { enhanceCsvTables, resetColumnWidths } from './csvTable';
+import {
+  captureGridState,
+  enhanceCsvTables,
+  resetColumnWidths,
+  restoreGridState,
+} from './csvTable';
 import { enableCsvEditing, editorIn, gridRefFrom, parkFocus } from './csvEdit';
 import { createMenu, revealLabel, type MenuEntry } from './menu';
 import {
@@ -23,6 +28,7 @@ import { fromHost } from './fromHost';
 import { autoScrollIcon, createAnnouncer, createAutoScroll } from './autoScroll';
 import { diagramHtml } from './diagramHtml';
 import { createHiddenNotice } from './hiddenNotice';
+import { createComments } from './comments';
 // Type only: the host owns the grid operations, and naming them in one place
 // keeps the menu and the writeback from drifting apart. Erased at build time, so
 // no host code follows it into the webview bundle.
@@ -76,6 +82,15 @@ document.addEventListener('securitypolicyviolation', (event) => {
 const hiddenNotice = createHiddenNotice(content, {
   post: (message) => vscode.postMessage(message),
 });
+
+// Comments on the Markdown (src/webview/comments.ts): the panel, the highlights and the
+// quotes. Built here because `render` tells it when the page is replaced.
+const comments = createComments({
+  content,
+  post: (message) => vscode.postMessage(message),
+  toast: (text) => toast(text),
+});
+content.addEventListener('click', (e) => comments.onContentClick(e));
 
 let sourceLines: string[] = [];
 let mermaidConfig: Record<string, unknown> = {};
@@ -214,6 +229,8 @@ function applyRenderMessage(msg: Record<string, any>): void {
     (msg.kind as string) ?? 'markdown',
     Number(msg.docVersion ?? -1),
     msg.revealFragment as string | undefined,
+    // The host says whether this document can have comments; a CSV never does.
+    msg.comments === true && ((msg.kind as string) ?? 'markdown') === 'markdown',
   ).finally(() => {
     rendersInFlight--;
     renderSettledAt = Date.now();
@@ -254,6 +271,12 @@ window.addEventListener('message', (e: MessageEvent) => {
         toast(msg.text);
       }
       break;
+    // Comments: the host's state, an error, and the toast after Copy as Markdown.
+    case 'review':
+    case 'reviewError':
+    case 'toast':
+      comments.onMessage(msg);
+      break;
     case 'scrollToLine':
       // A playing preview leads. The host stops sending editor scrolls once told,
       // but one already in flight (pressing Start, or a file switch while playing)
@@ -287,6 +310,9 @@ function toast(text: string): void {
 // ---------------------------------------------------------------------------
 // Rendering
 // ---------------------------------------------------------------------------
+// Counts renders, so one that finishes after a newer one started can tell it was superseded.
+let renderGeneration = 0;
+
 async function render(
   html: string,
   source: string,
@@ -310,10 +336,15 @@ async function render(
   kind: string,
   docVersion: number,
   revealFragment: string | undefined,
+  commentsOk: boolean,
 ): Promise<void> {
+  const generation = ++renderGeneration;
   const docChanged = docKey !== currentDocKey;
   currentDocKey = docKey;
   if (docChanged) {
+    // Before anything is awaited: the old document's comments must not stay on screen, or be
+    // acted on, while this one draws.
+    comments.leaveDocument();
     // A scroll report still queued was measured in the previous document.
     if (syncRaf) {
       cancelAnimationFrame(syncRaf);
@@ -353,7 +384,15 @@ async function render(
   // formatting HTML, data-source-line attributes, and the mermaid placeholder
   // (<pre class="mermaid-src">) intact. The CSP enforces the remote image
   // setting for every image load, including srcset, SVG, and CSS URLs.
+  //
+  // A CSV grid scrolls inside its own wrapper, which is about to be replaced
+  // along with the column widths the reader set, so both are noted first. Only
+  // for a redraw of the same CSV: a workbook redraws to show a different sheet,
+  // and one sheet's widths and position mean nothing on another.
+  const gridState =
+    !docChanged && document.body.dataset.mcKind === 'csv' ? captureGridState(content) : undefined;
   content.innerHTML = DOMPurify.sanitize(html);
+  comments.pageChanged();
   // A Word or PowerPoint picture is a reference until its bytes arrive; any
   // that already have (a redraw after a settings change, say) show at once.
   applyMedia(content);
@@ -362,10 +401,22 @@ async function render(
   // its raw `$...$` / source text before the library finishes importing.
   await renderKatex();
   await renderMermaid();
+  // A newer render has replaced the page while a library was loading or a diagram drawing:
+  // everything below belongs to the page it drew, not to the one now shown.
+  if (generation !== renderGeneration) {
+    return;
+  }
   // Hang the drag-to-resize handles off a CSV grid's column headers, and make the
   // grid's own scroller drive preview -> editor sync (the page itself does not
   // scroll in the CSV layout, so the window listener never fires there).
   enhanceCsvTables(content);
+  // Before the editing below restores focus: it scrolls the focused cell into
+  // view by the shortest route, which is no move at all once the grid is back
+  // where the reader left it. The scroll this fires is ours, not the reader's,
+  // so it is kept out of preview -> editor sync like the other programmatic ones.
+  if (restoreGridState(content, gridState)) {
+    suppressSyncTo(scrollTop());
+  }
   // `docVersion` is the parameter, deliberately, not a shared latest-render
   // global: it pins the edit to the version *this* grid was drawn from. Reading
   // a global here would stamp a grid that a later render had already replaced
@@ -392,6 +443,8 @@ async function render(
   } else if (docChanged) {
     scrollToTop();
   }
+  // Last: the quotes are looked for in the finished page (math and diagrams drawn).
+  comments.afterRender(docKey, commentsOk);
 }
 
 async function renderMermaid(): Promise<void> {
@@ -1233,6 +1286,9 @@ function buildMenu(target: HTMLElement): MenuEntry[] {
     entries.push(...copies, { kind: 'divider' });
   }
 
+  // A comment on the selected text, when it sits in the rendered document.
+  const commentRows = cellEditor ? [] : comments.selectionEntries();
+
   // Look the selected words up on the web. The host opens the URL, through the
   // same https-only path a clicked link takes.
   if (query) {
@@ -1242,8 +1298,12 @@ function buildMenu(target: HTMLElement): MenuEntry[] {
         label: searchLabel(query),
         run: () => vscode.postMessage({ type: 'openLink', href: googleSearchUrl(query) }),
       },
+      ...commentRows,
       { kind: 'divider' },
     );
+  }
+  if (!query && commentRows.length > 0) {
+    entries.push(...commentRows, { kind: 'divider' });
   }
 
   // Row and column edits, when the pointer is over a grid that can take them.
@@ -1276,6 +1336,7 @@ function buildMenu(target: HTMLElement): MenuEntry[] {
       run: () => auto.toggle(),
     });
   }
+  entries.push(...comments.panelEntry());
   entries.push({ kind: 'divider' });
   // The default app for an executable is the executable, and for a package it
   // is an installer: this row would run or install the file the reader opened a

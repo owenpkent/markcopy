@@ -1,9 +1,9 @@
 // A parsed review sidecar, following okstudio_video/schema/review.schema.json in
 // owenpkent/okstudio-video-kit (video notes at 467ec02; `media` and `region` from
-// PR #4, branch feat/image-region; `media: audio` from feat/audio-media). Types only. The schema sets
+// PR #4, branch feat/image-region; `media: audio` from feat/audio-media; `media: text` from feat/text-review). Types only. The schema sets
 // additionalProperties false everywhere, so these carry no extra fields.
 
-export type ReviewMedia = 'video' | 'image' | 'audio';
+export type ReviewMedia = 'video' | 'image' | 'audio' | 'text';
 export type ReviewTarget = 'source' | 'render';
 export type ReviewKind = 'note' | 'keep' | 'reject';
 export type ReviewStatus = 'none' | 'needs_review' | 'in_progress' | 'approved' | 'rejected';
@@ -29,6 +29,18 @@ export interface ReviewAsset {
   notes?: string;
 }
 
+/** What a text note is about, as the page showed it: `exact` is displayed text, not source syntax. */
+export interface ReviewQuote {
+  exact: string;
+  /** Up to about 32 characters of displayed text before `exact`. */
+  prefix?: string;
+  /** Up to about 32 characters of displayed text after `exact`. */
+  suffix?: string;
+}
+
+/** `[first, last]`: 1-based inclusive source lines. */
+export type ReviewLines = [number, number];
+
 export interface ReviewFileNote {
   id: string;
   target: ReviewTarget;
@@ -43,6 +55,10 @@ export interface ReviewFileNote {
   point?: ReviewPoint;
   /** Never together with `point`. */
   region?: ReviewRegion;
+  /** A text note's anchor: required for `media: text`, absent from every other media. */
+  quote?: ReviewQuote;
+  /** A text note's source lines: optional, and only for `media: text`. */
+  lines?: ReviewLines;
   done: boolean;
   applied_op?: string | null;
   checkpoint?: string | null;
@@ -57,7 +73,7 @@ export interface ReviewFile {
   source: string;
   /** Absent means video. */
   media?: ReviewMedia;
-  /** Required for a video, optional for an image or audio file (and then still above 0). */
+  /** Required for a video, optional for an image, audio or text file (and then still above 0). */
   fps?: number;
   /** Integer high-water mark, 1 or more. */
   next_note_id?: number;

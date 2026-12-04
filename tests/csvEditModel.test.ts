@@ -28,6 +28,10 @@ function applyAll(text: string, edits: CsvCellEdit[]): string {
     .reduce((out, edit) => out.slice(0, edit.start) + edit.text + out.slice(edit.end), text);
 }
 
+// What the grid would show for a document: one array of cells per row.
+const cellsOf = (text: string, delimiter = ','): string[][] =>
+  parseDelimited(text, delimiter).records.map((record) => record.cells);
+
 const slice = (text: string, delimiter: string, row: number, col: number): string => {
   const span = parseDelimited(text, delimiter).records[row].spans[col];
   return text.slice(span.start, span.end);
@@ -221,6 +225,21 @@ describe('cellEdit', () => {
     expect(records[1].cells).toEqual(['A,1', 'B"2', 'first']);
     expect(records[2].cells).toEqual(['Gadget', '12', 'C\n3']);
   });
+
+  it('keeps the row when the only field of a one-column file is cleared', () => {
+    const one = 'a\nb\nc\n';
+    const out = apply(one, cellEdit(one, ',', 1, 0, ''));
+    expect(out).toBe('a\n""\nc\n');
+    expect(cellsOf(out)).toEqual([['a'], [''], ['c']]);
+    // And the row is still there to type into again.
+    expect(apply(out, cellEdit(out, ',', 1, 0, 'b'))).toBe(one);
+  });
+
+  it('clears a field bare when the row has others to hold its line', () => {
+    expect(apply(text, cellEdit(text, ',', 1, 1, ''))).toBe(
+      'name,qty,note\nWidget,,first\nGadget,12,second',
+    );
+  });
 });
 
 // Rows and columns, as the grid's Insert and Delete menus ask for them. Every
@@ -268,11 +287,17 @@ describe('gridEdits: rows', () => {
     );
   });
 
-  it('gives a single-column file a single empty field', () => {
+  // A bare newline would be a blank line, and the parser does not count a blank
+  // line as a record: the menu would run and no row would appear.
+  it('gives a single-column file a row the grid can show, a quoted empty field', () => {
     const one = 'a\nb\n';
-    expect(applyAll(one, gridEdits(one, ',', 'insertRowAbove', { line: 1, column: 0 }))).toBe(
-      'a\n\nb\n',
-    );
+    const above = applyAll(one, gridEdits(one, ',', 'insertRowAbove', { line: 1, column: 0 }));
+    expect(above).toBe('a\n""\nb\n');
+    expect(cellsOf(above)).toEqual([['a'], [''], ['b']]);
+
+    const below = applyAll(one, gridEdits(one, ',', 'insertRowBelow', { line: 1, column: 0 }));
+    expect(below).toBe('a\nb\n""\n');
+    expect(cellsOf(below)).toEqual([['a'], ['b'], ['']]);
   });
 
   it('deletes a row along with the line ending that closes it', () => {
@@ -408,6 +433,19 @@ describe('gridEdits: columns', () => {
     // rule of its own about it.
     const one = 'a\nb\n';
     expect(applyAll(one, gridEdits(one, ',', 'deleteColumn', { line: 0, column: 0 }))).toBe('\n\n');
+  });
+
+  it('keeps a row whose one remaining field is empty', () => {
+    // Deleting the first column leaves the middle row nothing but an empty
+    // field. Left as a blank line it would drop out and `x` would move up a row.
+    const gappy = 'h1,h2\na,\nb,x\n';
+    const out = applyAll(gappy, gridEdits(gappy, ',', 'deleteColumn', { line: 0, column: 0 }));
+    expect(out).toBe('h2\n""\nx\n');
+    expect(cellsOf(out)).toEqual([['h2'], [''], ['x']]);
+    // The other way round there is something left to show, and nothing changes.
+    expect(applyAll(gappy, gridEdits(gappy, ',', 'deleteColumn', { line: 0, column: 1 }))).toBe(
+      'h1\na\nb\n',
+    );
   });
 
   it('does nothing without a column to address', () => {

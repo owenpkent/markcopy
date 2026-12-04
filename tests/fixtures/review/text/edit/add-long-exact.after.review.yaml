@@ -1,0 +1,24 @@
+version: 1
+id: dddddddddddd
+source: empty.md
+media: text
+next_note_id: 2
+asset:
+  rating: 0
+  status: none
+  keywords: []
+  notes: ''
+notes:
+- id: n1
+  target: source
+  quote: {exact: 'The extension reads the document''s rendered text, so a quote is
+      what the reader sees and not the Markdown source that produced it, however long
+      it runs', prefix: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx, suffix: yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy}
+  lines: [20, 22]
+  kind: note
+  text: Too long.
+  done: false
+  applied_op: null
+  checkpoint: null
+  drawing: []
+  created: '2026-01-02T03:04:05'

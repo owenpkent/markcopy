@@ -276,6 +276,154 @@ describe('bullets', () => {
     expect(html).toContain('<li>One</li>');
     expect(html).toContain('<p>Plain line</p>');
   });
+
+  // What a real master says: body text bullets at every level.
+  const BULLETED_BODY =
+    '<p:bodyStyle><a:lvl1pPr><a:buChar char="&#8226;"/></a:lvl1pPr></p:bodyStyle>';
+  const plain = (ph: { type?: string; idx?: number }, text: string, y: number): string =>
+    spShape({
+      ph,
+      xfrm: xfrmXml(0, y, 6000000, 400000),
+      txBody: txBodyXml(paraXml({ runs: runXml(text) })), // says nothing about bullets
+    });
+
+  it('does not bullet the footer, date or slide number: they are furniture, not body text', () => {
+    const spTree =
+      plain({ type: 'ftr', idx: 11 }, 'Footer text', 0) +
+      plain({ type: 'dt', idx: 10 }, '1 June', 500000) +
+      plain({ type: 'sldNum', idx: 12 }, '7', 1000000);
+    const html = renderDeckHtml(
+      buildPptx({ slides: [{ spTree }], masterTxStyles: BULLETED_BODY }),
+    ).html;
+    expect(html).toContain('Footer text');
+    expect(html).toContain('1 June');
+    expect(html).not.toContain('<li>');
+  });
+
+  it("takes a subtitle's <a:buNone/> from its layout placeholder", () => {
+    const layoutSubtitle = spShape({
+      ph: { type: 'subTitle', idx: 1 },
+      xfrm: xfrmXml(0, 0, 6000000, 1000000),
+      txBody: txBodyXml(paraXml({}), '<a:lvl1pPr><a:buNone/></a:lvl1pPr>'),
+    });
+    const html = renderDeckHtml(
+      buildPptx({
+        slides: [{ spTree: plain({ type: 'subTitle', idx: 1 }, 'A subtitle', 0) }],
+        layoutPlaceholders: layoutSubtitle,
+        masterTxStyles: BULLETED_BODY,
+      }),
+    ).html;
+    expect(html).toContain('A subtitle');
+    expect(html).not.toContain('<li>');
+  });
+
+  it('does not bullet a subtitle when nothing in the deck says either way', () => {
+    const html = renderDeckHtml(
+      buildPptx({ slides: [{ spTree: plain({ type: 'subTitle', idx: 1 }, 'A subtitle', 0) }] }),
+    ).html;
+    expect(html).toContain('A subtitle');
+    expect(html).not.toContain('<li>');
+  });
+
+  it('follows the master for a body paragraph that does not say: bulleted, numbered or neither', () => {
+    const body = plain({ type: 'body', idx: 1 }, 'Body line', 0);
+    const withMaster = (lvl1: string): string =>
+      renderDeckHtml(
+        buildPptx({
+          slides: [{ spTree: body }],
+          masterTxStyles: `<p:bodyStyle><a:lvl1pPr>${lvl1}</a:lvl1pPr></p:bodyStyle>`,
+        }),
+      ).html;
+    expect(withMaster('<a:buChar char="&#8226;"/>')).toContain('<li>Body line</li>');
+    expect(withMaster('<a:buAutoNum type="arabicPeriod"/>')).toContain('<ol class=');
+    expect(withMaster('<a:buNone/>')).not.toContain('<li>');
+    // And still bullets by default when the master is silent too.
+    expect(renderDeckHtml(buildPptx({ slides: [{ spTree: body }] })).html).toContain(
+      '<li>Body line</li>',
+    );
+  });
+
+  it("lets a paragraph's own <a:pPr> outrank the master", () => {
+    const body = spShape({
+      ph: { type: 'body', idx: 1 },
+      xfrm: xfrmXml(0, 0, 6000000, 3000000),
+      txBody: txBodyXml(paraXml({ bullet: 'char', runs: runXml('Own bullet') })),
+    });
+    const html = renderDeckHtml(
+      buildPptx({
+        slides: [{ spTree: body }],
+        masterTxStyles: '<p:bodyStyle><a:lvl1pPr><a:buNone/></a:lvl1pPr></p:bodyStyle>',
+      }),
+    ).html;
+    expect(html).toContain('<li>Own bullet</li>');
+  });
+
+  /** A layout or master placeholder: where it sits and what its list style says. */
+  const styled = (ph: { type?: string; idx?: number }, lvl1: string): string =>
+    spShape({
+      ph,
+      xfrm: xfrmXml(0, 0, 6000000, 400000),
+      txBody: txBodyXml(paraXml({}), lvl1 === '' ? '' : `<a:lvl1pPr>${lvl1}</a:lvl1pPr>`),
+    });
+
+  // A Two Content layout: the right-hand column is index 2, and so is the
+  // master's date. The column inherits from the master's body, which it finds
+  // by type; looked up by index it lands on the date instead.
+  it("inherits a content column's bullets from the master body, not from whatever shares its index", () => {
+    const html = renderDeckHtml(
+      buildPptx({
+        slides: [{ spTree: plain({ idx: 2 }, 'Right column', 0) }],
+        layoutPlaceholders: styled({ idx: 2 }, ''),
+        masterPlaceholders:
+          styled({ type: 'body', idx: 1 }, '') + styled({ type: 'dt', idx: 2 }, '<a:buNone/>'),
+        masterTxStyles: BULLETED_BODY,
+      }),
+    ).html;
+    expect(html).toContain('<li>Right column</li>');
+  });
+
+  it("takes the date's own style from the master date, by type, whatever its index", () => {
+    // The slide's date is index 10 and the master's is index 2: no index in common.
+    const html = renderDeckHtml(
+      buildPptx({
+        slides: [{ spTree: plain({ type: 'dt', idx: 10 }, '1 June', 0) }],
+        layoutPlaceholders: styled({ type: 'dt', idx: 10 }, ''),
+        masterPlaceholders:
+          styled({ type: 'body', idx: 1 }, '') +
+          styled({ type: 'dt', idx: 2 }, '<a:buChar char="&#8226;"/>'),
+      }),
+    ).html;
+    expect(html).toContain('<li>1 June</li>');
+  });
+
+  // A layout can state idx="1" on one body placeholder and nothing on another.
+  // Nothing means index 0, so a slide body that states nothing is the second.
+  it('reads an omitted placeholder index as 0 when matching a slide to its layout', () => {
+    const layoutPlaceholders =
+      styled({ type: 'body', idx: 1 }, '<a:buNone/>') +
+      styled({ type: 'body' }, '<a:buChar char="&#8226;"/>');
+    const render = (ph: { type?: string; idx?: number }): string =>
+      renderDeckHtml(
+        buildPptx({ slides: [{ spTree: plain(ph, 'Body line', 0) }], layoutPlaceholders }),
+      ).html;
+    expect(render({ type: 'body' })).toContain('<li>Body line</li>');
+    // And the one that does state its index still finds its own.
+    expect(render({ type: 'body', idx: 1 })).not.toContain('<li>');
+  });
+
+  it('does not let an omitted index match a placeholder of another type', () => {
+    // The title also omits its index. A body that omits its own is not the title.
+    const layoutPlaceholders =
+      styled({ type: 'title' }, '<a:buNone/>') +
+      styled({ type: 'body', idx: 1 }, '<a:buChar char="&#8226;"/>');
+    const html = renderDeckHtml(
+      buildPptx({
+        slides: [{ spTree: plain({ type: 'body' }, 'Body line', 0) }],
+        layoutPlaceholders,
+      }),
+    ).html;
+    expect(html).toContain('<li>Body line</li>');
+  });
 });
 
 describe('tables', () => {
