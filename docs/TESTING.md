@@ -530,6 +530,8 @@ Open [sample.csv](../sample.csv).
 - [ ] After resizing, right-click the grid: **Reset Column Widths** appears and restores the original layout. It does not appear on a grid you have not resized.
 - [ ] Double-click a **header** cell, press **Escape**, then drag that same column's divider: it still resizes. (Ending an edit must not take the divider with it; likewise after committing an unchanged value.)
 - [ ] Tab to a divider and press **Enter**: the column auto-fits and no cell editor opens. Left/Right resize without also moving the cell selection.
+- [ ] In a CSV with a few hundred rows and many columns, widen a column, scroll well down and to the right, then edit a cell and press **Enter**: the grid stays where it was and the column keeps its width. Type a change in the text editor too: same. Insert a column: the scroll position holds and the widths go back to automatic.
+- [ ] ☑ In a CSV with one column, clear a cell and use **Insert** > **Row Below**: the cleared row stays in the grid as an empty row, a new empty row appears, and the file shows `""` on both lines.
 
 ### Editing
 
