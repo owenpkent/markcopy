@@ -1,5 +1,5 @@
 import {
-  GO_MODULE_ROWS,
+  GO_MAX_DEPS,
   goModuleRows,
   goProperties,
   parseModinfo,
@@ -53,7 +53,8 @@ function clean(label: string, text: string | undefined, limit = 1024): void {
 }
 
 function checkParsed(parsed: ParsedModinfo): void {
-  if (parsed.deps.length > GO_MODULE_ROWS || parsed.depTotal < parsed.deps.length) {
+  // The reader keeps up to GO_MAX_DEPS; the pages draw at most GO_MODULE_ROWS of them themselves.
+  if (parsed.deps.length > GO_MAX_DEPS || parsed.depTotal < parsed.deps.length) {
     throw new CostError(`${parsed.deps.length} dependencies of ${parsed.depTotal}`);
   }
   if (parsed.settings.length > MAX_SETTINGS) {

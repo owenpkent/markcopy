@@ -380,3 +380,51 @@ describe('unzstdUntil and unxzUntil', () => {
     await expect(unxzUntil(b64(VECTOR_XZ_ZEROS), 1024, () => false)).rejects.toThrow(PackageError);
   });
 });
+
+describe('unzstdUntil limits', () => {
+  const frame = b64(VECTOR_ZST);
+  const frames = (count: number): Uint8Array =>
+    concat(...Array.from({ length: count }, () => frame));
+  const collect = (data: Uint8Array, limits?: { maxFrames: number; maxShift: number }): number => {
+    let total = 0;
+    unzstdUntil(
+      data,
+      64 * MIB,
+      (chunk) => {
+        total += chunk.length;
+        return false;
+      },
+      limits,
+    );
+    return total;
+  };
+
+  it('keeps the default frame cap: sixteen frames decode and seventeen are refused', () => {
+    expect(collect(frames(16))).toBe(16 * 10240);
+    expect(() => collect(frames(17))).toThrow('more compressed streams');
+  });
+
+  it('counts skippable frames against the default cap too', () => {
+    const skippable = new Uint8Array([0x50, 0x2a, 0x4d, 0x18, 0, 0, 0, 0]);
+    const input = concat(frame, ...Array.from({ length: 16 }, () => skippable));
+    expect(() => collect(input)).toThrow('more compressed streams');
+  });
+
+  it('lifts the frame cap when the caller passes its own limits', () => {
+    const limits = { maxFrames: 64, maxShift: 4 * 1024 * MIB };
+    expect(collect(frames(17), limits)).toBe(17 * 10240);
+    expect(collect(frames(64), limits)).toBe(64 * 10240);
+    expect(() => collect(frames(65), limits)).toThrow('more compressed streams');
+  });
+
+  it('applies the caller shift limit as well', () => {
+    expect(() => collect(frames(2), { maxFrames: 64, maxShift: 1 })).toThrow(PackageError);
+  });
+
+  it('does not let any limits lift the window cap', () => {
+    // Descriptor 0 (no content size), window byte 0xA7 (about 1.875 GiB), then one RLE block.
+    const hugeWindow = new Uint8Array([0x28, 0xb5, 0x2f, 0xfd, 0x00, 0xa7, 0x03, 0x00, 0x04, 0x00]);
+    const limits = { maxFrames: 1000, maxShift: Number.MAX_SAFE_INTEGER };
+    expect(() => collect(hugeWindow, limits)).toThrow('larger Zstandard window');
+  });
+});

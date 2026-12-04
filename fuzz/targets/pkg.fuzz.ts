@@ -1,6 +1,6 @@
 import { bytesSource } from '../../src/binary/reader';
 import { PackageError, readPackage, renderPackageHtml, type PackageInfo } from '../../src/pkg';
-import { checkNoSecrets, checkPage, startCost } from './binaryOracle';
+import { checkNoSecrets, checkPage, shownText, startCost } from './binaryOracle';
 
 export { CostError, MAX_HEAP_GROWTH, MAX_HTML_CHARS, MAX_MILLISECONDS } from './binaryOracle';
 
@@ -147,9 +147,29 @@ export async function readAndCheck(input: Buffer, fileName: string): Promise<str
   done(html);
   checkPage(fileName, html, input, info);
   if (info !== undefined) {
-    checkNoSecrets(fileName, info.format, html, input, info);
+    await checkNoSecrets(fileName, info.format, html, input, info, (other) =>
+      readForSecrets(other, fileName),
+    );
   }
   return html;
+}
+
+/** The text checkNoSecrets compares for another file read the same way; '' when it is refused. */
+async function readForSecrets(input: Uint8Array, fileName: string): Promise<string> {
+  try {
+    const read = await readPackage(bytesSource(input), fileName);
+    const html = renderPackageHtml(read, {
+      fileName,
+      fileSize: input.length,
+      sha256: 'f'.repeat(64),
+    });
+    return shownText(html, read);
+  } catch (err) {
+    if (err instanceof PackageError) {
+      return '';
+    }
+    throw err;
+  }
 }
 
 // readPackage is async (it reads through a ByteSource), so this target is too;

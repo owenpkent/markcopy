@@ -1,0 +1,24 @@
+version: 1
+id: dddddddddddd
+source: empty.md
+media: text
+next_note_id: 2
+asset:
+  rating: 0
+  status: none
+  keywords: []
+  notes: ''
+notes:
+- id: n1
+  target: source
+  quote: {exact: 'First paragraph.
+
+      Second paragraph, with a comma.'}
+  lines: [3, 5]
+  kind: note
+  text: Merge these.
+  done: false
+  applied_op: null
+  checkpoint: null
+  drawing: []
+  created: '2026-01-02T03:04:05'

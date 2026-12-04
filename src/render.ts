@@ -539,9 +539,25 @@ function addSourceLineMapping(md: MarkdownItInstance): void {
         // Exclusive end line, so the webview can edit exactly lines [start, end).
         token.attrSet('data-source-end', String(token.map[1]));
       }
-      return original
+      const html = original
         ? original(tokens, idx, options, env, self)
         : self.renderToken(tokens, idx, options);
+      // markdown-it's fence rule returns the highlighter's output verbatim when it starts
+      // with `<pre`, which drops the token's attributes: put the line range on that tag, so a
+      // fenced block is a source block like the rest (scroll sync, copy, comments).
+      if (
+        (name === 'fence' || name === 'code_block') &&
+        token.map &&
+        token.level === 0 &&
+        /^<pre(?=[\s>])/.test(html) &&
+        !/^<pre[^>]*\bdata-source-line=/.test(html)
+      ) {
+        return html.replace(
+          /^<pre/,
+          `<pre data-source-line="${token.map[0]}" data-source-end="${token.map[1]}"`,
+        );
+      }
+      return html;
     };
   }
 }
