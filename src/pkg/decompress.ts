@@ -229,6 +229,53 @@ interface ZstdFrame {
 }
 
 /**
+ * Whether the compressed block whose content starts at `block` would keep fzstd
+ * decoding forever. A block's Huffman tree may be stored as weights coded with an
+ * FSE table, and a table that gives one symbol every state takes no bits per
+ * weight: fzstd reads until the bits run out, so it never stops. No encoder writes
+ * such a table and the reference decoder refuses it.
+ */
+function endlessWeights(data: Uint8Array, block: number): boolean {
+  // The literals section header: type 2 brings a tree, and the size format sets the length.
+  const head = data[block];
+  if ((head & 3) !== 2) {
+    return false;
+  }
+  const tree = block + [3, 3, 4, 5][(head >> 2) & 3];
+  // From 128 up, the weights are stored plainly and there is no table.
+  if (!(data[tree] < 128)) {
+    return false;
+  }
+  const table = data.subarray(tree + 1);
+  const log = (table[0] & 15) + 5;
+  // fzstd refuses a larger table itself.
+  if (log > 6) {
+    return false;
+  }
+  let bit = 4;
+  const peek = (count: number): number =>
+    ((table[bit >> 3] | (table[(bit >> 3) + 1] << 8)) >> (bit & 7)) & ((1 << count) - 1);
+  // Symbols in order: skip the ones with no states (a 1, then 2-bit runs of more of
+  // them while the run is 3), and the next either takes every state (all ones) or not.
+  for (let symbol = 0; symbol < 256; symbol++) {
+    if (peek(log + 1) === (2 << log) - 1) {
+      return true;
+    }
+    if (peek(log) !== 1) {
+      return false;
+    }
+    bit += log;
+    let run = 3;
+    while (run === 3 && symbol < 256) {
+      run = peek(2);
+      bit += 2;
+      symbol += run;
+    }
+  }
+  return false;
+}
+
+/**
  * Walk the frames of the input, reading only headers, and yield the data
  * frames one at a time. A check on the first frame is not a check: fzstd sizes
  * its window from each frame's own header, so each one is validated here before
@@ -310,6 +357,9 @@ function* zstdFrames(data: Uint8Array, max: number, limits: ZstdLimits): Generat
       const type = (header >> 1) & 3;
       const size = header >> 3;
       if (type === 3 || size > ZSTD_MAX_BLOCK) {
+        throw new PackageError(DAMAGED);
+      }
+      if (type === 2 && endlessWeights(data, at + 3)) {
         throw new PackageError(DAMAGED);
       }
       shifted += Math.max(window, 1);

@@ -541,6 +541,7 @@ describe('edit validators', () => {
     expect(isReviewDelete({ type: 'reviewDelete', id: 'n2' }, ids)).toBe(true);
     expect(isReviewDelete({ type: 'reviewDelete', id: 'n3' }, ids)).toBe(false);
     expect(isReviewDelete({ type: 'reviewDelete', id: 'n2', force: true }, ids)).toBe(false);
+    expect(isReviewDelete({ type: 'reviewDelete', id: 'n2', '': 1 }, ids)).toBe(false);
     expect(isReviewDelete({ type: 'reviewDelete', id: ['n2'] }, ids)).toBe(false);
   });
 

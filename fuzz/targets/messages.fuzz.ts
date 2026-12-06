@@ -451,7 +451,7 @@ function checkReview(raw: unknown, durationSec: number | undefined, fps: number)
       fail('review', 'accepted a pin outside the picture', raw);
     }
     const extra = Object.keys(m).find((k) => !['type', 'at', 'out', 'text', 'point'].includes(k));
-    if (extra) {
+    if (extra !== undefined) {
       fail('review', 'accepted an unexpected field', raw);
     }
   }

@@ -208,6 +208,18 @@ export interface DebSpec {
   omitData?: boolean;
 }
 
+/**
+ * A Zstandard frame of one compressed block whose Huffman weights are coded with the
+ * given FSE table bytes. With a table that gives one symbol every state, fzstd on its
+ * own never returns.
+ */
+export function zstdWeights(table: number[] = [0xf1, 0x07]): Uint8Array {
+  const tree = [...table, 1, 1, 1, 1];
+  const coded = tree.length + 2;
+  const body = [0x42, (coded & 3) << 6, coded >> 2, tree.length, ...tree, 1, 0];
+  return new Uint8Array([0x28, 0xb5, 0x2f, 0xfd, 0, 0x38, (body.length << 3) | 5, 0, 0, ...body]);
+}
+
 export function buildDeb(spec: DebSpec = {}): Uint8Array {
   const files: TarSpec[] = [{ name: './control', data: spec.control ?? CONTROL }];
   for (const [name, data] of Object.entries(spec.files ?? {})) {

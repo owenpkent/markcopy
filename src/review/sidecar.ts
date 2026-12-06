@@ -70,14 +70,17 @@ function mediaOf(data: Record<string, unknown>): ReviewMedia {
 const STATUSES = ['none', 'needs_review', 'in_progress', 'approved', 'rejected'];
 const TOOLS = ['arrow', 'line', 'box', 'free'];
 
-/** A key the schema does not list: it sets additionalProperties false everywhere. */
+/**
+ * A key the schema does not list: it sets additionalProperties false everywhere.
+ * Compare the answer with undefined: a key can be the empty string.
+ */
 function unknownKey(obj: Record<string, unknown>, allowed: string[]): string | undefined {
   return Object.keys(obj).find((k) => !allowed.includes(k));
 }
 
 /** The kit's `_clean_quote`: exact, then optional prefix and suffix, all strings, exact not empty. */
 function quoteError(quote: unknown, at: string): string | null {
-  if (!isObject(quote) || unknownKey(quote, ['exact', 'prefix', 'suffix'])) {
+  if (!isObject(quote) || unknownKey(quote, ['exact', 'prefix', 'suffix']) !== undefined) {
     return `${at}.quote must be an object with exact, and optionally prefix and suffix`;
   }
   for (const key of ['exact', 'prefix', 'suffix']) {
@@ -129,7 +132,7 @@ function noteError(note: unknown, index: number, media: ReviewMedia): string | n
     'drawing',
     'created',
   ]);
-  if (extra) {
+  if (extra !== undefined) {
     return `${at} has an unknown field "${extra}"`;
   }
   const image = media === 'image';
@@ -236,7 +239,7 @@ function noteError(note: unknown, index: number, media: ReviewMedia): string | n
     for (const d of note.drawing) {
       const valid =
         isObject(d) &&
-        !unknownKey(d, ['tool', 'color', 'points']) &&
+        unknownKey(d, ['tool', 'color', 'points']) === undefined &&
         TOOLS.includes(d.tool as string) &&
         Array.isArray(d.points) &&
         d.points.every(isPair) &&
@@ -267,7 +270,7 @@ export function reviewFileError(data: unknown): string | null {
     'asset',
     'notes',
   ]);
-  if (extra) {
+  if (extra !== undefined) {
     return `Unknown field "${extra}"`;
   }
   if ('media' in data && !MEDIA.includes(data.media as string)) {
@@ -300,7 +303,10 @@ export function reviewFileError(data: unknown): string | null {
   }
   if ('asset' in data) {
     const asset = data.asset;
-    if (!isObject(asset) || unknownKey(asset, ['rating', 'status', 'keywords', 'notes'])) {
+    if (
+      !isObject(asset) ||
+      unknownKey(asset, ['rating', 'status', 'keywords', 'notes']) !== undefined
+    ) {
       return '"asset" is not valid';
     }
     if (

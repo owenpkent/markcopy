@@ -21,6 +21,7 @@ import {
   VECTOR_XZ_ZEROS,
   VECTOR_ZST,
   VECTOR_ZST_ZEROS,
+  zstdWeights,
 } from './debFixture';
 
 const MIB = 1024 * 1024;
@@ -290,6 +291,26 @@ describe('gzip header guards', () => {
     const deflated = gzipSync(utf8('crc')).subarray(10);
     const data = concat(new Uint8Array(head(2)), new Uint8Array([0xaa, 0xbb]), deflated);
     expect(text(gunzipBounded(data, MIB))).toBe('crc');
+  });
+});
+
+// Each of these makes fzstd loop forever, so a failure here is a hang, not a wrong answer.
+describe('Zstandard Huffman weights that never end', () => {
+  it.each([
+    ['the first symbol takes all 64 states', [0xf1, 0x07]],
+    ['the first symbol takes all 32 states', [0xf0, 0x03]],
+    ['after one symbol with no states', [0x11, 0xf0, 0x07]],
+    ['after a run of symbols with no states', [0x11, 0xcc, 0x1f]],
+  ])('refuses a table where %s', (_name, table) => {
+    expect(() => unzstdBounded(zstdWeights(table), MIB)).toThrow('damaged');
+  });
+
+  it('refuses the block in a later frame and delivers the frame before it', () => {
+    let length = 0;
+    const input = concat(b64(VECTOR_ZST), zstdWeights());
+    const run = () => unzstdUntil(input, MIB, (chunk) => void (length += chunk.length));
+    expect(run).toThrow('damaged');
+    expect(length).toBe(10240);
   });
 });
 

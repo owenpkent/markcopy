@@ -263,6 +263,8 @@ What the work found, each now fixed with a unit test and its input kept as a see
 | `step` target                            | The assembly walk had no visit cap: a shared node is exponential, a cycle endless                     | Not known: the engine builds a fresh object per node |
 | `audio-probe` target                     | A fractional channel count rounded to "0 channels"                                                    | No: ffprobe reports whole numbers                    |
 | Writing `file-source`                    | The target itself first shaped package inputs wrongly; a planted short-read bug showed it was blind   | n/a (harness)                                        |
+| `pkg-deb` nightly, 2026-12-04            | A Zstandard block whose Huffman weight table takes no bits per symbol made `fzstd` loop forever       | Yes; the worker's 15 second limit ended it           |
+| `messages` nightly, 2026-12-04           | An extra field named with the empty string passed the review validators and the sidecar reader        | Yes; the field was never used                        |
 
 ## Measurements, 2026-11-23
 
