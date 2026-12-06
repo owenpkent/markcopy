@@ -231,6 +231,15 @@ export function zstdWeights(table: number[] = [0xf1, 0x07]): ZstdBlock {
   return [2, [0x42, (coded & 3) << 6, coded >> 2, tree.length, ...tree, 1, 0]];
 }
 
+/**
+ * A compressed block of no literals and 98,047 sequences, every one with the given literal
+ * length, offset and match length codes. The default asks for 6 GB of matches in a block
+ * that may hold 128 KiB.
+ */
+export function zstdSequences(literal = 0, offset = 0, match = 52): ZstdBlock {
+  return [2, [0x00, 0xff, 0xff, 0xff, 0x54, literal, offset, match, 1]];
+}
+
 export function buildDeb(spec: DebSpec = {}): Uint8Array {
   const files: TarSpec[] = [{ name: './control', data: spec.control ?? CONTROL }];
   for (const [name, data] of Object.entries(spec.files ?? {})) {

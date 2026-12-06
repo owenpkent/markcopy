@@ -10,7 +10,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DAMAGED } from '../../src/pkg/decompress';
-import { b64, concat, VECTOR_ZST, zstdFrame, zstdWeights, type ZstdBlock } from './debFixture';
+import {
+  b64,
+  concat,
+  VECTOR_ZST,
+  zstdFrame,
+  zstdSequences,
+  zstdWeights,
+  type ZstdBlock,
+} from './debFixture';
 
 let dir: string;
 let script: string;
@@ -85,4 +93,20 @@ describe('Zstandard Huffman weights that never end', () => {
     const frames = concat(b64(VECTOR_ZST), zstdFrame(zstdWeights()));
     expect(decode(frames)).toEqual({ length: 10240, error: DAMAGED });
   }, 20_000);
+});
+
+describe('Zstandard sequences that do not fit their block', () => {
+  it.each([
+    ['the matches are too long', 0, 0, 52],
+    ['the literals are too long', 35, 0, 0],
+    ['a match length code does not exist', 35, 0, 200],
+    ['a literal length code does not exist', 200, 0, 52],
+  ])(
+    'are refused when %s',
+    (_name, literal, offset, match) => {
+      const frame = zstdFrame(RAW, zstdSequences(literal, offset, match));
+      expect(decode(frame)).toEqual({ length: 3, error: DAMAGED });
+    },
+    20_000,
+  );
 });

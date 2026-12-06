@@ -11,7 +11,7 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ### Fixed
 
-- **A damaged Zstandard package no longer holds its page for 15 seconds.** A compressed block whose Huffman table spends no bits per entry made the Zstandard decoder loop without end, so the file information page waited until the worker's time limit ended it. The decoder now refuses the block at once. The decoder, `fzstd` 0.1.1, is kept in the source with that check added instead of installed as a dependency. Found by the nightly fuzz run ([#360](https://github.com/owenpkent/markcopy/issues/360)).
+- **A damaged Zstandard file no longer holds its page for 15 seconds.** Two kinds of damaged block kept the Zstandard decoder running, so the file information page waited until the worker's time limit ended it: a Huffman table that spends no bits per entry (found by the nightly fuzz run, [#360](https://github.com/owenpkent/markcopy/issues/360)), and a list of copies far longer than the block may hold. Both are now refused at once. The decoder, `fzstd` 0.1.1, is kept in the source with those two checks added instead of installed as a dependency.
 - **A review message or sidecar field with an empty name is refused like any other unknown field.** The check treated the empty name as no field found. Such a field was never acted on. Found by the nightly fuzz run ([#359](https://github.com/owenpkent/markcopy/issues/359)).
 
 ## [1.10.0] - 2026-12-03
