@@ -574,6 +574,15 @@ The PDF viewer's `savePosition` and `openLink` messages (and the LaTeX preview's
 
 Markdown comments (`media: text`, added 2026-12-03) changed two parsers. The sidecar reader in `src/review/sidecar.ts` now reads a `quote` mapping and a `lines` pair on every note, and writes the kit's flow-style `quote: {exact: ..., prefix: ..., suffix: ...}` with PyYAML's line wrapping; the `review` target seeds it with `text-*.review.yaml` in `fuzz/corpus/review/` (kit-written files: a full review, an empty one, a wrapped long context, punctuation, unicode), adds a text note to every text review it loads (a quote with a comma, a colon, brackets and a snowman) and fails if the reader then refuses what the writer wrote, and `fuzz/dict/review.dict` gained `media: text`, `quote`, `exact`, `prefix`, `suffix` and `lines`. The page's messages are parsed by `src/messages/markdownReview.ts`: the `messages` target lists `reviewReady`, `reviewEnable`, `reviewCopy`, `reviewAdd`, `reviewUpdate`, `reviewDelete` and `reviewRestore` for the Markdown surface, checks that a comment `textReviewAddError` accepts has a quote of at most 4 KiB, context of at most 256 characters, whole-number lines from 1 and no other field, and, for `reviewUpdate`, that `textReviewUpdateError` accepts only a known note with a boolean `done` and/or text within the limit and no other field (so never the quote or lines); it is seeded by `comments-*.json`. The table above has not been remeasured: `src/messages/markdownReview.ts` has a minimum of 80 and `src/review/sidecar.ts` keeps its 53, both set below what the seeds are expected to reach and neither yet measured with `npm run fuzz:coverage`.
 
+The Zstandard decoder (`src/pkg/fzstd.ts`, vendored 2026-12-06) was a dependency before
+that, and only `src/` and the targets are instrumented, so the fuzzer ran it without seeing
+which branches an input reached. It is now a listed parser, reached by `cpio` (stage 2),
+`blend` and `pkg`, with `deb-zst-endless-weights.seed` and `deb-zst-long-sequences.seed`
+for the two stalls in the findings table. The committed seeds replayed once cover 372 of its
+488 lines (76.2%, minimum 70), and `pkg/decompress.ts` measures 81.7%. Smoke runs on Windows,
+one process, 60 s each, no findings: `pkg-deb` 248,364 runs, `cpio` 432,110 runs. The first
+nightly with it instrumented had not run when this was written.
+
 The export writers (`ooxml/xhtml.ts`, `docx/build.ts`, `docx/package.ts`,
 `pptx/write/*`, `ooxml/write.ts`, `ooxml/tableLimits.ts`) had no target: they read the
 preview's serialized XHTML, whose text, `colspan`, `rowspan` and `style` values come from
