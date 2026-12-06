@@ -24,7 +24,7 @@
  * SOFTWARE.
  */
 // src/index.ts at commit 4527daeb1fd8e5c3cff89262fc0d779593e5f2fd (tag v0.1.1, the newest
-// release), kept here because a loop in it has no bound and a damaged file can keep it
+// release), kept here because two loops in it have no bound and a damaged file can keep them
 // running. The only changes are this header and the lines under the comments that start "MarkCopy:".
 // Neither type-checked, linted nor formatted, so that it can be compared with the original.
 /* eslint-disable */
@@ -604,6 +604,10 @@ const rzb = (dat: Uint8Array, st: DZstdState, out?: Uint8Array) => {
             st.o[0] = off;
           } else off = st.o[0];
         }
+        // MarkCopy: a block's output must fit its buffer. Without this a few bytes ask for
+        // billions of writes past its end. Written so that NaN, from a code outside the
+        // length tables, is refused too.
+        if (!(oubt + ll + ml <= buf.length)) err(0);
         for (let i = 0; i < ll; ++i) {
           buf[oubt + i] = buf[spl + i];
         }

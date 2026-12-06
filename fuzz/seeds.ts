@@ -69,6 +69,7 @@ import {
   VECTOR_XZ,
   VECTOR_ZST,
   zstdFrame,
+  zstdSequences,
   zstdWeights,
 } from '../tests/pkg/debFixture';
 import { buildMsi, filetime, type MsiSpec } from '../tests/pkg/msiFixture';
@@ -335,6 +336,12 @@ pkg(
   'deb',
   'zst-endless-weights',
   buildDeb({ compression: 'zst', controlBytes: zstdFrame(zstdWeights()), dataSize: 256 }),
+);
+pkg(
+  'fuzz.deb',
+  'deb',
+  'zst-long-sequences',
+  buildDeb({ compression: 'zst', controlBytes: zstdFrame(zstdSequences()), dataSize: 256 }),
 );
 
 // MSI
