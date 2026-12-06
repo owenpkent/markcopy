@@ -63,7 +63,14 @@ import {
   strings,
   str,
 } from '../tests/pkg/rpmFixture';
-import { b64, buildDeb, VECTOR_XZ, VECTOR_ZST } from '../tests/pkg/debFixture';
+import {
+  b64,
+  buildDeb,
+  VECTOR_XZ,
+  VECTOR_ZST,
+  zstdFrame,
+  zstdWeights,
+} from '../tests/pkg/debFixture';
 import { buildMsi, filetime, type MsiSpec } from '../tests/pkg/msiFixture';
 import { buildCertificate, buildProduct, buildXar, packageInfoXml } from '../tests/pkg/xarFixture';
 import { buildZip, type FixtureEntry } from '../tests/pkg/zipFixture';
@@ -322,6 +329,12 @@ pkg(
   'deb',
   'zst',
   buildDeb({ compression: 'zst', controlBytes: b64(VECTOR_ZST), dataSize: 256 }),
+);
+pkg(
+  'fuzz.deb',
+  'deb',
+  'zst-endless-weights',
+  buildDeb({ compression: 'zst', controlBytes: zstdFrame(zstdWeights()), dataSize: 256 }),
 );
 
 // MSI

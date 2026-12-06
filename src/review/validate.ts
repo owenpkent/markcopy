@@ -37,7 +37,10 @@ type AddMessage = Extract<ReviewWebviewMessage, { type: 'reviewAdd' }>;
 type DeleteMessage = Extract<ReviewWebviewMessage, { type: 'reviewDelete' }>;
 type RestoreMessage = Extract<ReviewWebviewMessage, { type: 'reviewRestore' }>;
 
-/** A key outside `allowed`: the messages come from a page, so extra fields are refused. */
+/**
+ * A key outside `allowed`: the messages come from a page, so extra fields are refused.
+ * Compare the answer with undefined: a key can be the empty string.
+ */
 const extraKey = (msg: Record<string, unknown>, allowed: string[]) =>
   Object.keys(msg).find((k) => !allowed.includes(k));
 
@@ -47,7 +50,7 @@ export function reviewAddError(msg: unknown, bounds: ReviewBounds): string | nul
     return 'That note is not valid';
   }
   const extra = extraKey(msg, ['type', 'at', 'out', 'text', 'point']);
-  if (extra) {
+  if (extra !== undefined) {
     return `That note has an unexpected field "${extra}"`;
   }
   if (!isNumber(msg.at) || msg.at < 0) {
@@ -82,11 +85,11 @@ const knownId = (id: unknown, ids: readonly string[]): id is string =>
   isString(id) && ids.includes(id);
 
 export function isReviewDelete(msg: unknown, ids: readonly string[]): msg is DeleteMessage {
-  return isObject(msg) && !extraKey(msg, ['type', 'id']) && knownId(msg.id, ids);
+  return isObject(msg) && extraKey(msg, ['type', 'id']) === undefined && knownId(msg.id, ids);
 }
 
 export function isReviewRestore(msg: unknown): msg is RestoreMessage {
-  return isObject(msg) && !extraKey(msg, ['type']);
+  return isObject(msg) && extraKey(msg, ['type']) === undefined;
 }
 
 type ImageAddMessage = Extract<ImageReviewWebviewMessage, { type: 'reviewAdd' }>;
@@ -97,7 +100,7 @@ export function imageReviewAddError(msg: unknown): string | null {
     return 'That note is not valid';
   }
   const extra = extraKey(msg, ['type', 'text', 'point', 'region']);
-  if (extra) {
+  if (extra !== undefined) {
     return `That note has an unexpected field "${extra}"`;
   }
   if (msg.point !== undefined && msg.region !== undefined) {
@@ -130,7 +133,7 @@ export function audioReviewAddError(msg: unknown, durationSec?: number): string 
     return 'That note is not valid';
   }
   const extra = extraKey(msg, ['type', 'at', 'out', 'text']);
-  if (extra) {
+  if (extra !== undefined) {
     return `That note has an unexpected field "${extra}"`;
   }
   if (!isNumber(msg.at) || msg.at < 0) {
@@ -173,7 +176,7 @@ function quoteProblem(quote: unknown): string | null {
     return 'The comment needs the text it is about';
   }
   const extra = extraKey(quote, ['exact', 'prefix', 'suffix']);
-  if (extra) {
+  if (extra !== undefined) {
     return `The quote has an unexpected field "${extra}"`;
   }
   if (!isString(quote.exact) || quote.exact === '') {
@@ -202,7 +205,7 @@ export function textReviewAddError(msg: unknown): string | null {
     return 'That comment is not valid';
   }
   const extra = extraKey(msg, ['type', 'text', 'quote', 'lines']);
-  if (extra) {
+  if (extra !== undefined) {
     return `That comment has an unexpected field "${extra}"`;
   }
   const bad = quoteProblem(msg.quote);
@@ -236,7 +239,7 @@ export function textReviewUpdateError(msg: unknown, ids: readonly string[]): str
     return 'That change is not valid';
   }
   const extra = extraKey(msg, ['type', 'id', 'done', 'text']);
-  if (extra) {
+  if (extra !== undefined) {
     return `That change has an unexpected field "${extra}"`;
   }
   if (!knownId(msg.id, ids)) {

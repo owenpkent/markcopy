@@ -8,9 +8,9 @@
 //
 // No `vscode` import: the helpers are pure and unit-tested.
 import { Inflate } from 'fflate';
-import { Decompress as ZstdDecompress } from 'fzstd';
 import { XzReadableStream } from 'xz-decompress';
 import type { RangeReader } from '../binary/reader';
+import { Decompress as ZstdDecompress } from './fzstd';
 import { PackageError } from './model';
 
 export const TOO_BIG = 'it expands to more data than MarkCopy will unpack.';

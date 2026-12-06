@@ -168,6 +168,14 @@ describe('text review files', () => {
     expect(loaded.notes).toHaveLength(1);
     expect(loaded.notes[0]).toMatchObject({ id: 'n1', quote: { exact: 'x' } });
   });
+
+  it('refuses a field whose name is empty', () => {
+    const at = (top: string, quote: string) =>
+      `${head}${top}notes:\n- id: n1\n  target: source\n  quote: {${quote}}\n  kind: note\n  done: false\n  created: x\n`;
+    expect(loadSidecar(at('', 'exact: x')).readOnly).toBeNull();
+    expect(loadSidecar(at(`"": 1\n`, 'exact: x')).readOnly).toBe('Unknown field ""');
+    expect(loadSidecar(at('', 'exact: x, "": y')).readOnly).toContain('quote must be an object');
+  });
 });
 
 describe('golden text edits against the kit', () => {
@@ -354,7 +362,13 @@ describe('textReviewAddError', () => {
   });
 
   it('refuses any other key and non-objects', () => {
-    for (const extra of [{ at: 1 }, { point: [0, 0] }, { target: 'render' }, { done: true }]) {
+    for (const extra of [
+      { at: 1 },
+      { point: [0, 0] },
+      { target: 'render' },
+      { done: true },
+      { '': 1 },
+    ]) {
       expect(textReviewAddError({ ...ok, ...extra })).toMatch(/unexpected field/);
     }
     for (const bad of [null, undefined, 3, 'x', []]) {
@@ -424,7 +438,17 @@ describe('textReviewUpdateError', () => {
   });
 
   it('refuses a field that would change the quote, lines or anything else', () => {
-    for (const extra of ['quote', 'lines', 'kind', 'at', 'point', 'region', 'drawing', 'created']) {
+    for (const extra of [
+      '',
+      'quote',
+      'lines',
+      'kind',
+      'at',
+      'point',
+      'region',
+      'drawing',
+      'created',
+    ]) {
       expect(textReviewUpdateError({ ...ok, [extra]: null }, ids), extra).toMatch(/unexpected/);
     }
   });
