@@ -208,16 +208,27 @@ export interface DebSpec {
   omitData?: boolean;
 }
 
+/** A Zstandard block: its type (0 raw, 1 repeated byte, 2 compressed) and its content. */
+export type ZstdBlock = [type: 0 | 1 | 2, body: number[]];
+
+/** A Zstandard frame with a 128 KiB window, no checksum and no declared size. */
+export function zstdFrame(...blocks: ZstdBlock[]): Uint8Array {
+  const out = [0x28, 0xb5, 0x2f, 0xfd, 0x00, 0x38];
+  blocks.forEach(([type, body], i) => {
+    const header = (body.length << 3) | (type << 1) | (i === blocks.length - 1 ? 1 : 0);
+    out.push(header & 0xff, (header >> 8) & 0xff, header >> 16, ...body);
+  });
+  return new Uint8Array(out);
+}
+
 /**
- * A Zstandard frame of one compressed block whose Huffman weights are coded with the
- * given FSE table bytes. With a table that gives one symbol every state, fzstd on its
- * own never returns.
+ * A compressed block whose Huffman weights are coded with the given FSE table bytes. With
+ * a table that gives one symbol every state, as here, fzstd as published never returns.
  */
-export function zstdWeights(table: number[] = [0xf1, 0x07]): Uint8Array {
+export function zstdWeights(table: number[] = [0xf1, 0x07]): ZstdBlock {
   const tree = [...table, 1, 1, 1, 1];
   const coded = tree.length + 2;
-  const body = [0x42, (coded & 3) << 6, coded >> 2, tree.length, ...tree, 1, 0];
-  return new Uint8Array([0x28, 0xb5, 0x2f, 0xfd, 0, 0x38, (body.length << 3) | 5, 0, 0, ...body]);
+  return [2, [0x42, (coded & 3) << 6, coded >> 2, tree.length, ...tree, 1, 0]];
 }
 
 export function buildDeb(spec: DebSpec = {}): Uint8Array {

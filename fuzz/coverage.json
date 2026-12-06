@@ -109,6 +109,7 @@
     "src/pkg/dmg.ts": { "targets": ["pkg-dmg"], "minLineCoverage": 71 },
     "src/pkg/dmgEncryption.ts": { "targets": ["dmg-encryption", "pkg-dmg"], "minLineCoverage": 90 },
     "src/pkg/elf.ts": { "targets": ["pkg-elf"], "minLineCoverage": 78 },
+    "src/pkg/fzstd.ts": { "targets": ["blend", "cpio", "pkg"], "minLineCoverage": 70 },
     "src/pkg/index.ts": { "targets": ["pkg", "polyglot"], "minLineCoverage": 87 },
     "src/pkg/jar.ts": { "targets": ["pkg-zip"], "minLineCoverage": 87 },
     "src/pkg/keepass.ts": { "targets": ["pkg-kdbx"], "minLineCoverage": 85 },
