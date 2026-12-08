@@ -138,13 +138,14 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement, minFram
     const playing = isPlaying();
     let from = meterIndex(lastTime);
     const to = meterIndex(t);
-    // A jump reads only the window it lands on, and only if that window is playing.
+    // A jump reads only the window it lands on, once it has landed and is playing: nothing is
+    // heard while a seek is under way, even though the media does not count as paused.
     const jumped = media.seeking || t < lastTime || from < 0;
     if (jumped) {
       from = to;
     }
-    const heard = playing || (played && !jumped);
-    played = playing;
+    const heard = !media.seeking && (playing || (played && t > lastTime));
+    played = playing && !media.seeking;
     lastTime = t;
     for (let c = 0; c < states.length; c++) {
       const s = states[c];
@@ -303,11 +304,15 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement, minFram
   }
   host.addEventListener('click', clearClip);
   media.addEventListener('play', () => {
-    played = true;
+    played = !media.seeking;
   });
-  // A seek starts the next stretch where it lands, so what it skipped is never scanned.
+  // A seek starts the next stretch where it lands, so what it skipped is never scanned, and
+  // a pause before it lands means nothing there was heard.
   media.addEventListener('seeking', () => {
     lastTime = media.currentTime;
+    played = false;
+  });
+  media.addEventListener('seeked', () => {
     played = isPlaying();
   });
 

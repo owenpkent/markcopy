@@ -691,7 +691,9 @@ describe('video webview meter redraws', () => {
   const clipAfter = async (
     act: (media: {
       video: HTMLVideoElement;
-      set: (state: { time?: number; paused?: boolean; ended?: boolean }) => void;
+      set: (
+        state: Partial<Record<'paused' | 'ended' | 'seeking', boolean>> & { time?: number },
+      ) => void;
     }) => void,
   ): Promise<string | null> => {
     vi.useFakeTimers({
@@ -706,10 +708,11 @@ describe('video webview meter redraws', () => {
     try {
       await import('../src/webview/video');
       const video = document.getElementById('mc-video') as HTMLVideoElement;
-      const state = { time: 1, paused: true, ended: false };
+      const state = { time: 1, paused: true, ended: false, seeking: false };
       Object.defineProperty(video, 'currentTime', { get: () => state.time, configurable: true });
       Object.defineProperty(video, 'paused', { get: () => state.paused, configurable: true });
       Object.defineProperty(video, 'ended', { get: () => state.ended, configurable: true });
+      Object.defineProperty(video, 'seeking', { get: () => state.seeking, configurable: true });
       const bytes = Array.from({ length: 108 }, (_, i) => (i === 52 ? 255 : 100));
       const data = btoa(String.fromCharCode(...bytes));
       fromHost({ type: 'meters', channels: 1, rate: 50, data });
@@ -756,6 +759,25 @@ describe('video webview meter redraws', () => {
         set({ time: 1.07 });
       }),
     ).toBe('Clipping on 1');
+  });
+
+  it('does not latch a clip where a seek lands if playback pauses before it does', async () => {
+    // With the pause between two redraws, and with a redraw while the seek is under way.
+    for (const wait of [0, 200]) {
+      vi.resetModules();
+      document.body.innerHTML = BODY;
+      expect(
+        await clipAfter(({ video, set }) => {
+          set({ time: 1.05, seeking: true });
+          video.dispatchEvent(new Event('seeking'));
+          vi.advanceTimersByTime(wait);
+          set({ paused: true });
+          video.dispatchEvent(new Event('pause'));
+          set({ seeking: false });
+          video.dispatchEvent(new Event('seeked'));
+        }),
+      ).toBe('');
+    }
   });
 
   it('does not latch a clip that a pause and a seek land on or skip', async () => {
