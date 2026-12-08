@@ -59,8 +59,9 @@ interface Palette {
 /**
  * `minFrameMs` is the least time between redraws while playing. The audio preview leaves it
  * at 0 (every screen frame). The video preview sets it: a canvas redrawn on every screen
- * frame beside a playing video made the picture stutter in VS Code. No level is lost to it,
- * since each redraw reads every window since the last.
+ * frame beside a playing video made the picture stutter in VS Code. Each redraw reads every
+ * window played since the last, including the first one after a pause or the end. A seek
+ * drops what played between the last redraw and the jump, since where it left is not known.
  */
 export function createMeters(host: HTMLElement, media: HTMLMediaElement, minFrameMs = 0): Meters {
   const canvas = document.createElement('canvas');
@@ -89,9 +90,9 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement, minFram
   let states: ChannelState[] = [];
   let labels: string[] = [];
   let lastTime = 0;
-  // Set by a real seek (the seeking event, or media.seeking): the next frame reads only
-  // the window it lands on, instead of scanning what the jump skipped.
-  let resync = false;
+  // Whether the media has played since the last step, so the first step after a pause or
+  // the end still reads the stretch that was heard.
+  let played = false;
   let lastFrame = 0;
   let raf = 0;
   let timer = 0;
@@ -116,6 +117,7 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement, minFram
     states.every(
       (s) => s.peak <= METER_FLOOR_DB && s.rms <= METER_FLOOR_DB && s.hold <= METER_FLOOR_DB,
     );
+  const isPlaying = (): boolean => !media.paused && !media.ended;
   const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
   function refreshTitle(): void {
@@ -133,17 +135,20 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement, minFram
     const frame = now();
     const dt = lastFrame > 0 ? Math.min(0.1, (frame - lastFrame) / 1000) : 0;
     lastFrame = frame;
-    const playing = !media.paused && !media.ended;
+    const playing = isPlaying();
     let from = meterIndex(lastTime);
     const to = meterIndex(t);
-    if (resync || media.seeking || t < lastTime || from < 0) {
+    // A jump reads only the window it lands on, and only if that window is playing.
+    const jumped = media.seeking || t < lastTime || from < 0;
+    if (jumped) {
       from = to;
-      resync = false;
     }
+    const heard = playing || (played && !jumped);
+    played = playing;
     lastTime = t;
     for (let c = 0; c < states.length; c++) {
       const s = states[c];
-      const level = playing && to >= 0 ? windowLevels(envelopes[c], from, to) : { peak: 0, rms: 0 };
+      const level = heard && to >= 0 ? windowLevels(envelopes[c], from, to) : { peak: 0, rms: 0 };
       const peakDb = meterDb(level.peak);
       s.peak = meterFall(s.peak, peakDb, dt);
       s.rms = meterFall(s.rms, meterDb(level.rms), dt);
@@ -266,8 +271,7 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement, minFram
   function loop(): void {
     step();
     paint();
-    const playing = !media.paused && !media.ended;
-    if (!(playing || !resting()) || !window.requestAnimationFrame) {
+    if (!(isPlaying() || !resting()) || !window.requestAnimationFrame) {
       lastFrame = 0;
     } else if (minFrameMs > 0) {
       // A timer, not skipped animation frames: asking for a frame makes the page produce one.
@@ -298,8 +302,13 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement, minFram
     paint();
   }
   host.addEventListener('click', clearClip);
+  media.addEventListener('play', () => {
+    played = true;
+  });
+  // A seek starts the next stretch where it lands, so what it skipped is never scanned.
   media.addEventListener('seeking', () => {
-    resync = true;
+    lastTime = media.currentTime;
+    played = isPlaying();
   });
 
   return {
@@ -316,7 +325,7 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement, minFram
         clip: false,
       }));
       lastTime = media.currentTime;
-      resync = false;
+      played = false;
       lastFrame = 0;
       host.hidden = envelopes === undefined;
       refreshTitle();

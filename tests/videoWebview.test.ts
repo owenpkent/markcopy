@@ -685,6 +685,94 @@ describe('video webview meter redraws', () => {
       vi.restoreAllMocks();
     }
   });
+
+  // Playing to 1.03 s, then whatever happens between two redraws; the only full-scale
+  // window is 1.04 to 1.06 s.
+  const clipAfter = async (
+    act: (media: {
+      video: HTMLVideoElement;
+      set: (state: { time?: number; paused?: boolean; ended?: boolean }) => void;
+    }) => void,
+  ): Promise<string | null> => {
+    vi.useFakeTimers({
+      toFake: [
+        'setTimeout',
+        'clearTimeout',
+        'requestAnimationFrame',
+        'cancelAnimationFrame',
+        'performance',
+      ],
+    });
+    try {
+      await import('../src/webview/video');
+      const video = document.getElementById('mc-video') as HTMLVideoElement;
+      const state = { time: 1, paused: true, ended: false };
+      Object.defineProperty(video, 'currentTime', { get: () => state.time, configurable: true });
+      Object.defineProperty(video, 'paused', { get: () => state.paused, configurable: true });
+      Object.defineProperty(video, 'ended', { get: () => state.ended, configurable: true });
+      const bytes = Array.from({ length: 108 }, (_, i) => (i === 52 ? 255 : 100));
+      const data = btoa(String.fromCharCode(...bytes));
+      fromHost({ type: 'meters', channels: 1, rate: 50, data });
+      state.paused = false;
+      video.dispatchEvent(new Event('play'));
+      vi.advanceTimersByTime(200);
+      state.time = 1.03;
+      vi.advanceTimersByTime(200);
+      const status = document.querySelector('#mc-meters [role="status"]') as HTMLElement;
+      expect(status.textContent).toBe('');
+      act({ video, set: (next) => Object.assign(state, next) });
+      vi.advanceTimersByTime(200);
+      return status.textContent;
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it('latches a clip heard between the last redraw and the end', async () => {
+    expect(
+      await clipAfter(({ video, set }) => {
+        set({ time: 1.07, paused: true, ended: true });
+        video.dispatchEvent(new Event('pause'));
+        video.dispatchEvent(new Event('ended'));
+      }),
+    ).toBe('Clipping on 1');
+  });
+
+  it('latches a clip heard between the last redraw and a pause', async () => {
+    expect(
+      await clipAfter(({ video, set }) => {
+        set({ time: 1.07, paused: true });
+        video.dispatchEvent(new Event('pause'));
+      }),
+    ).toBe('Clipping on 1');
+  });
+
+  it('latches a clip played between a seek and the next redraw', async () => {
+    expect(
+      await clipAfter(({ video, set }) => {
+        set({ time: 1.035 });
+        video.dispatchEvent(new Event('seeking'));
+        video.dispatchEvent(new Event('seeked'));
+        set({ time: 1.07 });
+      }),
+    ).toBe('Clipping on 1');
+  });
+
+  it('does not latch a clip that a pause and a seek land on or skip', async () => {
+    for (const time of [1.05, 1.07]) {
+      vi.resetModules();
+      document.body.innerHTML = BODY;
+      expect(
+        await clipAfter(({ video, set }) => {
+          set({ paused: true });
+          video.dispatchEvent(new Event('pause'));
+          set({ time });
+          video.dispatchEvent(new Event('seeking'));
+          video.dispatchEvent(new Event('seeked'));
+        }),
+      ).toBe('');
+    }
+  });
 });
 
 describe('video webview meter strip layout and labels', () => {
