@@ -9,6 +9,10 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - PlantUML support.
 - An email-safe export profile (table-based layout, fully inlined).
 
+### Added
+
+- **Turn a video's channel meters on or off from its right-click menu.** **Channel Meters** shows or hides the strip at once and saves the choice to `markcopy.video.meters`. Changing that setting elsewhere now takes effect in an open video too, without reopening it.
+
 ### Fixed
 
 - **A video no longer stutters while its channel meters move.** The meter strip added in 1.10.0 was redrawn on every screen frame, which made the picture choppy in VS Code; turning `markcopy.video.meters` off made it smooth again. The video preview now redraws the strip about 15 times a second, and the meters no longer look up the theme's colours on every redraw. Each redraw reads every level played since the one before, up to the moment of a pause or the end, so a short peak or clip still shows; only a seek drops what played in the fraction of a second before the jump. Measured in headless Chrome on a 1080p30 file, the page's main-thread work went from 28.7 ms to 14.4 ms per second of playback (4.8 ms without meters). The stutter itself did not show there, with no frames dropped before or after.

@@ -775,6 +775,68 @@ describe('video webview meter redraws', () => {
   });
 });
 
+describe('video webview channel meters menu', () => {
+  const data = btoa(String.fromCharCode(200, 150, 20, 5));
+  const levels = { type: 'meters', channels: 1, rate: 50, data };
+  const strip = () => document.getElementById('mc-meters') as HTMLElement;
+  const row = () => {
+    document.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    return [...document.querySelectorAll<HTMLElement>('#mc-menu [role^="menuitem"]')].find((r) =>
+      r.textContent?.includes('Channel Meters'),
+    );
+  };
+
+  it('turns the strip off and on, and saves the setting', async () => {
+    await import('../src/webview/video');
+    fromHost(load('file', { meters: true }));
+    fromHost(levels);
+    expect(strip().hidden).toBe(false);
+
+    const on = row();
+    expect(on?.getAttribute('aria-checked')).toBe('true');
+    on?.click();
+    expect(strip().hidden).toBe(true);
+    expect(document.body.style.getPropertyValue('--mc-meters-h')).toBe('0px');
+    expect(posted).toHaveBeenCalledWith({
+      type: 'updateSetting',
+      key: 'video.meters',
+      value: false,
+    });
+    // Levels, or the Restricted Mode note, that were already on their way do not bring it back.
+    fromHost(levels);
+    fromHost({ type: 'metersUntrusted' });
+    expect(strip().hidden).toBe(true);
+
+    const off = row();
+    expect(off?.getAttribute('aria-checked')).toBe('false');
+    off?.click();
+    expect(posted).toHaveBeenCalledWith({
+      type: 'updateSetting',
+      key: 'video.meters',
+      value: true,
+    });
+    fromHost(levels);
+    expect(strip().hidden).toBe(false);
+  });
+
+  it('follows the setting when it is off at the start or changed elsewhere', async () => {
+    await import('../src/webview/video');
+    fromHost(load('file', { meters: false }));
+    expect(row()?.getAttribute('aria-checked')).toBe('false');
+    fromHost({ type: 'setMeters', value: true });
+    fromHost(levels);
+    expect(strip().hidden).toBe(false);
+    fromHost({ type: 'setMeters', value: false });
+    expect(strip().hidden).toBe(true);
+  });
+
+  it('is left out in review mode, which has no strip', async () => {
+    await import('../src/webview/video');
+    document.body.classList.add('mc-review');
+    expect(row()).toBeUndefined();
+  });
+});
+
 describe('video webview meter strip layout and labels', () => {
   const bytesFor = (channels: number) =>
     btoa(String.fromCharCode(...Array.from({ length: channels * 2 }, () => 100)));

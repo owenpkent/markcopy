@@ -164,7 +164,7 @@ export class VideoEditorProvider implements vscode.CustomReadonlyEditorProvider 
           break;
         case 'updateSetting':
           // Persist a setting changed from the viewer's menu (theme, loop,
-          // autoplay, volume) at the scope where it is defined, matching the other
+          // autoplay, volume, channel meters) at the scope where it is defined, matching the other
           // previews. Only the keys the menu can send are written: the message
           // comes from a webview, and an unchecked key would let it set
           // `video.ffmpegPath`, which the host later executes.
@@ -176,6 +176,10 @@ export class VideoEditorProvider implements vscode.CustomReadonlyEditorProvider 
     // Retint when markcopy.theme changes elsewhere (another preview's Theme
     // menu, or settings.json), matching src/pdfEditor.ts and src/stlEditor.ts.
     const themeListener = vscode.workspace.onDidChangeConfiguration((e) => {
+      // The meters turn on and off at once, from this page's menu or settings.json.
+      if (e.affectsConfiguration('markcopy.video.meters', document.uri)) {
+        proxy.metersSettingChanged();
+      }
       if (!e.affectsConfiguration('markcopy.theme', document.uri)) {
         return;
       }
@@ -226,6 +230,7 @@ export class VideoEditorProvider implements vscode.CustomReadonlyEditorProvider 
       size,
       autoplay: cfg.get<boolean>('video.autoplay', false),
       loop: cfg.get<boolean>('video.loop', false),
+      meters: cfg.get<boolean>('video.meters', true),
       volume: clampVolume(cfg.get<number>('video.volume', 100)),
       proxyNote: built?.note,
     });
@@ -827,6 +832,21 @@ class ProxySession {
 
   cancel(): void {
     this.abort?.abort();
+  }
+
+  /** `markcopy.video.meters` changed: tell the page, and measure or stop measuring. */
+  metersSettingChanged(): void {
+    const value = vscode.workspace
+      .getConfiguration('markcopy', this.source)
+      .get<boolean>('video.meters', true);
+    void this.webview.postMessage({ type: 'setMeters', value });
+    if (value) {
+      void this.sendMeters();
+    } else if (!this.meters) {
+      // Forgotten as well as stopped, so turning the meters back on starts a new pass.
+      this.meterAbort?.abort();
+      this.meterAbort = undefined;
+    }
   }
 
   /**

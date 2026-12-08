@@ -334,6 +334,8 @@ interface LoadMessage {
   size: number;
   autoplay: boolean;
   loop: boolean;
+  /** The markcopy.video.meters setting. */
+  meters?: boolean;
   /** The markcopy.video.volume setting, a whole percentage already clamped by the host. */
   volume: number;
   /** Set when `src` is an ffmpeg-built copy rather than the file itself. */
@@ -362,6 +364,7 @@ function load(msg: LoadMessage): void {
 
   video.loop = msg.loop;
   autoplay = msg.autoplay;
+  setMetersOn(msg.meters !== false);
   // A new file ends a pending "unmute on first gesture": it belonged to the
   // previous source's autoplay. A swap does not, because the sound copy of a
   // muted autoplay is exactly where the promised click has to work, and the swap
@@ -996,6 +999,8 @@ const METERS_MIN_STRIP = 44;
 // The gap above the strip, so the stage and the strip do not touch.
 const METERS_GAP = 8;
 let naturalMeters = 0;
+// The markcopy.video.meters setting, as the menu shows it.
+let metersOn = true;
 
 function cssPx(name: string, fallback: number): number {
   const raw = parseFloat(getComputedStyle(document.body).getPropertyValue(name));
@@ -1034,7 +1039,7 @@ function onMeters(msg: {
   data?: unknown;
   layout?: unknown;
 }): void {
-  const levels = readMeters(msg);
+  const levels = metersOn ? readMeters(msg) : undefined;
   if (!levels) {
     return;
   }
@@ -1063,7 +1068,7 @@ const meterReset = metersEl.querySelector('.mc-meters-reset') as HTMLButtonEleme
 const meterLanes = metersEl.querySelector('.mc-meters-lanes') as HTMLElement;
 
 function onMetersUntrusted(): void {
-  if (meters.heightPx() > 0) {
+  if (!metersOn || meters.heightPx() > 0) {
     return;
   }
   meterCanvas.hidden = true;
@@ -1085,6 +1090,24 @@ function onMetersTrusted(): void {
   metersEl.hidden = true;
   naturalMeters = 0;
   layoutMeters();
+}
+
+/** Off takes the strip down and stops its redraws. On waits for the host to send the levels. */
+function setMetersOn(on: boolean): void {
+  metersOn = on;
+  if (!on) {
+    metersNote.hidden = true;
+    meters.setEnvelopes(undefined);
+    naturalMeters = 0;
+    layoutMeters();
+  }
+}
+
+function toggleMeters(): void {
+  setMetersOn(!metersOn);
+  // Persisted like Loop. The host answers the change with the levels when it is on.
+  vscode.postMessage({ type: 'updateSetting', key: 'video.meters', value: metersOn });
+  toast(metersOn ? 'Channel meters on' : 'Channel meters off');
 }
 
 // The seek thumb's width in px, matching `.mc-video-seek` in src/videoEditor.ts.
@@ -1352,6 +1375,17 @@ document.addEventListener('contextmenu', (e) => {
       ],
     },
     { kind: 'submenu', label: 'Volume', entries: volumeEntries() },
+    // Review mode has no meter strip to turn on or off.
+    ...(document.body.classList.contains('mc-review')
+      ? []
+      : [
+          {
+            kind: 'checkbox',
+            label: 'Channel Meters',
+            checked: metersOn,
+            run: toggleMeters,
+          } as MenuEntry,
+        ]),
     { kind: 'divider' },
     ...review.menuEntries(),
     { kind: 'divider' },
@@ -1420,7 +1454,8 @@ window.addEventListener('message', (event: MessageEvent) => {
     | { type: 'toast'; message: string }
     | { type: 'meters'; channels?: unknown; rate?: unknown; data?: unknown; layout?: unknown }
     | { type: 'metersUntrusted' }
-    | { type: 'metersTrusted' };
+    | { type: 'metersTrusted' }
+    | { type: 'setMeters'; value: boolean };
   if (!msg || review.onMessage(msg)) {
     return;
   }
@@ -1440,6 +1475,8 @@ window.addEventListener('message', (event: MessageEvent) => {
     onMetersUntrusted();
   } else if (msg.type === 'metersTrusted') {
     onMetersTrusted();
+  } else if (msg.type === 'setMeters') {
+    setMetersOn(msg.value);
   }
 });
 

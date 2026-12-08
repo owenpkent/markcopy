@@ -39,7 +39,7 @@ type Parser = (raw: unknown) => unknown;
 const THEMES = ['auto', 'light', 'dark', 'green'];
 const PREVIEW_TOGGLES = ['syncScroll', 'autoPreview', 'math', 'footnotes'];
 const IMAGE_BACKGROUNDS = ['checkerboard', 'light', 'dark', 'theme'];
-const VIEWER_TOGGLES = ['video.loop', 'video.autoplay', 'video.review'];
+const VIEWER_TOGGLES = ['video.loop', 'video.autoplay', 'video.review', 'video.meters'];
 const AUDIO_TOGGLES = ['audio.review', 'audio.loop', 'audio.autoplay', 'audio.showTags'];
 const STL_UP_AXES = ['z', 'y'];
 const GRID_OPS = [

@@ -1169,6 +1169,50 @@ describe('VideoEditorProvider channel meters', () => {
     }
   });
 
+  it('follows the setting while open: stops a pass when off, measures again when on', async () => {
+    const vs = await import('vscode');
+    const original = vi.mocked(vs.workspace.getConfiguration).getMockImplementation();
+    vi.mocked(vs.workspace.getConfiguration).mockImplementation(
+      () =>
+        ({
+          get: (key: string, fallback: unknown) =>
+            key === 'video.meters' ? meterSetting.on : fallback,
+          inspect: () => undefined,
+          update: configUpdate,
+        }) as never,
+    );
+    try {
+      const { posted, send } = await open({});
+      const changed = vi.mocked(vs.workspace.onDidChangeConfiguration).mock.calls.at(-1)![0];
+      const change = async (on: boolean) => {
+        meterSetting.on = on;
+        changed({ affectsConfiguration: (k: string) => k === 'markcopy.video.meters' } as never);
+        await settle();
+      };
+      meterTools.measureLevels.mockReturnValueOnce(new Promise(() => undefined));
+      await send({ type: 'ready' });
+      await settle();
+      expect(posted.find((m) => m.type === 'load')).toMatchObject({ meters: true });
+      const signal = meterTools.measureLevels.mock.calls[0][4] as AbortSignal;
+
+      await change(false);
+      expect(signal.aborted).toBe(true);
+      expect(posted.at(-1)).toEqual({ type: 'setMeters', value: false });
+
+      await change(true);
+      expect(posted.slice(-2)).toEqual([{ type: 'setMeters', value: true }, meters]);
+
+      // Already measured: off and on again costs no second pass.
+      await change(false);
+      await change(true);
+      expect(posted.at(-1)).toEqual(meters);
+      expect(meterTools.measureLevels).toHaveBeenCalledTimes(2);
+    } finally {
+      meterSetting.on = true;
+      vi.mocked(vs.workspace.getConfiguration).mockImplementation(original as never);
+    }
+  });
+
   it('takes the trust note down on a grant even when meters were turned off', async () => {
     const vs = await import('vscode');
     const original = vi.mocked(vs.workspace.getConfiguration).getMockImplementation();
