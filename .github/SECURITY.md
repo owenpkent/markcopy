@@ -399,7 +399,7 @@ Both guards are pure functions with no DOM or Three.js dependency, unit-tested i
 
 ## Clipboard
 
-Copy actions only ever write to the clipboard, and only in response to a user action (a menu click or command). MarkCopy never reads the clipboard. The STL viewer has no copy actions at all: a triangle soup has nothing meaningful to put on a clipboard.
+Copy actions only ever write to the clipboard, and only in response to a user action (a menu click or command). MarkCopy reads the clipboard only when you choose **Paste** on the right-click menu of a text field: the webview reads its text and inserts it into that field. Nothing reads the clipboard in the background.
 
 ## Reporting a vulnerability
 

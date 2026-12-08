@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { showFieldMenu } from '../src/webview/fieldMenu';
 import { createMenu, type MenuController } from '../src/webview/menu';
@@ -126,20 +128,62 @@ describe('showFieldMenu', () => {
     await vi.waitFor(() => expect(field.value).toBe('line one line two'));
   });
 
-  it('does not type into a field that a render replaced meanwhile', async () => {
-    let give: (text: string) => void = () => {};
-    clipboard(() => new Promise((resolve) => (give = resolve)));
-    const field = add(document.createElement('textarea'));
-    rightClick(field);
-    press(row('Paste'));
-    field.remove();
-    const other = add(document.createElement('textarea'));
-    other.focus();
-    give('late');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(field.value).toBe('');
-    expect(other.value).toBe('');
-    expect(execCommand).not.toHaveBeenCalledWith('insertText', false, 'late');
+  describe('when the reader leaves the field during the read', () => {
+    let give: (text: string) => void;
+    let refuse: (reason: Error) => void;
+    let field: HTMLTextAreaElement;
+    let other: HTMLTextAreaElement;
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    beforeEach(() => {
+      clipboard(
+        () =>
+          new Promise((resolve, reject) => {
+            give = resolve;
+            refuse = reject;
+          }),
+      );
+      field = add(document.createElement('textarea'));
+      other = add(document.createElement('textarea'));
+      rightClick(field);
+      press(row('Paste'));
+    });
+
+    function untouched(): void {
+      expect(field.value).toBe('');
+      expect(other.value).toBe('');
+      expect(execCommand).not.toHaveBeenCalled();
+    }
+
+    it('drops the text, and leaves the focus where they put it', async () => {
+      other.focus();
+      give('late');
+      await settled();
+      untouched();
+      expect(document.activeElement).toBe(other);
+    });
+
+    it('does not try the other way in when the read fails', async () => {
+      other.focus();
+      refuse(new Error('denied'));
+      await settled();
+      untouched();
+      expect(fail).not.toHaveBeenCalled();
+    });
+
+    it('drops the text when a render replaced the field', async () => {
+      field.remove();
+      give('late');
+      await settled();
+      untouched();
+    });
+
+    it('drops the text when the field became read-only', async () => {
+      field.readOnly = true;
+      give('late');
+      await settled();
+      untouched();
+    });
   });
 
   it('says so when the clipboard cannot be read either way', async () => {
@@ -202,6 +246,34 @@ describe('showFieldMenu', () => {
       expect(seen).toEqual([]);
     });
 
+    it('runs a row with Space too, leaving the selected text alone', () => {
+      field.value = 'words';
+      field.select();
+      rightClick(field);
+      key('ArrowDown');
+      key('ArrowDown');
+      key(' ');
+      expect(execCommand).toHaveBeenLastCalledWith('copy');
+      expect(field.value).toBe('words');
+      expect(seen).toEqual([]);
+    });
+
+    it('names the current row to a screen reader, and stops on closing', () => {
+      const root = document.getElementById('mc-menu')!;
+      expect(field.getAttribute('aria-controls')).toBe('mc-menu');
+      expect(field.hasAttribute('aria-activedescendant')).toBe(false);
+      for (const label of ['Cut', 'Copy', 'Paste']) {
+        key('ArrowDown');
+        const named = document.getElementById(field.getAttribute('aria-activedescendant')!);
+        expect(named).toBe(row(label));
+        expect(root.contains(named)).toBe(true);
+      }
+      expect(root.querySelectorAll('.mc-menu-item--active')).toHaveLength(1);
+      key('Escape');
+      expect(field.hasAttribute('aria-activedescendant')).toBe(false);
+      expect(field.hasAttribute('aria-controls')).toBe(false);
+    });
+
     it('does not send the note on an Enter that only closes the menu', () => {
       key('Enter');
       expect(menu.isOpen()).toBe(false);
@@ -216,4 +288,12 @@ describe('showFieldMenu', () => {
       expect(seen).toEqual(['Control', 'v']);
     });
   });
+});
+
+// jsdom has no layout to hit-test, so this reads the stacking order itself.
+it('stacks the menu above every other layer, a PDF comment included', () => {
+  const css = readFileSync(join(__dirname, '../media/preview.css'), 'utf8');
+  const levels = [...css.matchAll(/z-index: (\d+)/g)].map((m) => Number(m[1]));
+  const menuLevel = Number(/\.mc-menu \{[^}]*z-index: (\d+)/.exec(css)?.[1]);
+  expect(levels.filter((level) => level >= menuLevel)).toEqual([menuLevel]);
 });

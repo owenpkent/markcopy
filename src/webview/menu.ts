@@ -218,7 +218,11 @@ export function createMenu(root: HTMLDivElement): MenuController {
     // the browser has already given that click's target the focus by now.
     const returnTo = invoker;
     invoker = undefined;
-    keepFocus = false;
+    if (keepFocus) {
+      keepFocus = false;
+      returnTo?.removeAttribute('aria-activedescendant');
+      returnTo?.removeAttribute('aria-controls');
+    }
     if (heldFocus && returnTo?.isConnected) {
       restoringFocus = true;
       try {
@@ -290,10 +294,22 @@ export function createMenu(root: HTMLDivElement): MenuController {
       closeFrom(0);
     }
   });
+  // Make a row current without focusing it: a class for the eye, and
+  // aria-activedescendant on the focused field for a screen reader, which then
+  // reads the row out as if it had the focus, disabled state included.
+  function setActive(row: HTMLElement): void {
+    for (const other of rows(root)) {
+      other.classList.toggle(ACTIVE, other === row);
+    }
+    panelSeq += 1;
+    row.id ||= `mc-menu-row-${panelSeq}`;
+    invoker?.setAttribute('aria-activedescendant', row.id);
+    row.scrollIntoView?.({ block: 'nearest' });
+  }
+
   // A menu that left the focus in a field gets no keys of its own, so it takes
   // them on the way down, before the field reads Escape as "discard" or Enter as
-  // "send". The current row is marked with a class instead of the focus. Any key
-  // that is not the menu's closes it and goes on to the field.
+  // "send". Any key that is not the menu's closes it and goes on to the field.
   window.addEventListener(
     'keydown',
     (ev) => {
@@ -304,9 +320,8 @@ export function createMenu(root: HTMLDivElement): MenuController {
       if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
         const down = ev.key === 'ArrowDown';
         const next = at < 0 ? (down ? 0 : list.length - 1) : at + (down ? 1 : -1);
-        list[at]?.classList.remove(ACTIVE);
-        list[(next + list.length) % list.length]?.classList.add(ACTIVE);
-      } else if (ev.key === 'Enter' && at >= 0) {
+        setActive(list[(next + list.length) % list.length]);
+      } else if ((ev.key === 'Enter' || ev.key === ' ') && at >= 0) {
         list[at].click();
       } else {
         closeFrom(0);
@@ -513,6 +528,8 @@ export function createMenu(root: HTMLDivElement): MenuController {
       root.style.top = `${fit(y, size.height, view.height, y)}px`;
       titleCutLabels(root);
       if (keepFocus) {
+        root.id ||= 'mc-menu';
+        invoker?.setAttribute('aria-controls', root.id);
         return;
       }
       // The arrow keys only drive the menu once something inside it holds

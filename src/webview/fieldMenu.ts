@@ -76,22 +76,27 @@ export function cutFrom(field: Field): void {
 /** Paste the clipboard's text over the field's selection, as one undoable edit. */
 export async function pasteInto(field: Field, fail: (message: string) => void): Promise<void> {
   field.focus();
-  let text: string;
+  let text: string | undefined;
   try {
     text = await navigator.clipboard.readText();
   } catch {
+    text = undefined;
+  }
+  // Reading takes a moment, or longer behind a permission prompt. If the reader
+  // has left the field since, the paste is dropped: both ways in below act on
+  // whatever holds the focus, and taking it back could close what they moved to.
+  if (document.activeElement !== field || field.readOnly || field.disabled) {
+    return;
+  }
+  if (text === undefined) {
     // The async clipboard is refused in some hosts, where this may still be allowed.
     if (!document.execCommand('paste')) {
       fail('Could not read the clipboard');
     }
     return;
   }
-  // Reading took a moment, and a render in it may have replaced the field.
-  if (!text || !field.isConnected) {
+  if (!text) {
     return;
-  }
-  if (document.activeElement !== field) {
-    field.focus();
   }
   // The field's own paste handling first (noteField.ts makes a note one line).
   const paste = new Event('paste', { bubbles: true, cancelable: true });
