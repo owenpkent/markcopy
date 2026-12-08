@@ -1281,7 +1281,9 @@ body[data-mc-kind='markdown'] #mc-autoscroll {
    at the window, and a taller menu scrolls. */
 .mc-menu {
   position: fixed;
-  z-index: 1000;
+  /* Above everything else: a menu opens over popovers too (a PDF comment, 1100),
+     and a covered row cannot be clicked. */
+  z-index: 1200;
   box-sizing: border-box;
   overflow-y: auto;
   overflow-x: hidden;
@@ -1319,7 +1321,8 @@ body[data-mc-kind='markdown'] #mc-autoscroll {
   text-overflow: ellipsis;
 }
 .mc-menu-item:hover,
-.mc-menu-item:focus {
+.mc-menu-item:focus,
+.mc-menu-item--active {
   background: var(--vscode-menu-selectionBackground, #0969da);
   color: var(--vscode-menu-selectionForeground, #fff);
   outline: none;
@@ -1331,7 +1334,8 @@ body[data-mc-kind='markdown'] #mc-autoscroll {
   opacity: 0.45;
 }
 .mc-menu-item--disabled:hover,
-.mc-menu-item--disabled:focus {
+.mc-menu-item--disabled:focus,
+.mc-menu-item--disabled.mc-menu-item--active {
   background: none;
   color: inherit;
   outline: 1px solid var(--vscode-focusBorder, #0969da);

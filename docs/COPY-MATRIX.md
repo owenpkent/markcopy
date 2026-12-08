@@ -76,7 +76,7 @@ A single cell is reachable too. **Copy as** carries a `CELL` section holding **C
 
 A grid you have resized also gets one non-copy row, **Reset Column Widths**, which restores the automatic column sizing.
 
-While a CSV cell is open for editing, the copy rows are replaced by ones that act on the text being typed: **Copy Selection** (when part of the value is selected), **Copy Cell** (the whole value, dropped when the selection already is the whole value), and **Select All**. An empty editor offers none of them.
+While a CSV cell is open for editing, the copy rows are replaced by ones that act on the text being typed: **Copy Selection** (when part of the value is selected), **Copy Cell** (the whole value, dropped when the selection already is the whole value), **Paste**, and **Select All**, with **Cut** above them when something is selected. An empty editor offers only **Paste**.
 
 ### Mermaid diagram
 

@@ -554,6 +554,17 @@ describe('composer', () => {
     expect(pause).not.toHaveBeenCalled();
   });
 
+  it('opens the text menu, not the video menu, over the note field', async () => {
+    await open();
+    fromHost(review());
+    field().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const labels = [...document.querySelectorAll('#mc-menu .mc-menu-item')].map(
+      (r) => r.textContent,
+    );
+    expect(labels).toEqual(['Cut', 'Copy', 'Paste', 'Select All']);
+    expect(document.activeElement).toBe(field());
+  });
+
   it('pauses on a press of the scrubber and stays paused after the drag', async () => {
     const video = await open();
     Object.defineProperty(video, 'paused', { value: false, configurable: true });
