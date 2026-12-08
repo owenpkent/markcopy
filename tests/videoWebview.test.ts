@@ -633,6 +633,60 @@ describe('video webview channel meters', () => {
   });
 });
 
+describe('video webview meter redraws', () => {
+  it('redraws a playing meter strip well below the screen rate, without reading styles', async () => {
+    let redraws = 0;
+    const ctx = new Proxy({ measureText: () => ({ width: 10 }) } as Record<string, unknown>, {
+      get: (t, k: string) => (k in t ? t[k] : () => undefined),
+      set: () => true,
+    });
+    // Pages imported by earlier tests still hear messages; only this one's canvas is in the
+    // document, so only its redraws count.
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement) {
+      redraws += this.isConnected ? 1 : 0;
+      return ctx;
+    } as never;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 500,
+      height: 100,
+    } as DOMRect);
+    vi.useFakeTimers({
+      toFake: [
+        'setTimeout',
+        'clearTimeout',
+        'requestAnimationFrame',
+        'cancelAnimationFrame',
+        'performance',
+      ],
+    });
+    try {
+      await import('../src/webview/video');
+      const video = document.getElementById('mc-video') as HTMLVideoElement;
+      let paused = true;
+      Object.defineProperty(video, 'paused', { get: () => paused, configurable: true });
+      const data = btoa(String.fromCharCode(...Array.from({ length: 400 }, () => 200)));
+      fromHost({ type: 'meters', channels: 2, rate: 50, data });
+      paused = false;
+      video.dispatchEvent(new Event('play'));
+      redraws = 0;
+      const styles = vi.spyOn(window, 'getComputedStyle');
+      vi.advanceTimersByTime(1000);
+      expect(redraws).toBeGreaterThanOrEqual(10);
+      expect(redraws).toBeLessThanOrEqual(20);
+      expect(styles).not.toHaveBeenCalled();
+      // Once paused, the bars fall to the floor and the loop ends.
+      paused = true;
+      vi.advanceTimersByTime(10_000);
+      redraws = 0;
+      vi.advanceTimersByTime(1000);
+      expect(redraws).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+});
+
 describe('video webview meter strip layout and labels', () => {
   const bytesFor = (channels: number) =>
     btoa(String.fromCharCode(...Array.from({ length: channels * 2 }, () => 100)));

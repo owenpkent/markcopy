@@ -48,7 +48,21 @@ export interface Meters {
   heightPx(): number;
 }
 
-export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters {
+interface Palette {
+  fg: string;
+  muted: string;
+  accent: string;
+  border: string;
+  error: string;
+}
+
+/**
+ * `minFrameMs` is the least time between redraws while playing. The audio preview leaves it
+ * at 0 (every screen frame). The video preview sets it: a canvas redrawn on every screen
+ * frame beside a playing video made the picture stutter in VS Code. No level is lost to it,
+ * since each redraw reads every window since the last.
+ */
+export function createMeters(host: HTMLElement, media: HTMLMediaElement, minFrameMs = 0): Meters {
   const canvas = document.createElement('canvas');
   canvas.id = 'mc-meters-canvas';
   canvas.setAttribute('aria-hidden', 'true');
@@ -80,9 +94,22 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
   let resync = false;
   let lastFrame = 0;
   let raf = 0;
+  let timer = 0;
+  // Read once and kept: the frame loop must not ask for computed styles. A theme change
+  // calls draw(), which drops it.
+  let palette: Palette | undefined;
 
-  const color = (name: string): string =>
-    getComputedStyle(document.body).getPropertyValue(name).trim();
+  function readPalette(): Palette {
+    const style = getComputedStyle(document.body);
+    const color = (name: string): string => style.getPropertyValue(name).trim();
+    return {
+      fg: color('--mc-fg'),
+      muted: color('--mc-quote-fg'),
+      accent: color('--mc-accent'),
+      border: color('--mc-border'),
+      error: color('--mc-error-fg'),
+    };
+  }
   const height = (): number => PAD * 2 + states.length * LANE + (states.length - 1) * GAP + SCALE;
   const anyClip = (): boolean => states.some((s) => s.clip);
   const resting = (): boolean =>
@@ -133,7 +160,7 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
     }
   }
 
-  function draw(): void {
+  function paint(): void {
     if (!envelopes || host.hidden) {
       return;
     }
@@ -156,11 +183,8 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, h);
 
-    const fg = color('--mc-fg');
-    const muted = color('--mc-quote-fg');
-    const accent = color('--mc-accent');
-    const border = color('--mc-border');
-    const error = color('--mc-error-fg');
+    palette ??= readPalette();
+    const { fg, muted, accent, border, error } = palette;
     const x0 = PAD + LABEL_W;
     const barW = Math.max(1, width - x0 - CLIP_W - 4 - VALUE_W - PAD);
     const xOf = (db: number): number => x0 + meterFraction(db) * barW;
@@ -218,29 +242,46 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
     ctx.globalAlpha = 1;
   }
 
+  function draw(): void {
+    palette = undefined;
+    paint();
+  }
+
   function stop(): void {
+    window.clearTimeout(timer);
+    timer = 0;
     if (raf) {
       window.cancelAnimationFrame?.(raf);
       raf = 0;
     }
   }
 
+  function nextFrame(): void {
+    raf = window.requestAnimationFrame(() => {
+      raf = 0;
+      loop();
+    });
+  }
+
   function loop(): void {
     step();
-    draw();
+    paint();
     const playing = !media.paused && !media.ended;
-    if ((playing || !resting()) && window.requestAnimationFrame) {
-      raf = window.requestAnimationFrame(() => {
-        raf = 0;
-        loop();
-      });
-    } else {
+    if (!(playing || !resting()) || !window.requestAnimationFrame) {
       lastFrame = 0;
+    } else if (minFrameMs > 0) {
+      // A timer, not skipped animation frames: asking for a frame makes the page produce one.
+      timer = window.setTimeout(() => {
+        timer = 0;
+        nextFrame();
+      }, minFrameMs);
+    } else {
+      nextFrame();
     }
   }
 
   function wake(): void {
-    if (!envelopes || raf) {
+    if (!envelopes || raf || timer) {
       return;
     }
     loop();
@@ -254,7 +295,7 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
       s.clip = false;
     }
     refreshTitle();
-    draw();
+    paint();
   }
   host.addEventListener('click', clearClip);
   media.addEventListener('seeking', () => {

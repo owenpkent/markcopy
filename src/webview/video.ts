@@ -952,7 +952,9 @@ document.body.insertBefore(controlBar, statusEl);
 const metersEl = document.createElement('div');
 metersEl.id = 'mc-meters';
 document.body.insertBefore(metersEl, controlBar);
-const meters = createMeters(metersEl, video);
+// Redrawn about 15 times a second, not on every screen frame, which made the picture stutter.
+const METERS_FRAME_MS = 50;
+const meters = createMeters(metersEl, video, METERS_FRAME_MS);
 for (const name of ['play', 'pause', 'seeked', 'ended']) {
   video.addEventListener(name, () => meters.wake());
 }
