@@ -152,14 +152,21 @@ describe('copy from a CSV cell being edited', () => {
     // Nothing is selected yet, so there is no selection row to offer: an edit
     // opens with the caret at the end of the value.
     const menu = h.rightClick(edit());
-    expect(menu.labels()).toEqual(['Copy Cell', 'Select All', ...DOCUMENT_ROWS]);
+    expect(menu.labels()).toEqual(['Copy Cell', 'Paste', 'Select All', ...DOCUMENT_ROWS]);
   });
 
   it('copies part of a cell', async () => {
     const editor = edit();
     editor.setSelectionRange(0, 3);
     const menu = h.rightClick(editor);
-    expect(menu.labels()).toEqual(['Copy Selection', 'Copy Cell', 'Select All', ...DOCUMENT_ROWS]);
+    expect(menu.labels()).toEqual([
+      'Cut',
+      'Copy Selection',
+      'Copy Cell',
+      'Paste',
+      'Select All',
+      ...DOCUMENT_ROWS,
+    ]);
     await menu.click('Copy Selection');
     expect(h.lastClip()?.plain).toBe('Wid');
   });
@@ -170,19 +177,24 @@ describe('copy from a CSV cell being edited', () => {
     const menu = h.rightClick(editor);
     // Selecting everything makes "Copy Cell" the same action under a second
     // name, so the menu drops it.
-    expect(menu.labels()).toEqual(['Copy Selection', 'Select All', ...DOCUMENT_ROWS]);
+    expect(menu.labels()).toEqual([
+      'Cut',
+      'Copy Selection',
+      'Paste',
+      'Select All',
+      ...DOCUMENT_ROWS,
+    ]);
     await menu.click('Copy Selection');
     expect(h.lastClip()?.plain).toBe('Widget');
   });
 
-  // An empty field has nothing to copy and nothing to select. Offering three
-  // rows that all do nothing is worse than offering none: the menu still has to
-  // be good for the things that have no connection to the textarea.
+  // An empty field has nothing to copy and nothing to select, so of the field's
+  // own rows only Paste is there.
   it('offers no dead copy rows for an empty cell, and still opens a usable menu', () => {
     const editor = edit();
     editor.value = '';
     const menu = h.rightClick(editor);
-    expect(menu.labels()).toEqual(DOCUMENT_ROWS);
+    expect(menu.labels()).toEqual(['Paste', ...DOCUMENT_ROWS]);
   });
 
   it('still reaches the document rows from inside an editor', async () => {
@@ -191,6 +203,23 @@ describe('copy from a CSV cell being edited', () => {
     // The HTML flavour, not the plain one: the plain text comes from innerText,
     // which jsdom does not implement.
     expect(h.lastClip()?.html).toContain('Widget');
+  });
+
+  it('pastes over the selection and leaves the edit open', async () => {
+    Object.defineProperty(navigator.clipboard, 'readText', {
+      configurable: true,
+      value: () => Promise.resolve('Gad'),
+    });
+    const editor = edit();
+    editor.setSelectionRange(0, 3);
+    // The row neither copies nor posts, so there is no action for the driver to await.
+    h.rightClick(editor);
+    const rows = [...document.querySelectorAll<HTMLElement>('#mc-menu .mc-menu-item')];
+    rows.find((row) => row.textContent === 'Paste')!.click();
+    await h.settle();
+    expect(editor.value).toBe('Gadget');
+    expect(editor.isConnected).toBe(true);
+    expect(h.posted.filter((m) => m.type === 'editCell')).toHaveLength(0);
   });
 
   it('leaves the edit open, and the document untouched, to copy from', async () => {

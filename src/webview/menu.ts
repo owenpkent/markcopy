@@ -37,8 +37,13 @@ export function isRestoringFocus(): boolean {
 }
 
 export interface MenuController {
-  /** Open the menu with `entries` at a document-relative position. */
-  show(pageX: number, pageY: number, entries: MenuEntry[]): void;
+  /**
+   * Open the menu with `entries` at a document-relative position. With
+   * `keepFocus` the focus stays where it is, for a menu over a text field:
+   * several fields commit or discard what they hold on blur, so a menu that took
+   * the focus would end the edit it was opened to paste into.
+   */
+  show(pageX: number, pageY: number, entries: MenuEntry[], options?: { keepFocus?: boolean }): void;
   /** Close the menu and every open submenu. */
   hide(): void;
   /** Whether `node` is inside one of this menu's open panels, root or submenu. */
@@ -67,6 +72,9 @@ const HOVER_CLOSE_MS = 150;
 // menu, but the counter is module-level so two controllers could never mint the
 // same id.
 let panelSeq = 0;
+
+// The current row of a menu that does not hold the focus.
+const ACTIVE = 'mc-menu-item--active';
 
 // Gap kept between a panel and the edge of the window, so its border and
 // shadow stay in view.
@@ -153,6 +161,8 @@ export function createMenu(root: HTMLDivElement): MenuController {
   // Whatever held the keyboard when the menu opened, so closing can hand it
   // back. A menu is a detour, not a destination.
   let invoker: HTMLElement | undefined;
+  // Whether the open menu leaves the focus where it was (see `show`).
+  let keepFocus = false;
   const closeListeners = new Set<() => void>();
 
   function owns(node: EventTarget | Node | null): boolean {
@@ -208,6 +218,7 @@ export function createMenu(root: HTMLDivElement): MenuController {
     // the browser has already given that click's target the focus by now.
     const returnTo = invoker;
     invoker = undefined;
+    keepFocus = false;
     if (heldFocus && returnTo?.isConnected) {
       restoringFocus = true;
       try {
@@ -251,6 +262,10 @@ export function createMenu(root: HTMLDivElement): MenuController {
     panel.addEventListener('click', (ev) => ev.stopPropagation());
     // Reaching any panel means the pointer was travelling towards it, not away.
     panel.addEventListener('mouseenter', cancelPendingClose);
+    // A press on a row would otherwise take the focus on its way to the click.
+    panel.addEventListener('mousedown', (ev) => {
+      if (keepFocus) ev.preventDefault();
+    });
   }
   wirePanel(root);
 
@@ -275,6 +290,33 @@ export function createMenu(root: HTMLDivElement): MenuController {
       closeFrom(0);
     }
   });
+  // A menu that left the focus in a field gets no keys of its own, so it takes
+  // them on the way down, before the field reads Escape as "discard" or Enter as
+  // "send". The current row is marked with a class instead of the focus. Any key
+  // that is not the menu's closes it and goes on to the field.
+  window.addEventListener(
+    'keydown',
+    (ev) => {
+      if (!keepFocus || panels.length === 0) return;
+      if (['Shift', 'Control', 'Alt', 'Meta'].includes(ev.key)) return;
+      const list = rows(root);
+      const at = list.findIndex((row) => row.classList.contains(ACTIVE));
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        const down = ev.key === 'ArrowDown';
+        const next = at < 0 ? (down ? 0 : list.length - 1) : at + (down ? 1 : -1);
+        list[at]?.classList.remove(ACTIVE);
+        list[(next + list.length) % list.length]?.classList.add(ACTIVE);
+      } else if (ev.key === 'Enter' && at >= 0) {
+        list[at].click();
+      } else {
+        closeFrom(0);
+        if (ev.key !== 'Escape' && ev.key !== 'Enter') return;
+      }
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+    },
+    true,
+  );
   // Focus leaving the webview (a click into the editor, another panel, another
   // window) closes it, as a native menu does.
   window.addEventListener('blur', () => closeFrom(0));
@@ -449,12 +491,13 @@ export function createMenu(root: HTMLDivElement): MenuController {
   }
 
   return {
-    show(pageX, pageY, entries) {
+    show(pageX, pageY, entries, options) {
       // Read before closeFrom, which hands the focus back when a menu is
       // already open and would otherwise decide this for us.
       const opener = document.activeElement;
       closeFrom(0);
       invoker = opener instanceof HTMLElement && opener !== document.body ? opener : undefined;
+      keepFocus = options?.keepFocus ?? false;
       panels.push(root);
       render(root, entries, 0);
       root.hidden = false;
@@ -469,6 +512,9 @@ export function createMenu(root: HTMLDivElement): MenuController {
       root.style.left = `${fit(x, size.width, view.width, x)}px`;
       root.style.top = `${fit(y, size.height, view.height, y)}px`;
       titleCutLabels(root);
+      if (keepFocus) {
+        return;
+      }
       // The arrow keys only drive the menu once something inside it holds
       // focus, and most actions now sit one level down, so hand the keyboard
       // the first row instead of making the user Tab in blind. Focusing a

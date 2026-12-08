@@ -6,6 +6,7 @@ import type {
   PageViewport,
   RenderTask,
 } from 'pdfjs-dist';
+import { showFieldMenu } from './fieldMenu';
 import { createMenu, revealLabel, type MenuEntry } from './menu';
 import { fromHost } from './fromHost';
 import { MAX_COMMENT_COUNT, MAX_COMMENT_TEXT, MAX_COMMENT_TOTAL_TEXT } from '../pdfComments';
@@ -1409,6 +1410,9 @@ function handleTexState(msg: TexStateMessage): void {
 const contextMenu = createMenu(menu);
 
 document.addEventListener('contextmenu', (e) => {
+  if (showFieldMenu(e, contextMenu, toast)) {
+    return;
+  }
   e.preventDefault();
   const target = e.target as HTMLElement;
   const pageEl = target.closest<HTMLElement>('.mc-page');

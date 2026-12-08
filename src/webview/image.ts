@@ -5,6 +5,7 @@
 // magic bytes and the Blob is built from that, never from the extension. The
 // picture is drawn by one <img>; SVG in particular is never parsed into the DOM
 // or inlined, so it can run no script and load no external resource.
+import { showFieldMenu } from './fieldMenu';
 import { createMenu, revealLabel, type MenuEntry } from './menu';
 import { createImageReview } from './imageReview';
 import { fromHost } from './fromHost';
@@ -835,6 +836,9 @@ document.addEventListener('pointercancel', endPan);
 // Context menu
 // ---------------------------------------------------------------------------
 document.addEventListener('contextmenu', (e) => {
+  if (showFieldMenu(e, contextMenu, toast)) {
+    return;
+  }
   e.preventDefault();
 
   const tail: MenuEntry[] = [

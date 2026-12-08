@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { showFieldMenu } from './fieldMenu';
 import { createMenu, revealLabel, type MenuEntry } from './menu';
 import { fromHost } from './fromHost';
 import {
@@ -2255,6 +2256,9 @@ window.addEventListener(
 );
 
 document.addEventListener('contextmenu', (e) => {
+  if (showFieldMenu(e, contextMenu, toast)) {
+    return;
+  }
   e.preventDefault();
   const verdict = rightClick.contextmenu(e.timeStamp);
   if (verdict === 'open') {

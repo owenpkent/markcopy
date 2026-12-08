@@ -10,6 +10,7 @@ import { METER_RATE, layoutLabels, positionReadout } from './audioInfo';
 import { createMeters } from './audioMeters';
 import { unpackLevels } from '../meterCodec';
 import { attachSeekBar, setSeekFill } from './seekBar';
+import { showFieldMenu } from './fieldMenu';
 import { createMenu, revealLabel, type MenuEntry } from './menu';
 import {
   describeMediaError,
@@ -1327,6 +1328,9 @@ document.addEventListener('keydown', (e) => {
 // Context menu
 // ---------------------------------------------------------------------------
 document.addEventListener('contextmenu', (e) => {
+  if (showFieldMenu(e, contextMenu, toast)) {
+    return;
+  }
   e.preventDefault();
 
   // Once the CORS retry has run, the canvas is tainted for the rest of this
