@@ -1213,6 +1213,71 @@ describe('VideoEditorProvider channel meters', () => {
     }
   });
 
+  /** Run `test` with configurations that are snapshots, as VS Code's are, and a way to change the setting. */
+  async function withSnapshots(test: (change: (on: boolean) => void) => Promise<void>) {
+    const vs = await import('vscode');
+    const original = vi.mocked(vs.workspace.getConfiguration).getMockImplementation();
+    vi.mocked(vs.workspace.getConfiguration).mockImplementation(() => {
+      const { on } = meterSetting;
+      return {
+        get: (key: string, fallback: unknown) => (key === 'video.meters' ? on : fallback),
+        inspect: () => undefined,
+        update: configUpdate,
+      } as never;
+    });
+    try {
+      await test((on) => {
+        meterSetting.on = on;
+        vi.mocked(vs.workspace.onDidChangeConfiguration).mock.calls.at(-1)![0]({
+          affectsConfiguration: (k: string) => k === 'markcopy.video.meters',
+        } as never);
+      });
+    } finally {
+      meterSetting.on = true;
+      vi.mocked(vs.workspace.getConfiguration).mockImplementation(original as never);
+    }
+  }
+
+  it('loads with the setting as it is once the file has been looked at', async () => {
+    const vs = await import('vscode');
+    await withSnapshots(async (change) => {
+      meterSetting.on = false;
+      const { posted, send } = await open({});
+      let finish: (stat: unknown) => void = () => undefined;
+      vi.mocked(vs.workspace.fs.stat).mockReturnValueOnce(
+        new Promise((resolve) => (finish = resolve)) as never,
+      );
+      const ready = send({ type: 'ready' });
+      await settle();
+      change(true);
+      finish({ size: 1 });
+      await ready;
+      await settle();
+      expect(posted.find((m) => m.type === 'load')).toMatchObject({ meters: true });
+    });
+  });
+
+  it('starts no tool for a pass turned off while it was finding or probing', async () => {
+    const found = { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' };
+    for (const stage of ['find', 'probe'] as const) {
+      await withSnapshots(async (change) => {
+        const { send } = await open({});
+        const held = stage === 'find' ? tools.findFfmpeg : tools.probeSource;
+        const value = stage === 'find' ? found : await tools.probeSource();
+        tools.probeSource.mockClear();
+        let finish: (v: unknown) => void = () => undefined;
+        held.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+        await send({ type: 'ready' });
+        await settle();
+        change(false);
+        finish(value);
+        await settle();
+        expect(tools.probeSource).toHaveBeenCalledTimes(stage === 'find' ? 0 : 1);
+        expect(meterTools.measureLevels).not.toHaveBeenCalled();
+      });
+    }
+  });
+
   it('takes the trust note down on a grant even when meters were turned off', async () => {
     const vs = await import('vscode');
     const original = vi.mocked(vs.workspace.getConfiguration).getMockImplementation();

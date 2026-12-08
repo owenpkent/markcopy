@@ -215,13 +215,15 @@ export class VideoEditorProvider implements vscode.CustomReadonlyEditorProvider 
     uri: vscode.Uri,
     built?: BuiltProxy,
   ): Promise<void> {
-    const cfg = vscode.workspace.getConfiguration('markcopy', uri);
     // Only for the readout. A file that cannot be stat'd may still play, so a
     // failure here drops the size rather than the video.
     const size = await vscode.workspace.fs.stat(uri).then(
       (stat) => stat.size,
       () => 0,
     );
+    // Read after the wait: a configuration is a snapshot, and one taken before it could
+    // undo a change the page has been told of since (`setMeters`).
+    const cfg = vscode.workspace.getConfiguration('markcopy', uri);
     void webview.postMessage({
       type: 'load',
       source: built ? 'proxy' : 'file',
@@ -884,16 +886,18 @@ class ProxySession {
     }
     const abort = new AbortController();
     this.meterAbort = abort;
+    // Asked after each wait, so a pass called off meanwhile starts no further tool.
+    const calledOff = (): boolean => this.disposed || abort.signal.aborted;
     try {
       const tools = await this.find(cfg);
-      if (!tools || this.disposed) {
+      if (!tools || calledOff()) {
         return;
       }
       const probe = await this.probe(tools.ffprobe);
       if (
         !probe.hasAudio ||
         !canMeter(probe.audioChannels, probe.audioSampleRate, probe.audioLeadSec) ||
-        this.disposed
+        calledOff()
       ) {
         return;
       }
