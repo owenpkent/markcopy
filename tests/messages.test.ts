@@ -624,6 +624,7 @@ describe('parseVideoMessage', () => {
       ['video.loop', true],
       ['video.autoplay', false],
       ['video.review', true],
+      ['video.meters', false],
     ] as const) {
       expect(parseVideoMessage({ type: 'updateSetting', key, value })).toEqual({
         type: 'updateSetting',
@@ -637,6 +638,7 @@ describe('parseVideoMessage', () => {
       ['video.loop', 'true'],
       ['video.autoplay', 1],
       ['video.review', null],
+      ['video.meters', 'false'],
       // Settings the host later executes or reads files from.
       ['video.ffmpegPath', '/bin/sh'],
       ['pdf.browserPath', '/bin/sh'],

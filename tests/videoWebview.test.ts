@@ -633,6 +633,232 @@ describe('video webview channel meters', () => {
   });
 });
 
+describe('video webview meter redraws', () => {
+  it('redraws a playing meter strip well below the screen rate, without reading styles', async () => {
+    let redraws = 0;
+    const ctx = new Proxy({ measureText: () => ({ width: 10 }) } as Record<string, unknown>, {
+      get: (t, k: string) => (k in t ? t[k] : () => undefined),
+      set: () => true,
+    });
+    // Pages imported by earlier tests still hear messages; only this one's canvas is in the
+    // document, so only its redraws count.
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement) {
+      redraws += this.isConnected ? 1 : 0;
+      return ctx;
+    } as never;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 500,
+      height: 100,
+    } as DOMRect);
+    vi.useFakeTimers({
+      toFake: [
+        'setTimeout',
+        'clearTimeout',
+        'requestAnimationFrame',
+        'cancelAnimationFrame',
+        'performance',
+      ],
+    });
+    try {
+      await import('../src/webview/video');
+      const video = document.getElementById('mc-video') as HTMLVideoElement;
+      let paused = true;
+      Object.defineProperty(video, 'paused', { get: () => paused, configurable: true });
+      const data = btoa(String.fromCharCode(...Array.from({ length: 400 }, () => 200)));
+      fromHost({ type: 'meters', channels: 2, rate: 50, data });
+      paused = false;
+      video.dispatchEvent(new Event('play'));
+      redraws = 0;
+      const styles = vi.spyOn(window, 'getComputedStyle');
+      vi.advanceTimersByTime(1000);
+      expect(redraws).toBeGreaterThanOrEqual(10);
+      expect(redraws).toBeLessThanOrEqual(20);
+      expect(styles).not.toHaveBeenCalled();
+      // Once paused, the bars fall to the floor and the loop ends.
+      paused = true;
+      vi.advanceTimersByTime(10_000);
+      redraws = 0;
+      vi.advanceTimersByTime(1000);
+      expect(redraws).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+  });
+
+  // Playing to 1.03 s, then whatever happens between two redraws; the only full-scale
+  // window is 1.04 to 1.06 s.
+  const clipAfter = async (
+    act: (media: {
+      video: HTMLVideoElement;
+      set: (
+        state: Partial<Record<'paused' | 'ended' | 'seeking', boolean>> & { time?: number },
+      ) => void;
+    }) => void,
+  ): Promise<string | null> => {
+    vi.useFakeTimers({
+      toFake: [
+        'setTimeout',
+        'clearTimeout',
+        'requestAnimationFrame',
+        'cancelAnimationFrame',
+        'performance',
+      ],
+    });
+    try {
+      await import('../src/webview/video');
+      const video = document.getElementById('mc-video') as HTMLVideoElement;
+      const state = { time: 1, paused: true, ended: false, seeking: false };
+      Object.defineProperty(video, 'currentTime', { get: () => state.time, configurable: true });
+      Object.defineProperty(video, 'paused', { get: () => state.paused, configurable: true });
+      Object.defineProperty(video, 'ended', { get: () => state.ended, configurable: true });
+      Object.defineProperty(video, 'seeking', { get: () => state.seeking, configurable: true });
+      const bytes = Array.from({ length: 108 }, (_, i) => (i === 52 ? 255 : 100));
+      const data = btoa(String.fromCharCode(...bytes));
+      fromHost({ type: 'meters', channels: 1, rate: 50, data });
+      state.paused = false;
+      video.dispatchEvent(new Event('play'));
+      vi.advanceTimersByTime(200);
+      state.time = 1.03;
+      vi.advanceTimersByTime(200);
+      const status = document.querySelector('#mc-meters [role="status"]') as HTMLElement;
+      expect(status.textContent).toBe('');
+      act({ video, set: (next) => Object.assign(state, next) });
+      vi.advanceTimersByTime(200);
+      return status.textContent;
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it('latches a clip heard between the last redraw and the end', async () => {
+    expect(
+      await clipAfter(({ video, set }) => {
+        set({ time: 1.07, paused: true, ended: true });
+        video.dispatchEvent(new Event('pause'));
+        video.dispatchEvent(new Event('ended'));
+      }),
+    ).toBe('Clipping on 1');
+  });
+
+  it('latches a clip heard between the last redraw and a pause', async () => {
+    expect(
+      await clipAfter(({ video, set }) => {
+        set({ time: 1.07, paused: true });
+        video.dispatchEvent(new Event('pause'));
+      }),
+    ).toBe('Clipping on 1');
+  });
+
+  it('latches a clip played between a seek and the next redraw', async () => {
+    expect(
+      await clipAfter(({ video, set }) => {
+        set({ time: 1.035 });
+        video.dispatchEvent(new Event('seeking'));
+        video.dispatchEvent(new Event('seeked'));
+        set({ time: 1.07 });
+      }),
+    ).toBe('Clipping on 1');
+  });
+
+  it('does not latch a clip where a seek lands if playback pauses before it does', async () => {
+    // With the pause between two redraws, and with a redraw while the seek is under way.
+    for (const wait of [0, 200]) {
+      vi.resetModules();
+      document.body.innerHTML = BODY;
+      expect(
+        await clipAfter(({ video, set }) => {
+          set({ time: 1.05, seeking: true });
+          video.dispatchEvent(new Event('seeking'));
+          vi.advanceTimersByTime(wait);
+          set({ paused: true });
+          video.dispatchEvent(new Event('pause'));
+          set({ seeking: false });
+          video.dispatchEvent(new Event('seeked'));
+        }),
+      ).toBe('');
+    }
+  });
+
+  it('does not latch a clip that a pause and a seek land on or skip', async () => {
+    for (const time of [1.05, 1.07]) {
+      vi.resetModules();
+      document.body.innerHTML = BODY;
+      expect(
+        await clipAfter(({ video, set }) => {
+          set({ paused: true });
+          video.dispatchEvent(new Event('pause'));
+          set({ time });
+          video.dispatchEvent(new Event('seeking'));
+          video.dispatchEvent(new Event('seeked'));
+        }),
+      ).toBe('');
+    }
+  });
+});
+
+describe('video webview channel meters menu', () => {
+  const data = btoa(String.fromCharCode(200, 150, 20, 5));
+  const levels = { type: 'meters', channels: 1, rate: 50, data };
+  const strip = () => document.getElementById('mc-meters') as HTMLElement;
+  const row = () => {
+    document.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    return [...document.querySelectorAll<HTMLElement>('#mc-menu [role^="menuitem"]')].find((r) =>
+      r.textContent?.includes('Channel Meters'),
+    );
+  };
+
+  it('turns the strip off and on, and saves the setting', async () => {
+    await import('../src/webview/video');
+    fromHost(load('file', { meters: true }));
+    fromHost(levels);
+    expect(strip().hidden).toBe(false);
+
+    const on = row();
+    expect(on?.getAttribute('aria-checked')).toBe('true');
+    on?.click();
+    expect(strip().hidden).toBe(true);
+    expect(document.body.style.getPropertyValue('--mc-meters-h')).toBe('0px');
+    expect(posted).toHaveBeenCalledWith({
+      type: 'updateSetting',
+      key: 'video.meters',
+      value: false,
+    });
+    // Levels, or the Restricted Mode note, that were already on their way do not bring it back.
+    fromHost(levels);
+    fromHost({ type: 'metersUntrusted' });
+    expect(strip().hidden).toBe(true);
+
+    const off = row();
+    expect(off?.getAttribute('aria-checked')).toBe('false');
+    off?.click();
+    expect(posted).toHaveBeenCalledWith({
+      type: 'updateSetting',
+      key: 'video.meters',
+      value: true,
+    });
+    fromHost(levels);
+    expect(strip().hidden).toBe(false);
+  });
+
+  it('follows the setting when it is off at the start or changed elsewhere', async () => {
+    await import('../src/webview/video');
+    fromHost(load('file', { meters: false }));
+    expect(row()?.getAttribute('aria-checked')).toBe('false');
+    fromHost({ type: 'setMeters', value: true });
+    fromHost(levels);
+    expect(strip().hidden).toBe(false);
+    fromHost({ type: 'setMeters', value: false });
+    expect(strip().hidden).toBe(true);
+  });
+
+  it('is left out in review mode, which has no strip', async () => {
+    await import('../src/webview/video');
+    document.body.classList.add('mc-review');
+    expect(row()).toBeUndefined();
+  });
+});
+
 describe('video webview meter strip layout and labels', () => {
   const bytesFor = (channels: number) =>
     btoa(String.fromCharCode(...Array.from({ length: channels * 2 }, () => 100)));

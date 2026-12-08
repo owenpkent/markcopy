@@ -16,7 +16,10 @@ export function isViewerSetting(key: string, value: unknown): boolean {
     return Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 100;
   }
   return (
-    (key === 'video.loop' || key === 'video.autoplay' || key === 'video.review') &&
+    (key === 'video.loop' ||
+      key === 'video.autoplay' ||
+      key === 'video.review' ||
+      key === 'video.meters') &&
     typeof value === 'boolean'
   );
 }
