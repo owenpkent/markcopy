@@ -274,6 +274,30 @@ describe('showFieldMenu', () => {
       expect(field.hasAttribute('aria-controls')).toBe(false);
     });
 
+    it('announces the current row of a number field, which may not point at one', () => {
+      const number = add(document.createElement('input'));
+      number.type = 'number';
+      rightClick(number);
+      const live = () => document.querySelector('[aria-live="assertive"]');
+      expect(live()?.textContent).toBe('');
+      const down = (): void => {
+        number.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+        );
+      };
+      const heard = ['Cut', 'Copy', 'Paste', 'Select All'].map(() => {
+        down();
+        return live()?.textContent;
+      });
+      // Empty, so there is nothing to select.
+      expect(heard).toEqual(['Cut', 'Copy', 'Paste', 'Select All, unavailable']);
+      expect(document.activeElement).toBe(number);
+      expect(number.hasAttribute('aria-activedescendant')).toBe(false);
+      expect(number.hasAttribute('aria-controls')).toBe(false);
+      menu.hide();
+      expect(live()).toBeNull();
+    });
+
     it('does not send the note on an Enter that only closes the menu', () => {
       key('Enter');
       expect(menu.isOpen()).toBe(false);

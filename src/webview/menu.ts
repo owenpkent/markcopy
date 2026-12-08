@@ -163,6 +163,8 @@ export function createMenu(root: HTMLDivElement): MenuController {
   let invoker: HTMLElement | undefined;
   // Whether the open menu leaves the focus where it was (see `show`).
   let keepFocus = false;
+  // Where the current row is announced, when the focused field cannot name it.
+  let announcer: HTMLElement | undefined;
   const closeListeners = new Set<() => void>();
 
   function owns(node: EventTarget | Node | null): boolean {
@@ -222,6 +224,8 @@ export function createMenu(root: HTMLDivElement): MenuController {
       keepFocus = false;
       returnTo?.removeAttribute('aria-activedescendant');
       returnTo?.removeAttribute('aria-controls');
+      announcer?.remove();
+      announcer = undefined;
     }
     if (heldFocus && returnTo?.isConnected) {
       restoringFocus = true;
@@ -296,14 +300,20 @@ export function createMenu(root: HTMLDivElement): MenuController {
   });
   // Make a row current without focusing it: a class for the eye, and
   // aria-activedescendant on the focused field for a screen reader, which then
-  // reads the row out as if it had the focus, disabled state included.
+  // reads the row out as if it had the focus, disabled state included. A number
+  // field may not point at a row outside itself, so there it is announced instead.
   function setActive(row: HTMLElement): void {
     for (const other of rows(root)) {
       other.classList.toggle(ACTIVE, other === row);
     }
     panelSeq += 1;
     row.id ||= `mc-menu-row-${panelSeq}`;
-    invoker?.setAttribute('aria-activedescendant', row.id);
+    if (announcer) {
+      const off = row.getAttribute('aria-disabled') === 'true';
+      announcer.textContent = `${row.textContent}${off ? ', unavailable' : ''}`;
+    } else {
+      invoker?.setAttribute('aria-activedescendant', row.id);
+    }
     row.scrollIntoView?.({ block: 'nearest' });
   }
 
@@ -528,8 +538,16 @@ export function createMenu(root: HTMLDivElement): MenuController {
       root.style.top = `${fit(y, size.height, view.height, y)}px`;
       titleCutLabels(root);
       if (keepFocus) {
-        root.id ||= 'mc-menu';
-        invoker?.setAttribute('aria-controls', root.id);
+        if (invoker instanceof HTMLInputElement && invoker.type === 'number') {
+          // In the page before it has anything to say, or it goes unheard.
+          announcer = document.createElement('div');
+          announcer.className = 'mc-sr-only';
+          announcer.setAttribute('aria-live', 'assertive');
+          document.body.append(announcer);
+        } else {
+          root.id ||= 'mc-menu';
+          invoker?.setAttribute('aria-controls', root.id);
+        }
         return;
       }
       // The arrow keys only drive the menu once something inside it holds
