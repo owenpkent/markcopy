@@ -9,7 +9,9 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - PlantUML support.
 - An email-safe export profile (table-based layout, fully inlined).
 
-### Added
+## [1.10.1] - 2026-12-07
+
+### Changed
 
 - **Turn a video's channel meters on or off from its right-click menu.** **Channel Meters** shows or hides the strip at once and saves the choice to `markcopy.video.meters`. Changing that setting elsewhere now takes effect in an open video too, without reopening it.
 
@@ -814,7 +816,8 @@ Initial release.
 - GitHub and VS Code style profiles (`markcopy.styleProfile`) and a scroll-sync toggle (`markcopy.syncScroll`).
 - Mermaid diagrams and highlight.js syntax highlighting.
 
-[Unreleased]: https://github.com/owenpkent/markcopy/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/owenpkent/markcopy/compare/v1.10.1...HEAD
+[1.10.1]: https://github.com/owenpkent/markcopy/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/owenpkent/markcopy/compare/v1.9.1...v1.10.0
 [1.9.1]: https://github.com/owenpkent/markcopy/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/owenpkent/markcopy/compare/v1.8.0...v1.9.0
