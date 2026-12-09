@@ -9,6 +9,8 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - PlantUML support.
 - An email-safe export profile (table-based layout, fully inlined).
 
+## [1.10.2] - 2026-12-08
+
 ### Fixed
 
 - **Right-click to paste works in every text field.** The note fields of Video, Audio and Image Notes, Markdown comments, the Markdown block editor, PDF comments, the zoom and page number boxes and the 3D preview's cut position now open a menu of **Cut**, **Copy**, **Paste** and **Select All**. Before, the menu was the preview's own, or none at all, with no way to paste from it. A CSV cell open for editing gains **Paste** and **Cut** on the menu it already had.
@@ -820,7 +822,8 @@ Initial release.
 - GitHub and VS Code style profiles (`markcopy.styleProfile`) and a scroll-sync toggle (`markcopy.syncScroll`).
 - Mermaid diagrams and highlight.js syntax highlighting.
 
-[Unreleased]: https://github.com/owenpkent/markcopy/compare/v1.10.1...HEAD
+[Unreleased]: https://github.com/owenpkent/markcopy/compare/v1.10.2...HEAD
+[1.10.2]: https://github.com/owenpkent/markcopy/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/owenpkent/markcopy/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/owenpkent/markcopy/compare/v1.9.1...v1.10.0
 [1.9.1]: https://github.com/owenpkent/markcopy/compare/v1.9.0...v1.9.1
