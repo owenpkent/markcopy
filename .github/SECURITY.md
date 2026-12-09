@@ -136,6 +136,7 @@ connect-src ${cspSource};
 script-src 'nonce-${nonce}' 'strict-dynamic';
 ```
 
+- The nonce is 16 bytes from Node's `crypto.randomBytes` (`getNonce` in `src/previewShell.ts`, shared by every viewer), generated again for each page. It is never built from `Math.random`.
 - Only the nonce-tagged bundle script can run. Inline scripts injected through Markdown `html: true` content cannot execute. `'strict-dynamic'` lets that nonce'd entry module import its own code-split chunks (`media/chunk-*.js`) without each one needing its own nonce; it does not relax anything else the policy already refuses.
 - `img-src` allows `data:` and `blob:` for embedded images, Mermaid SVGs, and html-to-image output. HTTPS is added only when `markcopy.allowRemoteImages` is enabled in user settings. A workspace cannot set it. Plain HTTP stays blocked.
 - `connect-src ${cspSource}` is scoped to the webview's own origin only. It exists so `html-to-image` can fetch and embed KaTeX's web fonts when rasterizing a math equation to PNG (**Copy Equation as PNG**); Mermaid never needed this directive because it renders with system fonts. Being same-origin, it cannot be used to reach any external host.
