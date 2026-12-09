@@ -9,6 +9,7 @@
 //
 // Only `webviewId` varies. VS Code reads it out of data-vscode-context to decide
 // which `webview/context` menu contributions apply to a right-click.
+import { randomBytes } from 'node:crypto';
 import * as vscode from 'vscode';
 
 export const ALLOW_REMOTE_IMAGES = 'markcopy.allowRemoteImages';
@@ -75,11 +76,10 @@ export function htmlShell(
 </html>`;
 }
 
+// The CSP nonce for one webview page. It is a security token, so it comes from
+// the operating system's CSPRNG and never from Math.random, whose output can be
+// predicted from a few observed values. 16 bytes as hex: 128 bits, and only
+// characters that are also safe in the `?v=` cache-busting query the viewers use.
 export function getNonce(): string {
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let text = '';
-  for (let i = 0; i < 32; i++) {
-    text += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return text;
+  return randomBytes(16).toString('hex');
 }
