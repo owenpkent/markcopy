@@ -330,6 +330,14 @@ describe('OoxmlEditorProvider settings redraw', () => {
     onConfig?.({ affectsConfiguration: (key: string) => key === 'markcopy.csv.delimiter' });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(renders()).toHaveLength(2);
+
+    // What to do after an export only shows in the menu: the page is told, not redrawn.
+    onConfig?.({
+      affectsConfiguration: (key: string) => key === 'markcopy.export.openAfter',
+    });
+    expect(posted).toHaveBeenLastCalledWith({ type: 'exportOpenAfter', value: 'ask' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(renders()).toHaveLength(2);
   });
 
   it('reinstalls the CSP when the remote image setting changes', async () => {

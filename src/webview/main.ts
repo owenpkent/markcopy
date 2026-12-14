@@ -108,6 +108,7 @@ let currentAutoPreview = true;
 let currentMath = true;
 let currentFootnotes = true;
 let currentWrapCode = true;
+let currentExportOpenAfter = 'ask';
 // The document version the grid on screen was drawn from. Only the context menu
 // reads it, and only while building itself, which is why a global is safe here
 // where the cell editor deliberately closes over its own render version instead:
@@ -208,6 +209,7 @@ function applyRenderMessage(msg: Record<string, any>): void {
   hiddenNotice.update(msg.hidden, (msg.docKey as string) ?? '', Number(msg.docVersion ?? -1));
   currentWrapCode = msg.wrapCode === undefined ? true : Boolean(msg.wrapCode);
   document.body.classList.toggle('mc-wrap-code', currentWrapCode);
+  currentExportOpenAfter = String(msg.exportOpenAfter ?? 'ask');
   // render() replaces #content before its first await, so the new blocks are in
   // place by the time afterRender looks for them.
   // Auto-scroll holds still only while the content is being replaced (isHeld). For
@@ -288,6 +290,9 @@ window.addEventListener('message', (e: MessageEvent) => {
       break;
     case 'copyAll':
       void copyRichText(content);
+      break;
+    case 'exportOpenAfter':
+      currentExportOpenAfter = String(msg.value ?? 'ask');
       break;
     case 'exportPdf':
       void exportPdf();
@@ -1462,6 +1467,11 @@ function radioEntry(label: string, checked: boolean, key: string, value: string)
   };
 }
 
+// One choice of what happens to a PDF, Word or PowerPoint file once it is saved.
+function exportOpenAfterEntry(label: string, value: string): MenuEntry {
+  return radioEntry(label, currentExportOpenAfter === value, 'export.openAfter', value);
+}
+
 // A checkbox-style setting entry (Sync scroll / Auto-open preview): posts the
 // toggled value, since the host re-renders with the new state afterwards.
 function checkboxEntry(label: string, checked: boolean, key: string): MenuEntry {
@@ -1485,6 +1495,16 @@ function buildSettingsEntries(): MenuEntry[] {
         radioEntry('Light', currentTheme === 'light', 'theme', 'light'),
         radioEntry('Dark', currentTheme === 'dark', 'theme', 'dark'),
         radioEntry('Green on black', currentTheme === 'green', 'theme', 'green'),
+      ],
+    },
+    {
+      kind: 'submenu',
+      label: 'After Export',
+      entries: [
+        exportOpenAfterEntry('Open in Default App', 'defaultApp'),
+        exportOpenAfterEntry('Open in VS Code', 'vscode'),
+        exportOpenAfterEntry('Ask Each Time', 'ask'),
+        exportOpenAfterEntry('Do Nothing', 'nothing'),
       ],
     },
     { kind: 'divider' },

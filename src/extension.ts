@@ -38,6 +38,7 @@ import { applyMarkcopySetting } from './settingsScope';
 import { parseMarkdownMessage, type MarkdownMessage } from './messages/markdown';
 import { MarkdownReviewSession } from './markdownReview';
 import { ALLOW_REMOTE_IMAGES, allowRemoteImages, htmlShell } from './previewShell';
+import { exportOpenAfter, openAfterExport } from './afterExport';
 import { openExternalLink } from './externalLink';
 import { htmlToDocx, reportSummary, type DocxReport } from './docxExport';
 import { htmlToPptx, reportSummary as pptxReportSummary, type PptxReport } from './pptxExport';
@@ -1283,6 +1284,7 @@ function update(state: PreviewState, ackEdit?: number): void {
     math,
     footnotes,
     wrapCode: cfg.get<boolean>('wrapCode', true),
+    exportOpenAfter: exportOpenAfter(state.docUri),
     // Whether this document can have comments (a Markdown file with a sidecar to write).
     comments: commentsSupported(doc, kind),
     // Computed from the document, never from the rendered HTML: the scan is of
@@ -1804,9 +1806,7 @@ async function runExport(
     return;
   }
 
-  // Hand the finished file to whatever the OS uses for PDFs.
-  void vscode.env.openExternal(target);
-  vscode.window.setStatusBarMessage(`MarkCopy: exported ${basename(target)}.`, 6000);
+  void openAfterExport(target, docUri);
 }
 
 let exportingDocx = false;
@@ -1857,17 +1857,10 @@ async function runDocxExport(docUri: vscode.Uri, bodyXhtml: string): Promise<voi
     return;
   }
 
-  void vscode.env.openExternal(target);
-
   // Missing alt text is worth interrupting for: it is the one defect that
   // quietly undoes the reason to export a Word document instead of a PDF, and
   // it is fixable in the Markdown source in a few seconds.
-  const note = reportSummary(report);
-  if (note) {
-    void vscode.window.showWarningMessage(`MarkCopy: exported ${basename(target)}, but ${note}.`);
-  } else {
-    vscode.window.setStatusBarMessage(`MarkCopy: exported ${basename(target)}.`, 6000);
-  }
+  void openAfterExport(target, docUri, reportSummary(report));
 }
 
 let exportingPptx = false;
@@ -1922,14 +1915,7 @@ async function runPptxExport(docUri: vscode.Uri, bodyXhtml: string): Promise<voi
     return;
   }
 
-  void vscode.env.openExternal(target);
-
-  const note = pptxReportSummary(report);
-  if (note) {
-    void vscode.window.showWarningMessage(`MarkCopy: exported ${basename(target)}, but ${note}.`);
-  } else {
-    vscode.window.setStatusBarMessage(`MarkCopy: exported ${basename(target)}.`, 6000);
-  }
+  void openAfterExport(target, docUri, pptxReportSummary(report));
 }
 
 // Where the save dialog starts: beside the source document, or failing that in the
