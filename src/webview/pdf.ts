@@ -122,15 +122,20 @@ window.addEventListener('message', (e: MessageEvent) => {
   const msg = e.data;
   if (msg?.type === 'load') {
     const editing = noteEl && noteComment ? noteComment : null;
-    comments = Array.isArray(msg.comments) ? (msg.comments as Comment[]) : [];
-    commentSeq = comments.length;
-    if (editing) {
+    // A file that changed on disk is sent again without its comments: the ones
+    // here are at least as new as any the host could have read.
+    const fresh = 'comments' in msg;
+    if (fresh) {
+      comments = Array.isArray(msg.comments) ? (msg.comments as Comment[]) : [];
+      commentSeq = comments.length;
+    }
+    if (editing && fresh) {
       // An open editor holds the user's draft in its textarea. Bind it to the
       // refreshed comment so Save persists the draft; a comment the fresh data
       // lacks (new, never saved) is kept so the draft is not lost.
-      const fresh = comments.find((x) => x.id === editing.id);
-      if (fresh) {
-        noteComment = fresh;
+      const match = comments.find((x) => x.id === editing.id);
+      if (match) {
+        noteComment = match;
       } else {
         comments.push(editing);
       }
@@ -224,22 +229,37 @@ function toast(text: string, ms = 1600): void {
 // True while a document is being (re)built: the pages are placeholders in the
 // making and the scroll position is not the reader's, so auto-scroll holds still.
 let loadingDoc = false;
+// Counts loads, so one that a newer load overtook stops instead of adding its pages
+// to the newer document, or reporting its own destroyed task as a failure.
+let loadGeneration = 0;
 async function load(data: Uint8Array): Promise<void> {
+  const generation = ++loadGeneration;
+  const overtaken = (): boolean => generation !== loadGeneration;
   loadingDoc = true;
   try {
-    await loadDocument(data);
+    await loadDocument(data, overtaken);
+  } catch (err) {
+    // A page asked of a document the newer load has since destroyed.
+    if (!overtaken()) {
+      throw err;
+    }
   } finally {
-    loadingDoc = false;
-    // Restoration moved the page; carry on from where it landed.
-    auto.resync();
+    if (!overtaken()) {
+      loadingDoc = false;
+      // Restoration moved the page; carry on from where it landed.
+      auto.resync();
+    }
   }
 }
 
-async function loadDocument(data: Uint8Array): Promise<void> {
+async function loadDocument(data: Uint8Array, overtaken: () => boolean): Promise<void> {
   // Where the reader was, so a recompile can put them back. Only meaningful on a
   // reload, and `resetViewer` is about to throw the page list away, so it has to
   // be read first.
   const wasAt = wrappers.length ? pageAtViewportCenter() : 0;
+  // The PDF preview, reloading a file that changed on disk, returns to the exact
+  // spot. Pages an error message replaced have no place to read.
+  const here = positionTracked && wrappers[0]?.isConnected ? currentPosition() : null;
   resetViewer();
   jumpedWhileLoading = false;
 
@@ -259,19 +279,32 @@ async function loadDocument(data: Uint8Array): Promise<void> {
   try {
     const res = await fetch(workerSrc);
     const code = await res.text();
+    if (overtaken()) {
+      return;
+    }
     const blobUrl = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
     currentWorker = new Worker(blobUrl, { type: 'module' });
     currentWorkerUrl = blobUrl;
     pdfjsLib.GlobalWorkerOptions.workerPort = currentWorker;
   } catch (err) {
+    if (overtaken()) {
+      return;
+    }
     root.innerHTML = `<pre class="mc-error">Failed to start PDF worker: ${escapeHtml(String(err))}</pre>`;
     return;
   }
 
   try {
     loadingTask = pdfjsLib.getDocument({ data });
-    doc = await loadingTask.promise;
+    const opened = await loadingTask.promise;
+    if (overtaken()) {
+      return;
+    }
+    doc = opened;
   } catch (err) {
+    if (overtaken()) {
+      return;
+    }
     root.innerHTML = `<pre class="mc-error">Failed to open PDF: ${escapeHtml(String(err))}</pre>`;
     return;
   }
@@ -281,6 +314,9 @@ async function loadDocument(data: Uint8Array): Promise<void> {
   observer = new IntersectionObserver(onIntersect, { root: null, rootMargin: '150% 0px' });
   for (let n = 1; n <= doc.numPages; n++) {
     const page = await doc.getPage(n);
+    if (overtaken()) {
+      return;
+    }
     pages.push(page);
     const vp = page.getViewport({ scale: 1 });
     baseSize.push({ w: vp.width, h: vp.height });
@@ -313,7 +349,13 @@ async function loadDocument(data: Uint8Array): Promise<void> {
   if (jumped) {
     // The reader followed a link while the pages were still being laid out; that
     // is where they asked to be.
-  } else if (resume && wasAt === 0) {
+  } else if (here) {
+    if (here.page > doc.numPages) {
+      goToPage(doc.numPages);
+    } else {
+      resumeAt(here);
+    }
+  } else if (resume) {
     resumeAt(resume);
   } else if (wasAt > 1) {
     // A LaTeX preview reloads on every save. Landing back at page 1 each time
@@ -422,7 +464,7 @@ document.addEventListener('visibilitychange', () => {
 /**
  * Drop everything belonging to the document currently on screen.
  *
- * The PDF preview only ever loads once, so for years this did not need to exist.
+ * The PDF preview only ever loaded once, so for years this did not need to exist.
  * The LaTeX preview reloads on every recompile, and without it each reload
  * appended to `pages` and `wrappers` while the DOM was rebuilt from scratch, so
  * every page-indexed feature (page navigation, copy page as PNG, annotations)

@@ -1224,7 +1224,7 @@
           "enumDescriptions": [
             "Open the file in the operating system's default app for its type.",
             "Open the file in a VS Code tab.",
-            "Show a notification with buttons to open the file or show it in its folder.",
+            "Show a dialog with buttons to open the file or show it in its folder. It stays until you answer it.",
             "Only save the file."
           ],
           "default": "ask",

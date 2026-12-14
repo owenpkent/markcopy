@@ -4,14 +4,14 @@ Save the rendered preview as a PDF, Word document, or PowerPoint deck without le
 
 ## After the file is saved
 
-All three exports show a notification when the file is saved, with **Open in Default App**, **Open in VS Code** and **Show in Folder** buttons. To skip the question, right-click the preview and choose **Preferences** > **After Export**, or set `markcopy.export.openAfter`:
+All three exports show a dialog when the file is saved, with **Open in Default App**, **Open in VS Code** and **Show in Folder** buttons. It stays until you answer it; **Close** leaves the file saved and opens nothing. In a remote window (SSH, a container, WSL) the file is on the other machine, so the dialog offers only the buttons that can reach it. To skip the question, right-click the preview and choose **Preferences** > **After Export**, or set `markcopy.export.openAfter`:
 
 - **Open in Default App** (`defaultApp`) opens it in your system's app for that type.
-- **Open in VS Code** (`vscode`) opens it in a tab, in MarkCopy's own preview unless you have chosen another editor for that type.
-- **Ask Each Time** (`ask`, the default) shows the notification.
+- **Open in VS Code** (`vscode`) opens it in a tab, in MarkCopy's own preview unless you have chosen another editor for that type. If the file is already open there, the tab shows the new version.
+- **Ask Each Time** (`ask`, the default) shows the dialog.
 - **Do Nothing** (`nothing`) only saves it.
 
-If the default app cannot be opened, a notification says so and offers the other two. The setting does not affect the print-by-hand page that Save as PDF falls back to when no browser is found, which always opens in your browser.
+The setting does not affect the print-by-hand page that Save as PDF falls back to when no browser is found, which always opens in your browser.
 
 ## Save as PDF
 

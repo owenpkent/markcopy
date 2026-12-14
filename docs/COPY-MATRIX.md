@@ -160,7 +160,7 @@ Every preview's menu has **Open in Default App** directly above the Reveal row. 
 | Save as Word…       | A `.docx` file             | Wherever you save it              |
 | Save as PowerPoint… | A `.pptx` file             | Wherever you save it              |
 
-Once the file is saved, a notification offers to open it or show its folder. `markcopy.export.openAfter`, or **Preferences** > **After Export**, can open it straight away (default app or VS Code) or only save it instead.
+Once the file is saved, a dialog offers to open it or show its folder. `markcopy.export.openAfter`, or **Preferences** > **After Export**, can open it straight away (default app or VS Code) or only save it instead.
 
 All four are also available without the preview focused, via the Command Palette: **MarkCopy: Copy Whole Document as Rich Text**, **MarkCopy: Save as PDF**, **MarkCopy: Save as Word Document**, and **MarkCopy: Save as PowerPoint**. Save as PDF assembles a standalone page (with the preview's CSS, KaTeX fonts, and local images inlined) and has a headless Chrome, Edge, or Chromium render it to the file you chose, so equations, diagrams, and highlighted code all carry over and the text stays selectable. There is no print dialog and no header or footer on the pages. With no such browser installed it falls back to opening the page in your default browser to print by hand (Ctrl/Cmd+P, then **Save as PDF**).
 

@@ -235,7 +235,7 @@ Not yet run in a real window (as of 1.9.1, 2026-11-29). Automated coverage diffe
 
 - [ ] Right-click -> **Preferences** -> **Theme**: Auto, Light, Dark, and Green on black all apply immediately and persist to `markcopy.theme`.
 - [ ] Green on black is pure `#00ff00` on black (not a soft mint), and copied/exported output still forces light styling.
-- [ ] **Sync scroll**, **Auto-open preview**, **Math**, and **Footnotes** toggles under **Preferences** write through to settings; **MarkCopy Settings...** (also under **Preferences**) and the gear icon both open the MarkCopy settings page.
+- [ ] **Sync scroll**, **Auto-open preview**, **Math**, **Footnotes**, and **Wrap code lines** toggles under **Preferences** write through to settings; **MarkCopy Settings...** (also under **Preferences**) and the gear icon both open the MarkCopy settings page.
 - [ ] Every setting under **Preferences** still applies from the menu: **Theme** (all four), **Sync scroll**, **Auto-open preview**, **Math**, **Footnotes**, **Wrap code lines** and **After Export** (all four) each take effect and show in settings. The host accepts only these seven keys from the page (`src/messages/settings.ts`), so a row that silently does nothing means the allow-list and the menu have drifted apart.
 - [ ] Right-click to open the menu, then dismiss it each way: click on empty page, press Escape, click into the text editor beside the preview, and switch to another window. Each closes every panel, submenus included. Repeat on a CSV grid, a sheet, a deck and a Word document.
 - [ ] Arrow keys navigate the menu: Down/Up move between rows, Right or Enter opens a submenu (**Copy as**, **Preferences**, **Theme**), Left or Escape steps back out, and Enter/Space activates the highlighted row.
@@ -243,8 +243,8 @@ Not yet run in a real window (as of 1.9.1, 2026-11-29). Automated coverage diffe
 - [ ] ☑ Neither surface fights the other: drag the preview's scrollbar slowly and it keeps going where you put it instead of jumping back to a block boundary. Same for the editor.
 - [ ] ☑ Sync scroll tracks part way through a long block (a big code block or table) rather than snapping between blocks, and reaches the very bottom of the preview when the editor is scrolled to the end.
 - [ ] ☑ With **Sync scroll** off, neither direction follows: scrolling the editor leaves the preview alone, and scrolling the preview leaves the editor alone.
-- [ ] **MarkCopy: Save as PDF** asks where to save, writes a `.pdf` there, and shows a notification offering to open it. No browser window and no print dialog appear on the way.
-- [ ] ★ **Preferences** > **After Export**: export once with each choice, as PDF, Word and PowerPoint. **Open in Default App** opens the system's app, **Open in VS Code** opens a tab, **Ask Each Time** shows a notification whose three buttons each work, and **Do Nothing** opens nothing. With the notification still up, a second export is not refused as already in progress.
+- [ ] **MarkCopy: Save as PDF** asks where to save, writes a `.pdf` there, and shows a dialog offering to open it. No browser window and no print dialog appear on the way.
+- [ ] ★ **Preferences** > **After Export**: export once with each choice, as PDF, Word and PowerPoint. **Open in Default App** opens the system's app, **Open in VS Code** opens a tab, **Ask Each Time** shows a dialog that stays until answered and whose three buttons each work (**Close** and Escape open nothing), and **Do Nothing** opens nothing. In a Remote-SSH or container window the dialog offers only **Open in VS Code**.
 - [ ] The exported pages carry **no filename header and no URL footer**.
 - [ ] Nothing is clipped or shunted onto a page of its own: a code block longer than a page splits across pages, a very long code line wraps instead of being cut off at the right margin, a table taller than a page splits with its header row repeated on each page, and there is no blank page at the end.
 - [ ] Code block, table header, and blockquote backgrounds are present in the PDF (not flattened to white), diagrams and equations are intact, and the text is selectable.
@@ -259,7 +259,7 @@ Not yet run in a real window (as of 1.9.1, 2026-11-29). Automated coverage diffe
 
 Most of this is automated in `tests/docxExport.test.ts`, which asserts against the generated OOXML. What it cannot check is whether Word agrees, so open the file and look. A `.docx` that Word refuses is the failure mode to watch for: it presents as a repair prompt or a flat "cannot be opened", never as a partial render.
 
-- [ ] **MarkCopy: Save as Word Document** asks where to save, writes a `.docx`, and shows a notification offering to open it. Word opens it **without a repair prompt**.
+- [ ] **MarkCopy: Save as Word Document** asks where to save, writes a `.docx`, and shows a dialog offering to open it. Word opens it **without a repair prompt**.
 - [ ] ★ Headings appear in Word's **Navigation Pane** (View > Navigation Pane), nested by level, and clicking one jumps to it.
 - [ ] ★ **Read Aloud** (Review > Read Aloud) reads the document in order, announces headings, and speaks each image's alt text rather than skipping it.
 - [ ] ★ Word's **Accessibility Checker** (Review > Check Accessibility) reports no missing alt text and no missing document title for a document whose images all have alt text.
@@ -613,6 +613,7 @@ Open `sample.pdf` (generate it first; see [Setting up](#setting-up-a-manual-pass
 - [ ] Right-click, **Add Comment Here** drops a pin; the note saves to `<file>.pdf.mccomments.json` next to the PDF.
 - [ ] Edit a note, reopen the PDF, and check that the updated note persists.
 - [ ] Deleting the last comment removes the sidecar file.
+- [ ] ★ With a PDF open part way down a page and zoomed in, export to the same file again: the tab shows the new version at the same place and zoom, with its comments. Repeat with the tab in the background, and with **After Export** set to **Open in VS Code**.
 
 ### Theming
 
