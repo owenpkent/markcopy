@@ -9,6 +9,10 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - PlantUML support.
 - An email-safe export profile (table-based layout, fully inlined).
 
+### Fixed
+
+- **An open PDF follows the file.** A PDF preview read its file once and went on showing that version when the file was written again, for example by exporting to the same name. It now loads the new version and keeps your page, your place on it, the zoom and your comments. A tab in the background reloads when you return to it.
+
 ## [1.10.2] - 2026-12-08
 
 ### Fixed
