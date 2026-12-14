@@ -13,10 +13,6 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 - **An export now asks what to do with the file.** Save as PDF, Save as Word and Save as PowerPoint used to open the saved file in the default app every time. They now show a dialog with **Open in Default App**, **Open in VS Code** and **Show in Folder** buttons, which stays until you answer it. In a remote window (SSH, a container, WSL) it offers only the ones that can reach the file. The new `markcopy.export.openAfter` setting, also under **Preferences** > **After Export** in the preview's right-click menu, changes that: `defaultApp` opens the file straight away as before, `vscode` opens it in a tab, and `nothing` only saves it. A warning about the export, such as images without alt text, is part of the same dialog.
 
-### Fixed
-
-- **An open PDF follows the file.** A PDF preview read its file once and went on showing that version when the file was written again, for example by exporting to the same name. It now loads the new version and keeps your page, your place on it, the zoom and your comments. A tab in the background reloads when you return to it.
-
 ## [1.10.2] - 2026-12-08
 
 ### Fixed

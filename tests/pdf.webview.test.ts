@@ -14,17 +14,14 @@ let copied: string[] = [];
 let textCalls: number[] = [];
 
 const PAGES = 5;
-let pageCount = PAGES;
-// Set to hold the next document open until the test lets it through.
-let gate: Promise<void> | undefined;
 
 vi.mock('pdfjs-dist', () => ({
   GlobalWorkerOptions: {},
   OPS: {},
   getDocument: () => ({
     destroy: () => Promise.resolve(),
-    promise: (gate ?? Promise.resolve()).then(() => ({
-      numPages: pageCount,
+    promise: Promise.resolve({
+      numPages: PAGES,
       getPage: (n: number) =>
         Promise.resolve({
           getViewport: () => ({ width: 100, height: 100 }),
@@ -33,7 +30,7 @@ vi.mock('pdfjs-dist', () => ({
             return Promise.resolve({ items: [{ str: `text of page ${n}`, hasEOL: false }] });
           },
         }),
-    })),
+    }),
   }),
 }));
 
@@ -42,8 +39,6 @@ beforeEach(async () => {
   posted = [];
   copied = [];
   textCalls = [];
-  pageCount = PAGES;
-  gate = undefined;
   document.body.innerHTML = BODY;
   document.body.dataset.workerSrc = 'w.js';
   const mine = posted;
@@ -193,80 +188,5 @@ describe('PDF comment draft across a reload', () => {
 
     const last = posted.filter((m) => m.type === 'saveComments').pop()!;
     expect(last.comments).toEqual([expect.objectContaining({ id: c.id, text: 'my draft' })]);
-  });
-});
-
-describe('a PDF that changed on disk', () => {
-  // What src/pdfEditor.ts sends: `resume` always, `comments` the first time only.
-  async function send(extra: Record<string, unknown> = {}): Promise<void> {
-    window.dispatchEvent(
-      new MessageEvent('message', {
-        data: { type: 'load', data: btoa('x'), resume: null, ...extra },
-        origin: window.origin,
-      }),
-    );
-    await settle();
-  }
-  const pages = () => document.querySelectorAll('.mc-page').length;
-  const label = () => document.getElementById('mc-page-label')?.textContent;
-
-  // jsdom has no layout: 100px pages stacked from the top, the reader `top` px down.
-  function layOut(top: number): void {
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: Element,
-    ) {
-      const n = Number((this as HTMLElement).dataset?.page ?? 1);
-      const y = (n - 1) * 100 - top;
-      return { top: y, bottom: y + 100, left: 0, right: 100, width: 100, height: 100 } as DOMRect;
-    });
-  }
-  afterEach(() => vi.restoreAllMocks());
-
-  it('replaces the pages and keeps the reader on theirs', async () => {
-    await send({ comments: [] });
-    expect(pages()).toBe(5);
-    layOut(250); // half way down page 3
-    pageCount = 7;
-    await send();
-    expect(pages()).toBe(7);
-    expect(label()).toBe('3 / 7');
-  });
-
-  it('goes to the last page when the reader was past the new end', async () => {
-    await send({ comments: [] });
-    Element.prototype.scrollIntoView = vi.fn();
-    layOut(450);
-    pageCount = 2;
-    await send();
-    expect(label()).toBe('2 / 2');
-  });
-
-  it('keeps the comments it has, including one the host has not read', async () => {
-    await send({ comments: [{ id: 'a', page: 1, xPct: 0.5, yPct: 0.5, text: 'first' }] });
-    rightClick(document.querySelector('.mc-page')!);
-    menuItem('Add Comment Here').click();
-    document.querySelector<HTMLTextAreaElement>('.mc-note-text')!.value = 'second';
-    document.querySelector<HTMLElement>('.mc-note-save')!.click();
-    await send();
-    rightClick(document.querySelector('.mc-page')!);
-    menuItem('Add Comment Here').click();
-    document.querySelector<HTMLTextAreaElement>('.mc-note-text')!.value = 'third';
-    document.querySelector<HTMLElement>('.mc-note-save')!.click();
-    const last = posted.filter((m) => m.type === 'saveComments').pop()!;
-    const texts = (last.comments as Array<{ text: string }>).map((c) => c.text);
-    expect(texts).toEqual(['first', 'second', 'third']);
-  });
-
-  it('shows only the newest when one load overtakes another', async () => {
-    let open = (): void => undefined;
-    gate = new Promise((resolve) => (open = resolve));
-    await send({ comments: [] });
-    gate = undefined;
-    await send();
-    expect(pages()).toBe(5);
-    open();
-    await settle();
-    expect(pages()).toBe(5);
-    expect(document.querySelector('.mc-error')).toBeNull();
   });
 });

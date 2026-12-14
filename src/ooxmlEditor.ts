@@ -354,7 +354,8 @@ export abstract class OoxmlEditorProvider implements vscode.CustomReadonlyEditor
 
     webview.html = htmlShell(this.context, webview, this.viewType);
 
-    // Re-read the file when it changes on disk.
+    // Re-read the file when it changes on disk. The PDF viewer has no
+    // equivalent and shows a stale document forever.
     //
     // createFileSystemWatcher takes a GlobPattern, not a path. Handing it an
     // fsPath produced a watcher that matched nothing, so this never fired: on

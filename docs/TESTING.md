@@ -613,7 +613,6 @@ Open `sample.pdf` (generate it first; see [Setting up](#setting-up-a-manual-pass
 - [ ] Right-click, **Add Comment Here** drops a pin; the note saves to `<file>.pdf.mccomments.json` next to the PDF.
 - [ ] Edit a note, reopen the PDF, and check that the updated note persists.
 - [ ] Deleting the last comment removes the sidecar file.
-- [ ] ★ With a PDF open part way down a page and zoomed in, export to the same file again: the tab shows the new version at the same place and zoom, with its comments. Repeat with the tab in the background, and with **After Export** set to **Open in VS Code**.
 
 ### Theming
 
