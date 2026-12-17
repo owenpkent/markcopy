@@ -254,18 +254,19 @@ once a few nightlies have run.
 
 What the work found, each now fixed with a unit test and its input kept as a seed:
 
-| Found by                                 | What                                                                                                  | Reachable from a real file?                          |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| Measuring (the page oracle's motivation) | Lookup tables keyed by file text reached `Object.prototype` (PE execution level, MSI platform)        | Yes                                                  |
-| Measuring                                | The `3mf` target had not loaded for three nights; no issue was opened                                 | n/a (harness)                                        |
-| Measuring                                | `heapUsed` alone hid array-buffer growth from the `pkg` cost check                                    | n/a (harness)                                        |
-| `glb` target, within 20 s                | A JSON list that is not a list (`"scenes":[{"nodes":0}]`) threw a `TypeError` instead of a `GlbError` | Yes                                                  |
-| `step` target                            | The assembly walk had no visit cap: a shared node is exponential, a cycle endless                     | Not known: the engine builds a fresh object per node |
-| `audio-probe` target                     | A fractional channel count rounded to "0 channels"                                                    | No: ffprobe reports whole numbers                    |
-| Writing `file-source`                    | The target itself first shaped package inputs wrongly; a planted short-read bug showed it was blind   | n/a (harness)                                        |
-| `pkg-deb` nightly, 2026-12-04            | A Zstandard block whose Huffman weight table takes no bits per symbol made `fzstd` loop forever       | Yes; the worker's 15 second limit ended it           |
-| Reading `fzstd` after that               | A Zstandard block whose sequences write far past its buffer ran for many seconds                      | Yes; the worker's 15 second limit ended it           |
-| `messages` nightly, 2026-12-04           | An extra field named with the empty string passed the review validators and the sidecar reader        | Yes; the field was never used                        |
+| Found by                                 | What                                                                                                                       | Reachable from a real file?                          |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Measuring (the page oracle's motivation) | Lookup tables keyed by file text reached `Object.prototype` (PE execution level, MSI platform)                             | Yes                                                  |
+| Measuring                                | The `3mf` target had not loaded for three nights; no issue was opened                                                      | n/a (harness)                                        |
+| Measuring                                | `heapUsed` alone hid array-buffer growth from the `pkg` cost check                                                         | n/a (harness)                                        |
+| `glb` target, within 20 s                | A JSON list that is not a list (`"scenes":[{"nodes":0}]`) threw a `TypeError` instead of a `GlbError`                      | Yes                                                  |
+| `step` target                            | The assembly walk had no visit cap: a shared node is exponential, a cycle endless                                          | Not known: the engine builds a fresh object per node |
+| `audio-probe` target                     | A fractional channel count rounded to "0 channels"                                                                         | No: ffprobe reports whole numbers                    |
+| Writing `file-source`                    | The target itself first shaped package inputs wrongly; a planted short-read bug showed it was blind                        | n/a (harness)                                        |
+| `pkg-age` nightly, 2026-12-12            | The key-material check took two age stanza types for one after changing the marker bytes to `0xcd`, which one of them held | n/a (harness)                                        |
+| `pkg-deb` nightly, 2026-12-04            | A Zstandard block whose Huffman weight table takes no bits per symbol made `fzstd` loop forever                            | Yes; the worker's 15 second limit ended it           |
+| Reading `fzstd` after that               | A Zstandard block whose sequences write far past its buffer ran for many seconds                                           | Yes; the worker's 15 second limit ended it           |
+| `messages` nightly, 2026-12-04           | An extra field named with the empty string passed the review validators and the sidecar reader                             | Yes; the field was never used                        |
 
 ## Measurements, 2026-11-23
 

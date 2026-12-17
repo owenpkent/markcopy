@@ -461,7 +461,7 @@ The host (`exportDocx` in `src/extension.ts`) is short, because there is no brow
 - Lists get real numbering, one `<w:num>` instance per list element, with a `startOverride` so a second ordered list restarts at 1 instead of continuing the first. Sharing one instance across the document is the obvious approach and is wrong twice: continuous numbering across unrelated lists, and no way to put a decimal level under a bullet one.
 - Headings with an `id` (markdown-it-anchor mints them) get a bookmark, so a table of contents links inside the document rather than at a URL that does not exist.
 
-What the converter cannot do is invent alt text. `![](chart.png)` is the norm in Markdown and is exactly what makes a document stop being audible, so `build.ts` counts undescribed images and `reportSummary()` turns the count into the message the host shows after the export. Reporting it is the whole answer: guessing would be worse than silence.
+What the converter cannot do is invent alt text. `![](chart.png)` is the norm in Markdown and is exactly what makes a document stop being audible, so `build.ts` counts undescribed images and `reportSummary()` turns the count into the note `openAfterExport` shows after the export (in its dialog, or as a warning notification when `markcopy.export.openAfter` does not ask). Reporting it is the whole answer: guessing would be worse than silence.
 
 ## PowerPoint export
 
@@ -477,7 +477,7 @@ Layout inside a slide reuses rather than reinvents: `build.ts` imports `cssColor
 
 `src/pptx/write/package.ts` assembles the OPC container, using the same `escapeXml` / `escapeAttr` / `XML_DECL` from `src/ooxml/write.ts` the docx writer re-exports. The design doc (`docs/PPTX-DESIGN.md`) calls out why this half is stricter than the docx writer: Word tolerates a part it does not recognize, but PowerPoint does not tolerate one it expects and does not find, a missing master, a `clrMap`-less master, a relationship id nothing resolves, so `package.ts` writes exactly the parts a presentation needs and every one of those, rather than the minimal set that merely opens.
 
-As with `docx`'s alt-text count, what the converter cannot invent it counts instead: `reportSummary()` in `src/pptxExport.ts` turns `imagesMissingAlt`, `imagesSkipped`, and `overflowed` into the one-line warning the host shows after the export (`MarkCopy: exported deck.pptx, but 3 images without alt text (a screen reader will skip past them); 1 slide likely run past the bottom edge.`), missing alt text leading for the same reason it leads for Word, since it is the one defect that is still fixable in the Markdown source in seconds.
+As with `docx`'s alt-text count, what the converter cannot invent it counts instead: `reportSummary()` in `src/pptxExport.ts` turns `imagesMissingAlt`, `imagesSkipped`, and `overflowed` into the one-line warning the host shows after the export, in the dialog or the notification as for Word (`Exported deck.pptx, but 3 images without alt text (a screen reader will skip past them); 1 slide likely run past the bottom edge.`), missing alt text leading for the same reason it leads for Word, since it is the one defect that is still fixable in the Markdown source in seconds.
 
 ## PDF preview
 
