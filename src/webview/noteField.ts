@@ -12,6 +12,8 @@
 // records, never by assigning `value` afterwards: that would leave Undo and Redo
 // replaying an edit the field no longer holds.
 
+import { insertText } from './fieldMenu';
+
 /** Build the note field. */
 export function createNoteField(): HTMLTextAreaElement {
   const field = document.createElement('textarea');
@@ -46,20 +48,6 @@ export function createNoteField(): HTMLTextAreaElement {
     }).observe(field);
   }
   return field;
-}
-
-/** Type `text` over the selection as one undoable edit, as a paste would have. */
-function insertText(field: HTMLTextAreaElement, text: string): void {
-  // execCommand is the one insertion Chromium puts on the field's undo stack.
-  if (
-    typeof document.execCommand === 'function' &&
-    document.execCommand('insertText', false, text)
-  ) {
-    return;
-  }
-  // Without it (a test DOM), the text still goes in; there is no undo stack to keep.
-  field.setRangeText(text, field.selectionStart, field.selectionEnd, 'end');
-  field.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 /** A note's text with every line break turned into a space. */

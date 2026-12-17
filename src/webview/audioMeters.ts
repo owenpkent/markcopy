@@ -48,7 +48,22 @@ export interface Meters {
   heightPx(): number;
 }
 
-export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters {
+interface Palette {
+  fg: string;
+  muted: string;
+  accent: string;
+  border: string;
+  error: string;
+}
+
+/**
+ * `minFrameMs` is the least time between redraws while playing. The audio preview leaves it
+ * at 0 (every screen frame). The video preview sets it: a canvas redrawn on every screen
+ * frame beside a playing video made the picture stutter in VS Code. Each redraw reads every
+ * window played since the last, including the first one after a pause or the end. A seek
+ * drops what played between the last redraw and the jump, since where it left is not known.
+ */
+export function createMeters(host: HTMLElement, media: HTMLMediaElement, minFrameMs = 0): Meters {
   const canvas = document.createElement('canvas');
   canvas.id = 'mc-meters-canvas';
   canvas.setAttribute('aria-hidden', 'true');
@@ -75,20 +90,34 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
   let states: ChannelState[] = [];
   let labels: string[] = [];
   let lastTime = 0;
-  // Set by a real seek (the seeking event, or media.seeking): the next frame reads only
-  // the window it lands on, instead of scanning what the jump skipped.
-  let resync = false;
+  // Whether the media has played since the last step, so the first step after a pause or
+  // the end still reads the stretch that was heard.
+  let played = false;
   let lastFrame = 0;
   let raf = 0;
+  let timer = 0;
+  // Read once and kept: the frame loop must not ask for computed styles. A theme change
+  // calls draw(), which drops it.
+  let palette: Palette | undefined;
 
-  const color = (name: string): string =>
-    getComputedStyle(document.body).getPropertyValue(name).trim();
+  function readPalette(): Palette {
+    const style = getComputedStyle(document.body);
+    const color = (name: string): string => style.getPropertyValue(name).trim();
+    return {
+      fg: color('--mc-fg'),
+      muted: color('--mc-quote-fg'),
+      accent: color('--mc-accent'),
+      border: color('--mc-border'),
+      error: color('--mc-error-fg'),
+    };
+  }
   const height = (): number => PAD * 2 + states.length * LANE + (states.length - 1) * GAP + SCALE;
   const anyClip = (): boolean => states.some((s) => s.clip);
   const resting = (): boolean =>
     states.every(
       (s) => s.peak <= METER_FLOOR_DB && s.rms <= METER_FLOOR_DB && s.hold <= METER_FLOOR_DB,
     );
+  const isPlaying = (): boolean => !media.paused && !media.ended;
   const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
   function refreshTitle(): void {
@@ -106,17 +135,21 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
     const frame = now();
     const dt = lastFrame > 0 ? Math.min(0.1, (frame - lastFrame) / 1000) : 0;
     lastFrame = frame;
-    const playing = !media.paused && !media.ended;
+    const playing = isPlaying();
     let from = meterIndex(lastTime);
     const to = meterIndex(t);
-    if (resync || media.seeking || t < lastTime || from < 0) {
+    // A jump reads only the window it lands on, once it has landed and is playing: nothing is
+    // heard while a seek is under way, even though the media does not count as paused.
+    const jumped = media.seeking || t < lastTime || from < 0;
+    if (jumped) {
       from = to;
-      resync = false;
     }
+    const heard = !media.seeking && (playing || (played && t > lastTime));
+    played = playing && !media.seeking;
     lastTime = t;
     for (let c = 0; c < states.length; c++) {
       const s = states[c];
-      const level = playing && to >= 0 ? windowLevels(envelopes[c], from, to) : { peak: 0, rms: 0 };
+      const level = heard && to >= 0 ? windowLevels(envelopes[c], from, to) : { peak: 0, rms: 0 };
       const peakDb = meterDb(level.peak);
       s.peak = meterFall(s.peak, peakDb, dt);
       s.rms = meterFall(s.rms, meterDb(level.rms), dt);
@@ -133,7 +166,7 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
     }
   }
 
-  function draw(): void {
+  function paint(): void {
     if (!envelopes || host.hidden) {
       return;
     }
@@ -156,11 +189,8 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, h);
 
-    const fg = color('--mc-fg');
-    const muted = color('--mc-quote-fg');
-    const accent = color('--mc-accent');
-    const border = color('--mc-border');
-    const error = color('--mc-error-fg');
+    palette ??= readPalette();
+    const { fg, muted, accent, border, error } = palette;
     const x0 = PAD + LABEL_W;
     const barW = Math.max(1, width - x0 - CLIP_W - 4 - VALUE_W - PAD);
     const xOf = (db: number): number => x0 + meterFraction(db) * barW;
@@ -218,29 +248,45 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
     ctx.globalAlpha = 1;
   }
 
+  function draw(): void {
+    palette = undefined;
+    paint();
+  }
+
   function stop(): void {
+    window.clearTimeout(timer);
+    timer = 0;
     if (raf) {
       window.cancelAnimationFrame?.(raf);
       raf = 0;
     }
   }
 
+  function nextFrame(): void {
+    raf = window.requestAnimationFrame(() => {
+      raf = 0;
+      loop();
+    });
+  }
+
   function loop(): void {
     step();
-    draw();
-    const playing = !media.paused && !media.ended;
-    if ((playing || !resting()) && window.requestAnimationFrame) {
-      raf = window.requestAnimationFrame(() => {
-        raf = 0;
-        loop();
-      });
-    } else {
+    paint();
+    if (!(isPlaying() || !resting()) || !window.requestAnimationFrame) {
       lastFrame = 0;
+    } else if (minFrameMs > 0) {
+      // A timer, not skipped animation frames: asking for a frame makes the page produce one.
+      timer = window.setTimeout(() => {
+        timer = 0;
+        nextFrame();
+      }, minFrameMs);
+    } else {
+      nextFrame();
     }
   }
 
   function wake(): void {
-    if (!envelopes || raf) {
+    if (!envelopes || raf || timer) {
       return;
     }
     loop();
@@ -254,11 +300,20 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
       s.clip = false;
     }
     refreshTitle();
-    draw();
+    paint();
   }
   host.addEventListener('click', clearClip);
+  media.addEventListener('play', () => {
+    played = !media.seeking;
+  });
+  // A seek starts the next stretch where it lands, so what it skipped is never scanned, and
+  // a pause before it lands means nothing there was heard.
   media.addEventListener('seeking', () => {
-    resync = true;
+    lastTime = media.currentTime;
+    played = false;
+  });
+  media.addEventListener('seeked', () => {
+    played = isPlaying();
   });
 
   return {
@@ -275,7 +330,7 @@ export function createMeters(host: HTMLElement, media: HTMLMediaElement): Meters
         clip: false,
       }));
       lastTime = media.currentTime;
-      resync = false;
+      played = false;
       lastFrame = 0;
       host.hidden = envelopes === undefined;
       refreshTitle();

@@ -9,8 +9,30 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - PlantUML support.
 - An email-safe export profile (table-based layout, fully inlined).
 
+### Security
+
+- **The Content Security Policy nonce comes from the system's secure random generator.** Every preview page's script nonce was built with `Math.random`, whose output can be predicted from a few observed values. It is now 16 bytes from `crypto.randomBytes`. No known way to exploit the old nonce existed: reading it required being able to read the page it protects.
+
 ### Fixed
 
+- **Some Mermaid diagrams no longer hang the preview.** State, flowchart, ER and class diagrams could hang when a container was nested inside itself, or when a class shared its namespace's name. Mermaid is updated to 12.4.1, which fixes this.
+- **An open PDF follows the file.** A PDF preview read its file once and went on showing that version when the file was written again, for example by exporting to the same name. It now loads the new version and keeps your page, your place on it, the zoom and your comments. A tab in the background reloads when you return to it.
+
+## [1.10.2] - 2026-12-08
+
+### Fixed
+
+- **Right-click to paste works in every text field.** The note fields of Video, Audio and Image Notes, Markdown comments, the Markdown block editor, PDF comments, the zoom and page number boxes and the 3D preview's cut position now open a menu of **Cut**, **Copy**, **Paste** and **Select All**. Before, the menu was the preview's own, or none at all, with no way to paste from it. A CSV cell open for editing gains **Paste** and **Cut** on the menu it already had.
+
+## [1.10.1] - 2026-12-07
+
+### Changed
+
+- **Turn a video's channel meters on or off from its right-click menu.** **Channel Meters** shows or hides the strip at once and saves the choice to `markcopy.video.meters`. Changing that setting elsewhere now takes effect in an open video too, without reopening it.
+
+### Fixed
+
+- **A video no longer stutters while its channel meters move.** The meter strip added in 1.10.0 was redrawn on every screen frame, which made the picture choppy in VS Code; turning `markcopy.video.meters` off made it smooth again. The video preview now redraws the strip about 15 times a second, and the meters no longer look up the theme's colours on every redraw. Each redraw reads every level played since the one before, up to the moment of a pause or the end, so a short peak or clip still shows; only a seek drops what played in the fraction of a second before the jump. Measured in headless Chrome on a 1080p30 file, the page's main-thread work went from 28.7 ms to 14.4 ms per second of playback (4.8 ms without meters). The stutter itself did not show there, with no frames dropped before or after.
 - **A damaged Zstandard file no longer holds its page for 15 seconds.** Two kinds of damaged block kept the Zstandard decoder running, so the file information page waited until the worker's time limit ended it: a Huffman table that spends no bits per entry (found by the nightly fuzz run, [#360](https://github.com/owenpkent/markcopy/issues/360)), and a list of copies far longer than the block may hold. Both are now refused at once. The decoder, `fzstd` 0.1.1, is kept in the source with those two checks added instead of installed as a dependency.
 - **A review message or sidecar field with an empty name is refused like any other unknown field.** The check treated the empty name as no field found. Such a field was never acted on. Found by the nightly fuzz run ([#359](https://github.com/owenpkent/markcopy/issues/359)).
 
@@ -809,7 +831,9 @@ Initial release.
 - GitHub and VS Code style profiles (`markcopy.styleProfile`) and a scroll-sync toggle (`markcopy.syncScroll`).
 - Mermaid diagrams and highlight.js syntax highlighting.
 
-[Unreleased]: https://github.com/owenpkent/markcopy/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/owenpkent/markcopy/compare/v1.10.2...HEAD
+[1.10.2]: https://github.com/owenpkent/markcopy/compare/v1.10.1...v1.10.2
+[1.10.1]: https://github.com/owenpkent/markcopy/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/owenpkent/markcopy/compare/v1.9.1...v1.10.0
 [1.9.1]: https://github.com/owenpkent/markcopy/compare/v1.9.0...v1.9.1
 [1.9.0]: https://github.com/owenpkent/markcopy/compare/v1.8.0...v1.9.0

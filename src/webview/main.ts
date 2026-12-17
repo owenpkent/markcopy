@@ -11,6 +11,7 @@ import {
   restoreGridState,
 } from './csvTable';
 import { enableCsvEditing, editorIn, gridRefFrom, parkFocus } from './csvEdit';
+import { cutFrom, pasteInto, showFieldMenu } from './fieldMenu';
 import { createMenu, revealLabel, type MenuEntry } from './menu';
 import {
   anchorHref,
@@ -1007,8 +1008,10 @@ document.addEventListener('keydown', (e) => {
 });
 
 document.addEventListener('contextmenu', (e) => {
-  // The block editor keeps the native cut/copy/paste menu.
-  if ((e.target as Element | null)?.closest?.('.mc-block-editor')) return;
+  // An open CSV cell gets its field rows on the grid's own menu instead.
+  if (!editorIn(e.target as HTMLElement) && showFieldMenu(e, contextMenu, toast)) {
+    return;
+  }
   e.preventDefault();
   contextMenu.show(e.pageX, e.pageY, buildMenu(e.target as HTMLElement));
 });
@@ -1407,13 +1410,14 @@ function buildCellEditorEntries(editor: HTMLTextAreaElement): MenuEntry[] {
   // field with a live selection to run against, rather than a menu row.
   const resume = (): void => editor.focus();
   const entries: MenuEntry[] = [];
-  // An empty field has nothing to copy and nothing to select. Every row below
-  // would be a no-op under a confident label, so offer none of them and let the
-  // menu fall through to what the reader can actually do.
+  const paste: MenuEntry = { kind: 'item', label: 'Paste', run: () => pasteInto(editor, toast) };
+  // An empty field has nothing to copy and nothing to select: every row but Paste
+  // would be a no-op under a confident label.
   if (!value) {
-    return entries;
+    return [paste];
   }
   if (selected) {
+    entries.push({ kind: 'item', label: 'Cut', run: () => cutFrom(editor) });
     entries.push({
       kind: 'item',
       label: 'Copy Selection',
@@ -1435,6 +1439,7 @@ function buildCellEditorEntries(editor: HTMLTextAreaElement): MenuEntry[] {
       },
     });
   }
+  entries.push(paste);
   entries.push({
     kind: 'item',
     label: 'Select All',

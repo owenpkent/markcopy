@@ -164,7 +164,7 @@ export class VideoEditorProvider implements vscode.CustomReadonlyEditorProvider 
           break;
         case 'updateSetting':
           // Persist a setting changed from the viewer's menu (theme, loop,
-          // autoplay, volume) at the scope where it is defined, matching the other
+          // autoplay, volume, channel meters) at the scope where it is defined, matching the other
           // previews. Only the keys the menu can send are written: the message
           // comes from a webview, and an unchecked key would let it set
           // `video.ffmpegPath`, which the host later executes.
@@ -176,6 +176,10 @@ export class VideoEditorProvider implements vscode.CustomReadonlyEditorProvider 
     // Retint when markcopy.theme changes elsewhere (another preview's Theme
     // menu, or settings.json), matching src/pdfEditor.ts and src/stlEditor.ts.
     const themeListener = vscode.workspace.onDidChangeConfiguration((e) => {
+      // The meters turn on and off at once, from this page's menu or settings.json.
+      if (e.affectsConfiguration('markcopy.video.meters', document.uri)) {
+        proxy.metersSettingChanged();
+      }
       if (!e.affectsConfiguration('markcopy.theme', document.uri)) {
         return;
       }
@@ -211,13 +215,15 @@ export class VideoEditorProvider implements vscode.CustomReadonlyEditorProvider 
     uri: vscode.Uri,
     built?: BuiltProxy,
   ): Promise<void> {
-    const cfg = vscode.workspace.getConfiguration('markcopy', uri);
     // Only for the readout. A file that cannot be stat'd may still play, so a
     // failure here drops the size rather than the video.
     const size = await vscode.workspace.fs.stat(uri).then(
       (stat) => stat.size,
       () => 0,
     );
+    // Read after the wait: a configuration is a snapshot, and one taken before it could
+    // undo a change the page has been told of since (`setMeters`).
+    const cfg = vscode.workspace.getConfiguration('markcopy', uri);
     void webview.postMessage({
       type: 'load',
       source: built ? 'proxy' : 'file',
@@ -226,6 +232,7 @@ export class VideoEditorProvider implements vscode.CustomReadonlyEditorProvider 
       size,
       autoplay: cfg.get<boolean>('video.autoplay', false),
       loop: cfg.get<boolean>('video.loop', false),
+      meters: cfg.get<boolean>('video.meters', true),
       volume: clampVolume(cfg.get<number>('video.volume', 100)),
       proxyNote: built?.note,
     });
@@ -829,6 +836,21 @@ class ProxySession {
     this.abort?.abort();
   }
 
+  /** `markcopy.video.meters` changed: tell the page, and measure or stop measuring. */
+  metersSettingChanged(): void {
+    const value = vscode.workspace
+      .getConfiguration('markcopy', this.source)
+      .get<boolean>('video.meters', true);
+    void this.webview.postMessage({ type: 'setMeters', value });
+    if (value) {
+      void this.sendMeters();
+    } else if (!this.meters) {
+      // Forgotten as well as stopped, so turning the meters back on starts a new pass.
+      this.meterAbort?.abort();
+      this.meterAbort = undefined;
+    }
+  }
+
   /**
    * Post the channel meter levels, measuring them first if this panel has not.
    * Silent on every failure (no ffmpeg, an untrusted workspace, no audio track,
@@ -864,16 +886,18 @@ class ProxySession {
     }
     const abort = new AbortController();
     this.meterAbort = abort;
+    // Asked after each wait, so a pass called off meanwhile starts no further tool.
+    const calledOff = (): boolean => this.disposed || abort.signal.aborted;
     try {
       const tools = await this.find(cfg);
-      if (!tools || this.disposed) {
+      if (!tools || calledOff()) {
         return;
       }
       const probe = await this.probe(tools.ffprobe);
       if (
         !probe.hasAudio ||
         !canMeter(probe.audioChannels, probe.audioSampleRate, probe.audioLeadSec) ||
-        this.disposed
+        calledOff()
       ) {
         return;
       }

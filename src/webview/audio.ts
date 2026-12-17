@@ -5,6 +5,7 @@
 // sends a webview-resource URI and the <audio> element streams it off disk. The
 // element has no native controls; the toolbar below is the player, built with the
 // same ids and classes as the image and PDF viewers' so media/preview.css styles it.
+import { showFieldMenu } from './fieldMenu';
 import { createMenu, revealLabel, type MenuEntry } from './menu';
 import {
   AUDIO_SPEEDS,
@@ -920,8 +921,7 @@ function themeItems(): MenuEntry[] {
 }
 
 document.addEventListener('contextmenu', (e) => {
-  // The native menu (cut, copy, paste) is wanted over a note's text field.
-  if (isTextEntry(e.target)) {
+  if (showFieldMenu(e, contextMenu, toast)) {
     return;
   }
   e.preventDefault();

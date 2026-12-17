@@ -490,11 +490,12 @@ describe('context menu', () => {
     expect(posted).toHaveBeenCalledWith({ type: 'updateSetting', key: 'audio.loop', value: true });
   });
 
-  it('leaves the native menu over a text field', async () => {
+  it('opens the field menu over a text field', async () => {
     await boot();
     const input = document.createElement('textarea');
     document.body.append(input);
-    expect(openMenu(input).defaultPrevented).toBe(false);
-    expect(document.getElementById('mc-menu')?.hidden).toBe(true);
+    expect(openMenu(input).defaultPrevented).toBe(true);
+    expect(item('Paste')).toBeDefined();
+    expect(item('Playback')).toBeUndefined();
   });
 });

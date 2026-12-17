@@ -107,6 +107,7 @@ key_tex_engine="tex.enginePath"
 key_ffmpeg="video.ffmpegPath"
 key_video_autoplay="video.autoplay"
 key_video_loop="video.loop"
+key_video_meters="video.meters"
 key_video_review="video.review"
 # Data URLs and payload shapes for saveFrame and image-bearing messages.
 data_png="data:image/png;base64,"
