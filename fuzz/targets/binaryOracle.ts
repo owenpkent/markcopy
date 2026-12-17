@@ -203,9 +203,6 @@ export function checkPage(
 /** The formats that show only what a file states in the clear (src/pkg/labels.ts). */
 const CONTAINER = /7-Zip|RAR|KeePass|LUKS|\bage\b|OpenPGP|PKCS#12|PEM/;
 
-/** What a marker byte becomes when the file is read again (see checkNoSecrets). */
-const SWAPPED_BYTE = 0xcd;
-
 /**
  * Rejects with a PageError when the page of an encrypted container or key file shows the marker
  * that stands in for a salt, IV or key in the seeds. `format` is the format the reader gave the
@@ -275,7 +272,23 @@ function occurrences(text: string, form: string): number {
   return count;
 }
 
-/** `input` with every marker byte changed to another value, which no marker form is made of. */
+/**
+ * `input` with every marker byte changed to another value, which no marker form is made of. The
+ * value is one the file does not hold, or the rarest if it holds them all: two names that differ
+ * only in a marker byte and that value would become equal, and a reader that groups by name (the
+ * age stanza types) would then show one row where it showed two. Only 0xc0 to 0xff are tried,
+ * letters and signs in Latin-1 like the marker, since a control byte would be dropped from text.
+ */
 function withoutSecretBytes(input: Uint8Array): Uint8Array {
-  return input.map((byte) => (byte === SECRET_BYTE ? SWAPPED_BYTE : byte));
+  const counts = new Array<number>(256).fill(0);
+  for (const byte of input) {
+    counts[byte]++;
+  }
+  let swapped = 0xc0;
+  for (let byte = swapped; byte <= 0xff; byte++) {
+    if (counts[byte] < counts[swapped]) {
+      swapped = byte;
+    }
+  }
+  return input.map((byte) => (byte === SECRET_BYTE ? swapped : byte));
 }

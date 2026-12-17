@@ -369,7 +369,7 @@ ID and an Alpine digest of `abab...`), both now excluded. The nightly run of 202
 the readers drop before showing a field, so the page joined the pieces into a run the raw file never held. Rules about
 which text a field could show missed leaks in review (text joined across a field's NUL terminator excused a digest a
 broken reader added), so the check is now differential: when the page shows a marker the file does not hold as shown,
-the file is read and rendered again with every `0xab` byte changed to `0xcd`. Occurrences of each form are counted
+the file is read and rendered again with every `0xab` byte changed to another value. Occurrences of each form are counted
 in both pages: markers still shown were made from the file's text, and if the second page shows fewer, the missing ones
 came from the marker bytes and the check fails, even when a public field shows the marker too.
 `tests/binaryOracle.test.ts` covers both false alarms (a control byte in the LUKS1 hash name, and in the cipher name the
@@ -378,7 +378,11 @@ fixture, on one whose hash name has the marker's halves around a NUL, and on one
 public text beside the digest; and a marker planted in the page as hex or base64. The second read happens
 only for a page that shows a marker the file does not hold, which a clean page never does. Both cases are generated seeds, rebuilt from the fixtures in `fuzz/seeds.ts` rather than the fuzzer's
 inputs (`age-stanza-type-split-marker.seed`, `luks-luks1-hash-spec-split-marker.seed`), named so that `pkg-age` and
-`pkg-luks` take them too; each fails the check as it was before the fix. It cannot see a leak in a text format whose input holds the
+`pkg-luks` take them too; each fails the check as it was before the fix. That other value was always `0xcd` until the
+`pkg-age` nightly of 2026-12-12 (#372): the input had two stanza types that differed only in an `0xab` and a `0xcd`, so in the
+second reading they were one type and one row, and the marker that went with the other row was taken for a leak. The
+value is now one from `0xc0` to `0xff` that the file does not hold, or the rarest of them when it holds all 64, in which
+case the same false alarm is still possible. `age-stanza-types-swapped-byte.seed` rebuilds the nightly input's case. The check cannot see a leak in a text format whose input holds the
 same text (a PEM's base64), so for those it only covers the hex form.
 
 The `polyglot` target on this branch also reads each new format's reader on its own to compare with the first reading.
