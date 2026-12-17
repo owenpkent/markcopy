@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_DATA_URI_BYTES } from '../src/webview/imageInfo';
 import { revealLabel } from '../src/webview/menu';
+import { isolatePageScripts } from './webview/pageScripts';
 
 const posted = vi.fn();
 const written: string[] = [];
@@ -77,6 +78,8 @@ function headerPng(w: number, h: number): string {
 const SVG_TEXT =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><script>alert(1)</script></svg>';
 
+isolatePageScripts();
+
 beforeEach(() => {
   vi.resetModules();
   document.body.className = '';
@@ -104,25 +107,9 @@ beforeEach(() => {
   });
 });
 
-const listeners: Array<[EventTarget, string, EventListenerOrEventListenerObject]> = [];
-for (const target of [window, document]) {
-  const add = target.addEventListener.bind(target) as EventTarget['addEventListener'];
-  target.addEventListener = ((
-    type: string,
-    fn: EventListenerOrEventListenerObject,
-    opts?: never,
-  ) => {
-    listeners.push([target, type, fn]);
-    add(type, fn, opts);
-  }) as EventTarget['addEventListener'];
-}
-
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  for (const [target, type, fn] of listeners.splice(0)) {
-    target.removeEventListener(type, fn);
-  }
   document.querySelectorAll('.mc-menu--sub').forEach((n) => n.remove());
 });
 

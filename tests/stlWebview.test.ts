@@ -14,6 +14,7 @@ import { strToU8, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as Three from 'three';
 import type * as StepModule from '../src/webview/step';
+import { isolatePageScripts } from './webview/pageScripts';
 
 // The scene the viewer last asked the renderer to draw, which is the way in to
 // the meshes and lines it built.
@@ -153,6 +154,8 @@ document.addEventListener = ((
   }
   return (realAddListener as (...a: unknown[]) => void)(type, handler, ...rest);
 }) as typeof document.addEventListener;
+
+isolatePageScripts();
 
 beforeEach(() => {
   for (const handler of documentKeyHandlers.splice(0)) {

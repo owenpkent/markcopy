@@ -9,6 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReviewNote, ReviewStateMessage } from '../src/review/protocol';
 import { arrangeNotes, fpsLabel, reviewNarrow } from '../src/webview/videoReview';
+import { isolatePageScripts } from './webview/pageScripts';
 
 const BODY = `
   <div id="mc-stage"><video id="mc-video"></video></div>
@@ -19,6 +20,8 @@ const BODY = `
   <div id="mc-toast" hidden></div>`;
 
 let posted: Array<Record<string, unknown>> = [];
+
+isolatePageScripts();
 
 beforeEach(() => {
   vi.resetModules();

@@ -11,6 +11,7 @@
 // are in place: acquireVsCodeApi, and a ResizeObserver stub since jsdom has
 // none. HTMLMediaElement play/pause/load are stubbed for the same reason.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isolatePageScripts } from './webview/pageScripts';
 
 const BODY = `
   <div id="mc-stage" hidden><video id="mc-video"></video></div>
@@ -22,6 +23,8 @@ const BODY = `
 
 const play = vi.fn(() => Promise.resolve());
 let posted = vi.fn();
+
+isolatePageScripts();
 
 beforeEach(() => {
   vi.resetModules();

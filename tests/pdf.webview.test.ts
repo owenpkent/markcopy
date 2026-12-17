@@ -3,6 +3,7 @@
 // IntersectionObserver is stubbed to never fire, so no page is ever rasterised:
 // that is exactly the state "All Text" has to cope with.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isolatePageScripts } from './webview/pageScripts';
 
 const BODY = `
   <div id="pdf-root"></div>
@@ -49,59 +50,10 @@ vi.mock('pdfjs-dist', () => ({
   }),
 }));
 
-// Each test imports the webview afresh, and a copy left running from an earlier test
-// answers the same messages and writes to the same toolbar: its 120 ms zoom timer once
-// changed the page number under the next test. So what a copy adds is recorded and undone.
-let undo: Array<() => void> = [];
-function recordWhatTheWebviewAdds(): void {
-  for (const target of [window, document]) {
-    const add = target.addEventListener.bind(target);
-    vi.spyOn(target, 'addEventListener').mockImplementation(
-      (type: string, listener: unknown, options?: unknown) => {
-        add(type, listener as EventListener, options as AddEventListenerOptions);
-        undo.push(() =>
-          target.removeEventListener(
-            type,
-            listener as EventListener,
-            options as EventListenerOptions,
-          ),
-        );
-      },
-    );
-  }
-  let live = true;
-  const pending = new Map<unknown, () => void>();
-  const { setTimeout: later, clearTimeout: cancel, requestAnimationFrame: nextFrame } = window;
-  vi.stubGlobal('setTimeout', (callback: () => void, ms?: number) => {
-    const run = (): void => {
-      pending.delete(id);
-      callback();
-    };
-    const id = later(run, ms);
-    pending.set(id, run);
-    return id;
-  });
-  vi.stubGlobal('clearTimeout', (id: number) => {
-    pending.delete(id);
-    cancel(id);
-  });
-  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
-    nextFrame((time) => live && callback(time)),
-  );
-  // Timers are run early, not dropped: jsdom's animation frames are on one of them, and
-  // none would come again.
-  undo.push(() => {
-    live = false;
-    for (const [id, run] of pending) {
-      cancel(id as number);
-      run();
-    }
-  });
-}
+isolatePageScripts();
 
 beforeEach(async () => {
   vi.resetModules();
-  recordWhatTheWebviewAdds();
   posted = [];
   copied = [];
   textCalls = [];
@@ -150,9 +102,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  undo.forEach((step) => step());
-  undo = [];
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.querySelectorAll('.mc-note').forEach((n) => n.remove());
 });

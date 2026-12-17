@@ -2,6 +2,7 @@
 // (src/webview/main.ts) in jsdom. jsdom has no layout, so the page's scroll
 // geometry is given by hand, and requestAnimationFrame is a queue the test runs.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isolatePageScripts } from './webview/pageScripts';
 
 const HEIGHT = 5000;
 const VIEW = 1000;
@@ -84,6 +85,8 @@ async function boot(): Promise<void> {
   vi.resetModules();
   await import('../src/webview/main');
 }
+
+isolatePageScripts();
 
 afterEach(() => {
   for (const [target, type, fn, opts] of listeners) {

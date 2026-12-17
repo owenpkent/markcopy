@@ -3,21 +3,9 @@
 // fetch and AudioContext are stubbed. How the waveform actually looks is on the manual
 // checklist in docs/TESTING.md.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isolatePageScripts } from './webview/pageScripts';
 
 const posted = vi.fn();
-
-const listeners: Array<[EventTarget, string, EventListenerOrEventListenerObject]> = [];
-for (const target of [window, document]) {
-  const add = target.addEventListener.bind(target) as EventTarget['addEventListener'];
-  target.addEventListener = ((
-    type: string,
-    fn: EventListenerOrEventListenerObject,
-    opts?: never,
-  ) => {
-    listeners.push([target, type, fn]);
-    add(type, fn, opts);
-  }) as EventTarget['addEventListener'];
-}
 
 let decodeFails = false;
 // A full-scale sample at 0.06 s, in a 0.15 s file, for the seek test.
@@ -45,6 +33,8 @@ class FakeAudioContext {
   }
   close = closeCtx;
 }
+
+isolatePageScripts();
 
 beforeEach(() => {
   vi.resetModules();
@@ -80,9 +70,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  for (const [target, type, fn] of listeners.splice(0)) {
-    target.removeEventListener(type, fn);
-  }
 });
 
 function fromHost(data: unknown): void {

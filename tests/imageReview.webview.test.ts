@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ImageNote, ImageReviewStateMessage } from '../src/review/imageProtocol';
 import { anchorLabel, pct } from '../src/webview/imageReview';
+import { isolatePageScripts } from './webview/pageScripts';
 
 const posted: Array<Record<string, unknown>> = [];
 
@@ -42,6 +43,8 @@ function pngBase64(): string {
   ]);
 }
 
+isolatePageScripts();
+
 beforeEach(() => {
   vi.resetModules();
   document.body.className = 'mc-image';
@@ -58,26 +61,9 @@ beforeEach(() => {
   document.execCommand = vi.fn(() => false);
 });
 
-// Modules from earlier tests keep listening on the shared window and document; drop them.
-const listeners: Array<[EventTarget, string, EventListenerOrEventListenerObject]> = [];
-for (const target of [window, document]) {
-  const add = target.addEventListener.bind(target) as EventTarget['addEventListener'];
-  target.addEventListener = ((
-    type: string,
-    fn: EventListenerOrEventListenerObject,
-    opts?: never,
-  ) => {
-    listeners.push([target, type, fn]);
-    add(type, fn, opts);
-  }) as EventTarget['addEventListener'];
-}
-
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  for (const [target, type, fn] of listeners.splice(0)) {
-    target.removeEventListener(type, fn);
-  }
   document.querySelectorAll('.mc-menu--sub').forEach((n) => n.remove());
 });
 

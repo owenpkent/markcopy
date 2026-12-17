@@ -4,25 +4,13 @@
 // so duration and currentTime are replaced on the element and play/pause are
 // stubbed; real playback is on the manual checklist in docs/TESTING.md.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isolatePageScripts } from './webview/pageScripts';
 
 const posted = vi.fn();
 const play = vi.fn(() => Promise.resolve());
 const pause = vi.fn();
 
-// The module adds document and window listeners on every import; remove them
-// between tests so a stale module does not also answer the next test's keys.
-const listeners: Array<[EventTarget, string, EventListenerOrEventListenerObject]> = [];
-for (const target of [window, document]) {
-  const add = target.addEventListener.bind(target) as EventTarget['addEventListener'];
-  target.addEventListener = ((
-    type: string,
-    fn: EventListenerOrEventListenerObject,
-    opts?: never,
-  ) => {
-    listeners.push([target, type, fn]);
-    add(type, fn, opts);
-  }) as EventTarget['addEventListener'];
-}
+isolatePageScripts();
 
 beforeEach(() => {
   vi.resetModules();
@@ -45,9 +33,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  for (const [target, type, fn] of listeners.splice(0)) {
-    target.removeEventListener(type, fn);
-  }
 });
 
 function fromHost(data: unknown): void {
