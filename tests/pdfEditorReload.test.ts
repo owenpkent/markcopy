@@ -221,6 +221,14 @@ describe('a PDF changed on disk', () => {
     expect(sent(posted[2])).toBe('one');
   });
 
+  it('sends the same bytes again when the page could not show them', async () => {
+    const { posted, receive } = await open();
+    await receive({ type: 'loadFailed' });
+    host.fire.create();
+    await quiet();
+    expect(posted.map(sent)).toEqual(['one', 'one']);
+  });
+
   it('gives a page that starts over its comments again', async () => {
     const { posted, receive } = await open();
     await receive({ type: 'ready' });

@@ -182,6 +182,10 @@ export class PdfEditorProvider implements vscode.CustomReadonlyEditorProvider {
         commentsSent = false;
         shown = undefined;
         await load();
+      } else if (msg.type === 'loadFailed') {
+        // The same bytes may open next time (the worker's script failed to load, say).
+        // Should this come late, from a load since replaced, it costs one reload.
+        shown = undefined;
       } else if (msg.type === 'savePosition') {
         // Validated by parsePdfMessage; the store checks it again. The webview
         // clamps the page to the document it has open, which the host cannot know.

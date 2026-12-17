@@ -248,8 +248,10 @@ async function load(data: Uint8Array): Promise<void> {
   const generation = ++loadGeneration;
   const overtaken = (): boolean => generation !== loadGeneration;
   loadingDoc = true;
+  let failed = true;
   try {
     await loadDocument(data, overtaken);
+    failed = doc === null; // it wrote a message and returned
   } catch (err) {
     // A page asked of a document the newer load has since destroyed.
     if (!overtaken()) {
@@ -260,6 +262,14 @@ async function load(data: Uint8Array): Promise<void> {
       loadingDoc = false;
       // Restoration moved the page; carry on from where it landed.
       auto.resync();
+      if (failed) {
+        vscode.postMessage({ type: 'loadFailed' });
+      }
+      // Last, so that "Loaded" does not cover it; and said whether or not this worked.
+      if (copyInterrupted) {
+        copyInterrupted = false;
+        toast(COPY_INTERRUPTED, 3500);
+      }
     }
   }
 }
@@ -386,12 +396,7 @@ async function loadDocument(data: Uint8Array, overtaken: () => boolean): Promise
   // Report only from here: the viewer sits at page 1 while it is laid out and
   // that must not overwrite the position that was just read back.
   positionTracked = reportPosition;
-  if (copyInterrupted) {
-    toast(COPY_INTERRUPTED, 3500);
-    copyInterrupted = false;
-  } else {
-    toast(`Loaded ${doc.numPages} page${doc.numPages === 1 ? '' : 's'}`);
-  }
+  toast(`Loaded ${doc.numPages} page${doc.numPages === 1 ? '' : 's'}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -2120,7 +2125,7 @@ function documentReplaced(): void {
 }
 
 const COPY_INTERRUPTED = 'The document changed while its text was being copied. Copy it again.';
-// The message is shown once the new pages are up; "Loaded" would cover it otherwise.
+// The message waits for the load that cut the copy short to end (see `load`).
 let copyInterrupted = false;
 
 // Copy what `read` returns, unless the document is replaced meanwhile: the text would

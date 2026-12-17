@@ -454,6 +454,40 @@ describe('a PDF that changed on disk', () => {
     expect(document.getElementById('mc-toast')!.textContent).toBe('Loaded 5 pages');
   });
 
+  it('tells the host when it could not show the document, and only then', async () => {
+    const failures = () => posted.filter((msg) => msg.type === 'loadFailed').length;
+    await send({ comments: [] });
+    expect(failures()).toBe(0);
+    // Not just once: the pages of earlier tests still listen, and ask for it too.
+    const script = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockRejectedValue(new Error('offline'));
+    await send();
+    vi.mocked(fetch).mockImplementation(script);
+    expect(document.querySelector('.mc-error')!.textContent).toContain('offline');
+    expect(failures()).toBe(1);
+    await send();
+    expect(pages()).toBe(5);
+    expect(failures()).toBe(1);
+  });
+
+  it('says a copy was cut short even when the new document does not open', async () => {
+    const said = () => document.getElementById('mc-toast')!.textContent;
+    await send({ comments: [] });
+    rightClick(laidOut()[0]);
+    menuItem('Copy as').click();
+    textStalls = true;
+    menuItem('All Text').click();
+    await settle();
+    gate = Promise.reject(new Error('not a PDF'));
+    await send();
+    expect(document.querySelector('.mc-error')!.textContent).toContain('not a PDF');
+    expect(said()).toContain('Copy it again');
+    gate = undefined;
+    await send();
+    expect(said()).toBe('Loaded 5 pages');
+    expect(copied).toEqual([]);
+  });
+
   it('starts at the top after a failed read of a document left there', async () => {
     await send({ comments: [] });
     fail();
