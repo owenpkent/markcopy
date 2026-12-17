@@ -13,6 +13,8 @@ import { validatePosition, type PdfPosition } from '../pdfPosition';
 // Webview to host messages of the PDF viewer (src/pdfEditor.ts).
 export type PdfMessage =
   | { type: 'ready' }
+  // The document last sent could not be shown: an error message is there instead.
+  | { type: 'loadFailed' }
   | { type: 'revealInOS' }
   | { type: 'openExternal' }
   // An external link clicked inside the PDF. `openExternal` above opens the
@@ -31,6 +33,7 @@ export function parsePdfMessage(raw: unknown): PdfMessage | undefined {
   }
   switch (msg.type) {
     case 'ready':
+    case 'loadFailed':
     case 'revealInOS':
     case 'openExternal':
       return { type: msg.type };

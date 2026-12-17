@@ -54,7 +54,7 @@ let loadingTask: PDFDocumentLoadingTask | null = null;
 // `#initializeFromPort` instead and its own `destroy()` never touches that
 // worker at all. Left to `loadingTask.destroy()` alone, the worker (and the
 // blob URL) this load is about to replace would simply leak -- fine for the
-// PDF preview, which loads once, but the LaTeX preview reloads on every save,
+// PDF preview, which rarely loads twice, but the LaTeX preview reloads on every save,
 // so 50 saves would mean 50 live worker threads each holding the full pdf.js
 // bundle. Tracked here so `resetViewer` can terminate and revoke them by hand.
 let currentWorker: Worker | null = null;
@@ -122,15 +122,20 @@ window.addEventListener('message', (e: MessageEvent) => {
   const msg = e.data;
   if (msg?.type === 'load') {
     const editing = noteEl && noteComment ? noteComment : null;
-    comments = Array.isArray(msg.comments) ? (msg.comments as Comment[]) : [];
-    commentSeq = comments.length;
-    if (editing) {
+    // A file that changed on disk is sent again without its comments: the ones
+    // here are at least as new as any the host could have read.
+    const fresh = 'comments' in msg;
+    if (fresh) {
+      comments = Array.isArray(msg.comments) ? (msg.comments as Comment[]) : [];
+      commentSeq = comments.length;
+    }
+    if (editing && fresh) {
       // An open editor holds the user's draft in its textarea. Bind it to the
       // refreshed comment so Save persists the draft; a comment the fresh data
       // lacks (new, never saved) is kept so the draft is not lost.
-      const fresh = comments.find((x) => x.id === editing.id);
-      if (fresh) {
-        noteComment = fresh;
+      const match = comments.find((x) => x.id === editing.id);
+      if (match) {
+        noteComment = match;
       } else {
         comments.push(editing);
       }
@@ -144,6 +149,14 @@ window.addEventListener('message', (e: MessageEvent) => {
     }
     load(base64ToBytes(msg.data as string)).catch(showFatal);
   } else if (msg?.type === 'loadError' && typeof msg.message === 'string') {
+    // The file could not be read again. What was open goes with its pages, or the
+    // menu under the message would still copy from it, and a load of the version
+    // before it stops, or its pages would appear there.
+    keepPlace();
+    loadGeneration++;
+    loadingDoc = false;
+    resetViewer();
+    updatePageLabel();
     showFatal(msg.message);
   } else if (msg?.type === 'setTheme' && typeof msg.value === 'string') {
     // markcopy.theme changed elsewhere (another surface or settings.json). Re-tint
@@ -201,6 +214,10 @@ function showFatal(err: unknown): void {
   if (String(err).includes('Rendering cancelled')) {
     return; // expected when zooming/scrolling supersedes a render
   }
+  // The message replaces the pages, so there is no place to report from here on: the
+  // next load returns to this one.
+  keepPlace();
+  positionTracked = false;
   root.innerHTML = `<pre class="mc-error">PDF preview error: ${escapeHtml(String(err))}</pre>`;
 }
 
@@ -224,24 +241,50 @@ function toast(text: string, ms = 1600): void {
 // True while a document is being (re)built: the pages are placeholders in the
 // making and the scroll position is not the reader's, so auto-scroll holds still.
 let loadingDoc = false;
+// Counts loads, so one that a newer load overtook stops instead of adding its pages
+// to the newer document, or reporting its own destroyed task as a failure.
+let loadGeneration = 0;
 async function load(data: Uint8Array): Promise<void> {
+  const generation = ++loadGeneration;
+  const overtaken = (): boolean => generation !== loadGeneration;
   loadingDoc = true;
+  let failed = true;
   try {
-    await loadDocument(data);
+    await loadDocument(data, overtaken);
+    failed = doc === null; // it wrote a message and returned
+  } catch (err) {
+    // A page asked of a document the newer load has since destroyed.
+    if (!overtaken()) {
+      throw err;
+    }
   } finally {
-    loadingDoc = false;
-    // Restoration moved the page; carry on from where it landed.
-    auto.resync();
+    if (!overtaken()) {
+      loadingDoc = false;
+      // Restoration moved the page; carry on from where it landed.
+      auto.resync();
+      if (failed) {
+        vscode.postMessage({ type: 'loadFailed' });
+      }
+      // Last, so that "Loaded" does not cover it; and said whether or not this worked.
+      if (copyInterrupted) {
+        copyInterrupted = false;
+        toast(COPY_INTERRUPTED, 3500);
+      }
+    }
   }
 }
 
-async function loadDocument(data: Uint8Array): Promise<void> {
+async function loadDocument(data: Uint8Array, overtaken: () => boolean): Promise<void> {
   // Where the reader was, so a recompile can put them back. Only meaningful on a
   // reload, and `resetViewer` is about to throw the page list away, so it has to
   // be read first.
-  const wasAt = wrappers.length ? pageAtViewportCenter() : 0;
+  // Pages an error message replaced have no place to read.
+  const wasAt = wrappers[0]?.isConnected ? pageAtViewportCenter() : 0;
+  // The PDF preview, reloading a file that changed on disk, returns to the exact spot.
+  keepPlace();
   resetViewer();
   jumpedWhileLoading = false;
+  pageChosenWhileLoading = false;
 
   // Run pdf.js off the main thread. The worker script is a webview-resource URI
   // (cross-origin to the vscode-webview:// document), so `new Worker(workerSrc)`
@@ -259,19 +302,32 @@ async function loadDocument(data: Uint8Array): Promise<void> {
   try {
     const res = await fetch(workerSrc);
     const code = await res.text();
+    if (overtaken()) {
+      return;
+    }
     const blobUrl = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
     currentWorker = new Worker(blobUrl, { type: 'module' });
     currentWorkerUrl = blobUrl;
     pdfjsLib.GlobalWorkerOptions.workerPort = currentWorker;
   } catch (err) {
+    if (overtaken()) {
+      return;
+    }
     root.innerHTML = `<pre class="mc-error">Failed to start PDF worker: ${escapeHtml(String(err))}</pre>`;
     return;
   }
 
   try {
     loadingTask = pdfjsLib.getDocument({ data });
-    doc = await loadingTask.promise;
+    const opened = await loadingTask.promise;
+    if (overtaken()) {
+      return;
+    }
+    doc = opened;
   } catch (err) {
+    if (overtaken()) {
+      return;
+    }
     root.innerHTML = `<pre class="mc-error">Failed to open PDF: ${escapeHtml(String(err))}</pre>`;
     return;
   }
@@ -281,6 +337,9 @@ async function loadDocument(data: Uint8Array): Promise<void> {
   observer = new IntersectionObserver(onIntersect, { root: null, rootMargin: '150% 0px' });
   for (let n = 1; n <= doc.numPages; n++) {
     const page = await doc.getPage(n);
+    if (overtaken()) {
+      return;
+    }
     pages.push(page);
     const vp = page.getViewport({ scale: 1 });
     baseSize.push({ w: vp.width, h: vp.height });
@@ -310,10 +369,22 @@ async function loadDocument(data: Uint8Array): Promise<void> {
   pendingResume = null;
   const jumped = jumpedWhileLoading;
   jumpedWhileLoading = false;
-  if (jumped) {
+  const back = returnTo;
+  returnTo = null;
+  // On a reload the view was emptied under the reader, so a wheel tick meanwhile
+  // moved nothing and is no choice of place: only going to a page is.
+  if (back ? pageChosenWhileLoading : jumped) {
     // The reader followed a link while the pages were still being laid out; that
     // is where they asked to be.
-  } else if (resume && wasAt === 0) {
+  } else if (back) {
+    if (back.position.page > doc.numPages) {
+      goToPage(doc.numPages);
+    } else {
+      // At the zoom of now, which the reader may have changed meanwhile.
+      resumeAt({ ...back.position, zoom: scale, fitWidth }, Math.min(back.label, doc.numPages));
+      scroller().scrollLeft = back.left;
+    }
+  } else if (resume) {
     resumeAt(resume);
   } else if (wasAt > 1) {
     // A LaTeX preview reloads on every save. Landing back at page 1 each time
@@ -348,12 +419,31 @@ const POSITION_CHECKPOINT_MS = 2000;
 let positionMoving = false;
 let lastCheckpoint = 0;
 
-function resumeAt(p: PdfPosition): void {
+// Where a reload returns to. It is kept until a document is laid out in full, so a
+// load that failed, or that a newer one overtook, does not lose the reader's place.
+// `label` is the page the toolbar names, which is the one at mid-view.
+let returnTo: { position: PdfPosition; left: number; label: number } | null = null;
+
+// Called while the pages are still there, before something replaces them. Pages that
+// are only being laid out show no place of the reader's, unless they went to one.
+function keepPlace(): void {
+  const chosen = positionTracked || (loadingDoc && pageChosenWhileLoading);
+  if (!reportPosition || !chosen || !wrappers[0]?.isConnected) {
+    return;
+  }
+  const position = currentPosition();
+  if (position) {
+    returnTo = { position, left: scroller().scrollLeft, label: currentPage };
+    flushPosition(); // the host is told too, for when the tab closes before a load works
+  }
+}
+
+function resumeAt(p: PdfPosition, label = p.page): void {
   // A page past the end means the file is a different one now: ignore, do not clamp.
   if (!doc || p.page > doc.numPages) {
     return;
   }
-  currentPage = p.page;
+  currentPage = label; // fit width measures this page
   if (p.fitWidth) {
     applyFitWidth();
   } else {
@@ -422,7 +512,7 @@ document.addEventListener('visibilitychange', () => {
 /**
  * Drop everything belonging to the document currently on screen.
  *
- * The PDF preview only ever loads once, so for years this did not need to exist.
+ * The PDF preview only ever loaded once, so for years this did not need to exist.
  * The LaTeX preview reloads on every recompile, and without it each reload
  * appended to `pages` and `wrappers` while the DOM was rebuilt from scratch, so
  * every page-indexed feature (page navigation, copy page as PNG, annotations)
@@ -457,6 +547,7 @@ function resetViewer(): void {
     currentWorkerUrl = null;
   }
   doc = null;
+  documentReplaced();
   pages.length = 0;
   baseSize.length = 0;
   wrappers.length = 0;
@@ -644,6 +735,8 @@ const linkRegionsOf = new WeakMap<HTMLElement, PercentBox[]>();
 // long document is still being laid out) waits here, and runs as soon as it does.
 let pendingJump: { page: number; run: () => void } | null = null;
 let jumpedWhileLoading = false;
+// The narrower case: the reader went to a page (a link, the page box, a button).
+let pageChosenWhileLoading = false;
 // A link offset that did not fit in the scroll range yet (the pages below the
 // destination are still being laid out): applied again as pages arrive.
 let pendingOffset: { page: number; px: number } | null = null;
@@ -1172,7 +1265,12 @@ setMode('hand');
 // Comments (pin notes)
 // ---------------------------------------------------------------------------
 function placePins(n: number): void {
-  const layer = wrappers[n - 1].querySelector('.mc-annot-layer') as HTMLElement;
+  // A note can outlive its page: the file was reloaded with fewer, or is being laid
+  // out again (renderPage places the pins then).
+  const layer = wrappers[n - 1]?.querySelector<HTMLElement>('.mc-annot-layer');
+  if (!layer) {
+    return;
+  }
   layer.innerHTML = '';
   comments
     .filter((c) => c.page === n)
@@ -1194,15 +1292,16 @@ function placePins(n: number): void {
     });
 }
 
-function addCommentAt(pageEl: HTMLElement, clientX: number, clientY: number): void {
+function addCommentAt(n: number, xPct: number, yPct: number): void {
   if (comments.length >= MAX_COMMENT_COUNT) {
     toast(`A document can hold ${MAX_COMMENT_COUNT} comments. Delete one to add another.`, 3500);
     return;
   }
-  const n = Number(pageEl.dataset.page);
-  const rect = pageEl.getBoundingClientRect();
-  const xPct = clamp01((clientX - rect.left) / rect.width);
-  const yPct = clamp01((clientY - rect.top) / rect.height);
+  const pageEl = wrappers[n - 1];
+  if (!pageEl) {
+    toast('The document changed and that page is not there.', 3500);
+    return;
+  }
   const c: Comment = { id: `c${Date.now()}_${++commentSeq}`, page: n, xPct, yPct, text: '' };
   comments.push(c);
   placePins(n);
@@ -1436,21 +1535,25 @@ document.addEventListener('contextmenu', (e) => {
     variants.push({
       kind: 'item',
       label: `Page ${n} Text`,
-      run: async () => copyText(await textOfPage(n)),
+      run: () => copyWhileOpen(() => textOfPage(n)),
     });
   }
 
-  variants.push({ kind: 'item', label: 'All Text', run: async () => copyText(await allText()) });
+  variants.push({ kind: 'item', label: 'All Text', run: () => copyWhileOpen(allText) });
   entries.push({ kind: 'submenu', label: 'Copy as', entries: variants });
 
   if (pageEl) {
-    const cx = e.clientX;
-    const cy = e.clientY;
+    // The spot on the page, taken now: the document can be reloaded, which replaces
+    // this element, while the menu is open.
+    const n = Number(pageEl.dataset.page);
+    const rect = pageEl.getBoundingClientRect();
+    const xPct = clamp01((e.clientX - rect.left) / rect.width);
+    const yPct = clamp01((e.clientY - rect.top) / rect.height);
     entries.push({ kind: 'divider' });
     entries.push({
       kind: 'item',
       label: 'Add Comment Here',
-      run: () => addCommentAt(pageEl, cx, cy),
+      run: () => addCommentAt(n, xPct, yPct),
     });
   }
 
@@ -1848,6 +1951,7 @@ function goToPage(n: number): void {
     return; // the page is not laid out yet
   }
   readerNavigated();
+  pageChosenWhileLoading = loadingDoc;
   const s = scroller();
   const { scrollTop, scrollLeft } = s;
   wrappers[clamped - 1].scrollIntoView({ block: 'start' });
@@ -2003,11 +2107,51 @@ async function textOfPage(n: number): Promise<string> {
   const cached = pageText.get(n);
   if (cached !== undefined) return cached;
   const source = doc;
-  if (!source) return '';
+  // Past the end: the menu was opened before a reload that left fewer pages.
+  if (!source || n > source.numPages) return '';
   const page = pages[n - 1] ?? (await source.getPage(n));
   const text = flattenText(await page.getTextContent());
   if (doc === source) pageText.set(n, text);
   return text;
+}
+
+// What to call when the document on screen is replaced. A reload terminates the worker,
+// and pdf.js then never answers a read that was under way, so a copy waiting on it alone
+// would hang without a word. Each copy removes its entry when it ends: one promise shared
+// by all of them would hold on to every text copied until the next reload.
+const onReplaced = new Set<() => void>();
+function documentReplaced(): void {
+  onReplaced.forEach((stop) => stop());
+}
+
+const COPY_INTERRUPTED = 'The document changed while its text was being copied. Copy it again.';
+// The message waits for the load that cut the copy short to end (see `load`).
+let copyInterrupted = false;
+
+// Copy what `read` returns, unless the document is replaced meanwhile: the text would
+// be cut short, or part old and part new.
+async function copyWhileOpen(read: () => Promise<string>): Promise<void> {
+  const source = doc;
+  let text = '';
+  let stop = (): void => undefined;
+  const cutShort = new Promise<string>((resolve) => (stop = () => resolve('')));
+  onReplaced.add(stop);
+  try {
+    text = await Promise.race([read(), cutShort]);
+  } catch (err) {
+    if (doc === source) {
+      throw err;
+    }
+  } finally {
+    onReplaced.delete(stop);
+  }
+  if (doc === source) {
+    copyText(text);
+  } else if (loadingDoc) {
+    copyInterrupted = true;
+  } else {
+    toast(COPY_INTERRUPTED, 3500);
+  }
 }
 
 async function allText(): Promise<string> {
@@ -2058,7 +2202,9 @@ async function truePageCanvas(n: number): Promise<HTMLCanvasElement> {
   const appearance = pageAppearance();
   const onscreen = wrappers[n - 1].querySelector('canvas') as HTMLCanvasElement;
 
-  if (appearance !== 'normal') {
+  // A page that is not painted (it is away from the view, or a reload replaced it
+  // while the menu was open) has only an empty canvas to offer.
+  if (appearance !== 'normal' || renderedScale.get(n) !== scale) {
     const page = pages[n - 1];
     const viewport = page.getViewport({ scale });
     const outputScale = outputScaleFor(viewport);

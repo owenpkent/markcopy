@@ -369,7 +369,7 @@ ID and an Alpine digest of `abab...`), both now excluded. The nightly run of 202
 the readers drop before showing a field, so the page joined the pieces into a run the raw file never held. Rules about
 which text a field could show missed leaks in review (text joined across a field's NUL terminator excused a digest a
 broken reader added), so the check is now differential: when the page shows a marker the file does not hold as shown,
-the file is read and rendered again with every `0xab` byte changed to `0xcd`. Occurrences of each form are counted
+the file is read and rendered again with every `0xab` byte changed to another value. Occurrences of each form are counted
 in both pages: markers still shown were made from the file's text, and if the second page shows fewer, the missing ones
 came from the marker bytes and the check fails, even when a public field shows the marker too.
 `tests/binaryOracle.test.ts` covers both false alarms (a control byte in the LUKS1 hash name, and in the cipher name the
@@ -378,7 +378,11 @@ fixture, on one whose hash name has the marker's halves around a NUL, and on one
 public text beside the digest; and a marker planted in the page as hex or base64. The second read happens
 only for a page that shows a marker the file does not hold, which a clean page never does. Both cases are generated seeds, rebuilt from the fixtures in `fuzz/seeds.ts` rather than the fuzzer's
 inputs (`age-stanza-type-split-marker.seed`, `luks-luks1-hash-spec-split-marker.seed`), named so that `pkg-age` and
-`pkg-luks` take them too; each fails the check as it was before the fix. It cannot see a leak in a text format whose input holds the
+`pkg-luks` take them too; each fails the check as it was before the fix. That other value was always `0xcd` until the
+`pkg-age` nightly of 2026-12-12 (#372): the input had two stanza types that differed only in an `0xab` and a `0xcd`, so in the
+second reading they were one type and one row, and the marker that went with the other row was taken for a leak. The
+value is now one from `0xc0` to `0xff` that the file does not hold, or the rarest of them when it holds all 64, in which
+case the same false alarm is still possible. `age-stanza-types-swapped-byte.seed` rebuilds the nightly input's case. The check cannot see a leak in a text format whose input holds the
 same text (a PEM's base64), so for those it only covers the hex form.
 
 The `polyglot` target on this branch also reads each new format's reader on its own to compare with the first reading.
@@ -573,6 +577,16 @@ They are listed honestly with a low minimum; raising seeds there is the next ste
 The PDF viewer's `savePosition` and `openLink` messages (and the LaTeX preview's `openLink`) are seeded in `fuzz/corpus/messages/` (`pdf-save-position*.json`, `pdf-open-link*.json`: valid, boundary and rejected forms) and the `messages` target checks what the parser accepts for them: `src/messages/pdf.ts` went from 22 of 25 lines (88%, below its minimum of 90) to 25 of 25 (100%). The `messages` folder row above was remeasured after that. The Markdown surface was seeded the same way (`revealLine`, `autoScroll`, `revealHidden` and `copyCleanSource` with their `docKey` and `docVersion`, and the `docKey` the CSV edit messages now require; the older `reveal-line`, `edit-cell` and `grid-op` seeds had none and were rejected), taking `markdown.ts` from 46 of 68 lines (67.6%, below its minimum of 71) to 68 of 68. The folder is 317 of 329 lines (96.3%), and no parser is below its minimum.
 
 Markdown comments (`media: text`, added 2026-12-03) changed two parsers. The sidecar reader in `src/review/sidecar.ts` now reads a `quote` mapping and a `lines` pair on every note, and writes the kit's flow-style `quote: {exact: ..., prefix: ..., suffix: ...}` with PyYAML's line wrapping; the `review` target seeds it with `text-*.review.yaml` in `fuzz/corpus/review/` (kit-written files: a full review, an empty one, a wrapped long context, punctuation, unicode), adds a text note to every text review it loads (a quote with a comma, a colon, brackets and a snowman) and fails if the reader then refuses what the writer wrote, and `fuzz/dict/review.dict` gained `media: text`, `quote`, `exact`, `prefix`, `suffix` and `lines`. The page's messages are parsed by `src/messages/markdownReview.ts`: the `messages` target lists `reviewReady`, `reviewEnable`, `reviewCopy`, `reviewAdd`, `reviewUpdate`, `reviewDelete` and `reviewRestore` for the Markdown surface, checks that a comment `textReviewAddError` accepts has a quote of at most 4 KiB, context of at most 256 characters, whole-number lines from 1 and no other field, and, for `reviewUpdate`, that `textReviewUpdateError` accepts only a known note with a boolean `done` and/or text within the limit and no other field (so never the quote or lines); it is seeded by `comments-*.json`. The table above has not been remeasured: `src/messages/markdownReview.ts` has a minimum of 80 and `src/review/sidecar.ts` keeps its 53, both set below what the seeds are expected to reach and neither yet measured with `npm run fuzz:coverage`.
+
+The Zstandard decoder (`src/pkg/fzstd.ts`, vendored 2026-12-06) was a dependency before
+that, and only `src/` and the targets are instrumented, so the fuzzer ran it without seeing
+which branches an input reached. It is now a listed parser, reached by `cpio` (stage 2),
+`blend` and `pkg`, with `deb-zst-endless-weights.seed` and `deb-zst-long-sequences.seed`
+for the two stalls in the findings table. The committed seeds replayed once cover 372 of its
+488 lines (76.2%, minimum 70), and `pkg/decompress.ts` measures 81.7%. Smoke runs on Windows,
+one process, 60 s each, no findings: `pkg-deb` 248,364 runs, `cpio` 432,110 runs. The
+nightly has run with it instrumented since 2026-12-07. Up to 2026-12-17 the `pkg`,
+`pkg-deb`, `cpio` and `blend` jobs had no findings.
 
 The export writers (`ooxml/xhtml.ts`, `docx/build.ts`, `docx/package.ts`,
 `pptx/write/*`, `ooxml/write.ts`, `ooxml/tableLimits.ts`) had no target: they read the

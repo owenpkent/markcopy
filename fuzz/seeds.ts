@@ -991,6 +991,21 @@ pkgNth(
   'stanza-type-split-marker',
   cat(text(fx.ageFile([`-> ${SPLIT_MARKER} x`])), Uint8Array.from(fx.secret(16))),
 );
+// Two such types that differ only in a marker byte and 0xcd. The check used to read the file again
+// with every marker byte changed to 0xcd, which made them one type and one row, and took the row
+// that went for key material until #372. It now changes them to a byte the file does not hold.
+pkgNth(
+  'age',
+  0,
+  'stanza-types-swapped-byte',
+  cat(
+    Buffer.from(
+      fx.ageFile([0xab, 0xcd].map((b) => `-> ${SPLIT_MARKER}${String.fromCharCode(b)} x`)),
+      'latin1',
+    ),
+    Uint8Array.from(fx.secret(16)),
+  ),
+);
 pkgNth(
   'age',
   0,

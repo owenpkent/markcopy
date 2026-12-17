@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import * as vscode from 'vscode';
 import { revealInOs, openInDefaultApp } from './revealInOs';
 import { applyMarkcopySetting } from './settingsScope';
@@ -9,6 +10,11 @@ import { MAX_COMMENTS_BYTES, parseComments, parseCommentsLenient } from './pdfCo
 import { readPdfEncryption } from './pdfEncryption';
 import { findPosition, savePosition } from './pdfPosition';
 import { missing, replaceSidecar } from './sidecarFile';
+import { escapeGlobName } from './globEscape';
+
+// How long a changed file must be quiet before it is read again: a writer saves in
+// several steps, and a half-written PDF does not open.
+const RELOAD_DELAY_MS = 300;
 
 // A read-only custom editor that renders PDF files with pdf.js in a webview,
 // exposing MarkCopy's copy actions (page as PNG, page text, all text).
@@ -51,9 +57,118 @@ export class PdfEditorProvider implements vscode.CustomReadonlyEditorProvider {
     // stays untouched (this is a read-only editor).
     const commentsUri = document.uri.with({ path: document.uri.path + '.mccomments.json' });
     let loading = false;
+    let disposed = false;
+    // Whether the page has the comments. From then on it is the one that knows them
+    // best (a note can be added while the file is being read), so a reload leaves
+    // them out and the page keeps its own.
+    let commentsSent = false;
+    // Counts the pages that said `ready`. A webview can start over at any time (its
+    // tab moved to another window, say), and what was being read for the page before
+    // it must not go to the new one: without the comments, the new page's first save
+    // would replace the saved ones.
+    let pageRun = 0;
+    // The digest of the bytes the page was sent last, while it still shows them. An
+    // event does not mean new content: on Windows a read alone can raise one, by
+    // updating the file's access time, and that includes the read done here.
+    let shown: string | undefined;
+    // The file changed and the page does not show it yet.
+    let stale = false;
+    let reloadTimer: ReturnType<typeof setTimeout> | undefined;
     // Keyed by the document's URI, so a moved file starts over and nothing about
     // the file's contents is read to remember where the reader was.
     const positionKey = document.uri.toString();
+
+    const loadOnce = async (): Promise<void> => {
+      const run = pageRun;
+      try {
+        const bytes = await readDocument(document.uri, MAX_PDF_BYTES);
+        const digest = createHash('sha256').update(bytes).digest('hex');
+        if (digest === shown && run === pageRun) {
+          return; // rebuilding the same pages would only drop the reader's selection
+        }
+        const comments = commentsSent ? {} : { comments: await readComments(commentsUri) };
+        if (disposed || run !== pageRun) {
+          return;
+        }
+        // Send as base64: webview.postMessage serialises a Uint8Array into a
+        // plain {0:…,1:…} object (no length), which pdf.js rejects. A string
+        // round-trips cleanly; the webview decodes it back to bytes.
+        void webview.postMessage({
+          type: 'load',
+          data: Buffer.from(bytes).toString('base64'),
+          ...comments,
+          // What the trailer declares, as two plain sentences (or absent). Label only.
+          encryption: readPdfEncryption(bytes),
+          // Present on the PDF preview only (the LaTeX preview keeps the
+          // reader's place across recompiles itself). Its presence turns on
+          // position reports; the value is where to resume, or null.
+          resume: findPosition(this.context.globalState, positionKey) ?? null,
+        });
+        commentsSent = true;
+        shown = digest;
+      } catch (err) {
+        // A file that went away under an open page keeps showing what was read: it
+        // is usually about to be written again, and that brings another event.
+        if (!disposed && run === pageRun && !(commentsSent && missing(err))) {
+          shown = undefined; // the message replaces the pages
+          void webview.postMessage({ type: 'loadError', message: String(err) });
+        }
+      }
+    };
+
+    const load = async (): Promise<void> => {
+      if (loading) {
+        return; // a change noted meanwhile is picked up by the loop below
+      }
+      loading = true;
+      let run: number;
+      try {
+        do {
+          run = pageRun;
+          stale = false;
+          await loadOnce();
+        } while ((run !== pageRun || (stale && panel.visible)) && !disposed);
+      } finally {
+        loading = false;
+      }
+    };
+
+    // A hidden page is left alone until it is shown: it has no reliable layout to
+    // read the reader's place from, and nobody is looking.
+    const reloadIfStale = (): void => {
+      if (stale && panel.visible && !disposed) {
+        void load();
+      }
+    };
+    const reloadSoon = (): void => {
+      clearTimeout(reloadTimer);
+      // A change noted for a hidden tab waits for this one too: showing the tab now
+      // would read a file that is being written.
+      stale = false;
+      reloadTimer = setTimeout(() => {
+        stale = true;
+        reloadIfStale();
+      }, RELOAD_DELAY_MS);
+    };
+    // onDidCreate too: a file saved by renaming a new one over it arrives as a
+    // delete and a create (see src/ooxmlEditor.ts).
+    const watcher = vscode.workspace.createFileSystemWatcher(
+      new vscode.RelativePattern(
+        vscode.Uri.joinPath(document.uri, '..'),
+        escapeGlobName(document.uri.path.substring(document.uri.path.lastIndexOf('/') + 1)),
+      ),
+    );
+    const reloadListeners = [
+      watcher,
+      watcher.onDidChange(reloadSoon),
+      watcher.onDidCreate(reloadSoon),
+      panel.onDidChangeViewState(reloadIfStale),
+    ];
+    panel.onDidDispose(() => {
+      disposed = true;
+      clearTimeout(reloadTimer);
+      reloadListeners.forEach((listener) => listener.dispose());
+    });
 
     webview.onDidReceiveMessage(async (raw) => {
       const msg = parsePdfMessage(raw);
@@ -61,31 +176,16 @@ export class PdfEditorProvider implements vscode.CustomReadonlyEditorProvider {
         return;
       }
       if (msg.type === 'ready') {
-        if (loading) {
-          return;
-        }
-        loading = true;
-        try {
-          const bytes = await readDocument(document.uri, MAX_PDF_BYTES);
-          // Send as base64: webview.postMessage serialises a Uint8Array into a
-          // plain {0:…,1:…} object (no length), which pdf.js rejects. A string
-          // round-trips cleanly; the webview decodes it back to bytes.
-          webview.postMessage({
-            type: 'load',
-            data: Buffer.from(bytes).toString('base64'),
-            comments: await readComments(commentsUri),
-            // What the trailer declares, as two plain sentences (or absent). Label only.
-            encryption: readPdfEncryption(bytes),
-            // Present on the PDF preview only (the LaTeX preview keeps the
-            // reader's place across recompiles itself). Its presence turns on
-            // position reports; the value is where to resume, or null.
-            resume: findPosition(this.context.globalState, positionKey) ?? null,
-          });
-        } catch (err) {
-          void webview.postMessage({ type: 'loadError', message: String(err) });
-        } finally {
-          loading = false;
-        }
+        // A page that says this has just started and holds nothing. A load already
+        // running notices and starts again.
+        pageRun++;
+        commentsSent = false;
+        shown = undefined;
+        await load();
+      } else if (msg.type === 'loadFailed') {
+        // The same bytes may open next time (the worker's script failed to load, say).
+        // Should this come late, from a load since replaced, it costs one reload.
+        shown = undefined;
       } else if (msg.type === 'savePosition') {
         // Validated by parsePdfMessage; the store checks it again. The webview
         // clamps the page to the document it has open, which the host cannot know.

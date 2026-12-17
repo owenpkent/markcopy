@@ -16,6 +16,7 @@ boundary.
   Windows executables for the read-only `src/exeEditor.ts` preview. `src/pkg/` reads
   packages and installers (Debian, RPM, Alpine, Windows Installer, disk images, macOS
   installers, ELF, Mach-O, and zip-based formats) for the read-only `src/packageEditor.ts` preview.
+  `src/pkg/fzstd.ts` there is vendored: keep changes small and mark each with a `MarkCopy:` comment.
   `src/blend/` reads Blender `.blend` files for the read-only `src/blendEditor.ts` preview,
   whose View in 3D button has an installed Blender export a temporary GLB (`src/blendExport.ts`,
   free of `vscode`, modelled on `src/videoProxy.ts`).
@@ -48,6 +49,8 @@ boundary.
   target or seeds, dictionary tokens, a `fuzz/coverage.json` entry and its row in
   [FUZZING-STRATEGY](docs/FUZZING-STRATEGY.md), in the same PR. `npm test` fails a file in
   a parser folder that the manifest does not list.
+- A test for a hang in synchronous code runs it in a child process with a timeout (see
+  `tests/pkg/zstdStall.test.ts`); Vitest's own timeout cannot fire.
 - For documentation-only changes, check formatting and local links; a manual
   extension-host run is unnecessary unless the change needs behavior verification.
 - Use [TESTING](docs/TESTING.md) for manual coverage of canvas, media playback,
