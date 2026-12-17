@@ -21,11 +21,6 @@ nested vsce 3. None of that chain was ever bundled into the extension. Check
 
 Every GitHub Action in the workflows is pinned by full commit SHA with its version in a trailing comment, so a moved tag cannot change what CI runs. Dependabot's `github-actions` ecosystem opens weekly pull requests that update the SHA and the comment together. The `github/codeql-action` steps are grouped into one pull request, because `init` and `analyze` must run the same CodeQL version.
 
-The `package.json` overrides for `@vscode/test-cli` replace vulnerable versions of
-`diff` and `serialize-javascript` used by its nested Mocha 11 dependency. Remove
-these overrides when the CLI resolves patched versions without them. The direct Mocha
-dependency uses version 12 and does not need these overrides.
-
 The root `package.json` override for `@azure/msal-node`, which `@vscode/vsce` pulls
 in through `@azure/identity`, moves it from 6 to 7 to fix
 [GHSA-xcx6-jx8p-x3h5](https://github.com/advisories/GHSA-xcx6-jx8p-x3h5) in MSAL's
@@ -51,8 +46,8 @@ past [GHSA-cf2h-pxjq-68xw](https://github.com/advisories/GHSA-cf2h-pxjq-68xw),
 [GHSA-hqmv-qgp3-jx75](https://github.com/advisories/GHSA-hqmv-qgp3-jx75). Remove this
 override once those packages depend on a patched `minimatch` 11 themselves.
 
-The root `package.json` override for `glob` moves the 10 and 13 copies under
-`@vscode/test-cli` (its own, its nested Mocha 11, and `c8` through `test-exclude`)
+The root `package.json` override for `glob` moves the 13 copies under
+`@vscode/test-cli` (its own, Mocha 12's, and `c8` through `test-exclude`)
 to 14 to fix
 [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4), an
 AbortSignal cancellation bypass. Its floor is 14.0.7, past
@@ -78,7 +73,7 @@ version. Remove this override when `cmake-js` accepts tar 8.
 
 The `package.json` override for `mermaid` makes it use the project's own `katex`
 (`"$katex"` resolves to the direct dependency's version) instead of a nested copy
-from its `^0.16` range. This keeps one KaTeX version in the lockfile, so Mermaid's
+from its `^0.18` range. This keeps one KaTeX version in the lockfile, so Mermaid's
 math labels use the same markup as the KaTeX CSS the preview loads, and the webview
 build emits one KaTeX chunk instead of two. Remove this override when Mermaid's own
 `katex` range includes the project's version.
@@ -132,13 +127,14 @@ default-src 'none';
 img-src ${cspSource} data: blob:;
 style-src ${cspSource} 'unsafe-inline';
 font-src  ${cspSource} data:;
-connect-src ${cspSource};
+connect-src ${cspSource} blob:;
 script-src 'nonce-${nonce}' 'strict-dynamic';
 ```
 
+- The nonce is 16 bytes from Node's `crypto.randomBytes` (`getNonce` in `src/previewShell.ts`, shared by every viewer), generated again for each page. It is never built from `Math.random`.
 - Only the nonce-tagged bundle script can run. Inline scripts injected through Markdown `html: true` content cannot execute. `'strict-dynamic'` lets that nonce'd entry module import its own code-split chunks (`media/chunk-*.js`) without each one needing its own nonce; it does not relax anything else the policy already refuses.
 - `img-src` allows `data:` and `blob:` for embedded images, Mermaid SVGs, and html-to-image output. HTTPS is added only when `markcopy.allowRemoteImages` is enabled in user settings. A workspace cannot set it. Plain HTTP stays blocked.
-- `connect-src ${cspSource}` is scoped to the webview's own origin only. It exists so `html-to-image` can fetch and embed KaTeX's web fonts when rasterizing a math equation to PNG (**Copy Equation as PNG**); Mermaid never needed this directive because it renders with system fonts. Being same-origin, it cannot be used to reach any external host.
+- `connect-src ${cspSource}` is scoped to the webview's own origin only. It exists so `html-to-image` can fetch and embed KaTeX's web fonts when rasterizing a math equation to PNG (**Copy Equation as PNG**); Mermaid never needed this directive because it renders with system fonts. Being same-origin, it cannot be used to reach any external host. The `blob:` beside it covers only the page's own object URLs, which the pictures of a Word or PowerPoint preview are.
 - All local assets (the script and stylesheet) are loaded through `webview.asWebviewUri`. `localResourceRoots` itself is not one fixed folder: it always includes the extension's own `media` folder, and the Markdown/CSV preview also grants the document's workspace folder (or, lacking one, the document's own directory) so relative local images resolve. The read-only PDF, LaTeX, STL, and spreadsheet editors keep `localResourceRoots` to just `media`, since each receives its content as bytes (or, for the spreadsheet, already-rendered markup) rather than a document-relative URI. The video editor also adds the video's own directory and the ffmpeg proxy directory, since it streams the file by URI rather than loading it into memory.
 
 The PDF and LaTeX previews share one policy (the LaTeX preview renders through the same pdf.js viewer): the shared-preview policy above, but with a bare `script-src 'nonce-${nonce}'` (their bundle is not code-split, so `'strict-dynamic'` is not needed), `worker-src ${cspSource} blob:` added for the pdf.js worker, and `connect-src ${cspSource} blob: data:`. Neither adds `https:` to `img-src`, because a PDF is rendered to a canvas from bytes the extension supplies, not from remote resources.
