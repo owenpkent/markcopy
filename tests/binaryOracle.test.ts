@@ -22,7 +22,7 @@ import { buildDeb } from './pkg/debFixture';
 import { buildElf } from './pkg/elfFixture';
 import { buildMsi } from './pkg/msiFixture';
 import { buildRpm } from './pkg/rpmFixture';
-import { luks1 } from './pkg/encryptionFixture';
+import { ageFile, luks1 } from './pkg/encryptionFixture';
 
 const none = new Uint8Array(0);
 
@@ -164,6 +164,37 @@ describe('checkNoSecrets', () => {
     const cipher = luks1({ cipher: `${HALF}\f${REST}` });
     expect((await read(cipher)).html).toContain(MARKER);
     await expect(check(cipher)).resolves.toBeUndefined();
+  });
+
+  // Two age stanza types that show the marker and differ in one byte, which the reader groups by.
+  const twoTypes = (other: number, payload: Uint8Array) =>
+    Buffer.concat([
+      Buffer.from(
+        ageFile([0xab, other].map((b) => `-> ${HALF}\f${REST}${String.fromCharCode(b)} x`)),
+        'latin1',
+      ),
+      Buffer.alloc(16, 0xab),
+      payload,
+    ]);
+
+  it('passes two names that differ only in a marker byte and any other value', async () => {
+    for (let other = 0xc0; other <= 0xff; other++) {
+      const file = twoTypes(other, none);
+      const { info, html } = await read(file);
+      expect(info.format).toMatch(/\bage\b/);
+      expect(html.split(MARKER)).toHaveLength(3);
+      await expect(check(file)).resolves.toBeUndefined();
+    }
+  });
+
+  it('still fails a planted marker when the file holds every value a marker byte can become', async () => {
+    const all = Uint8Array.from({ length: 64 }, (_, i) => 0xc0 + i);
+    const file = twoTypes(0xcd, all);
+    await expect(check(file)).resolves.toBeUndefined();
+    const leaky = luks1({ hash: `${HALF}\f${REST}` });
+    const full = Buffer.concat([leaky, all]);
+    await expect(check(full)).resolves.toBeUndefined();
+    await expect(check(full, { leaks: true })).rejects.toThrow(PageError);
   });
 
   it('fails a reader that puts the key digest in its result', async () => {
