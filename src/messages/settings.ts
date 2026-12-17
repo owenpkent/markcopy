@@ -66,13 +66,21 @@ export function isImageSetting(key: string, value: unknown): boolean {
   return key === 'theme' && isTheme(value);
 }
 
+/** What `markcopy.export.openAfter` may be (src/afterExport.ts). */
+export const EXPORT_OPEN_AFTER = ['defaultApp', 'vscode', 'ask', 'nothing'] as const;
+export type ExportOpenAfter = (typeof EXPORT_OPEN_AFTER)[number];
+
 /**
  * The settings the Markdown, CSV, spreadsheet, deck and Word previews' Preferences
- * menu writes (src/webview/main.ts, buildSettingsEntries): the theme and five toggles.
+ * menu writes (src/webview/main.ts, buildSettingsEntries): the theme, what to do
+ * after an export, and five toggles.
  */
 export function isPreviewSetting(key: string, value: unknown): boolean {
   if (key === 'theme') {
     return isTheme(value);
+  }
+  if (key === 'export.openAfter') {
+    return EXPORT_OPEN_AFTER.some((known) => known === value);
   }
   return (
     (key === 'syncScroll' ||

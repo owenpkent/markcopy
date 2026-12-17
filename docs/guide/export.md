@@ -2,9 +2,20 @@
 
 Save the rendered preview as a PDF, Word document, or PowerPoint deck without leaving the editor.
 
+## After the file is saved
+
+All three exports show a dialog when the file is saved, with **Open in Default App**, **Open in VS Code** and **Show in Folder** buttons. It stays until you answer it; **Close** leaves the file saved and opens nothing. In a remote window (SSH, a container, WSL) the file is on the other machine, so the dialog offers only the buttons that can reach it. To skip the question, right-click the preview and choose **Preferences** > **After Export**, or set `markcopy.export.openAfter`:
+
+- **Open in Default App** (`defaultApp`) opens it in your system's app for that type.
+- **Open in VS Code** (`vscode`) opens it in a tab, in MarkCopy's own preview unless you have chosen another editor for that type.
+- **Ask Each Time** (`ask`, the default) shows the dialog.
+- **Do Nothing** (`nothing`) only saves it.
+
+The setting does not affect the print-by-hand page that Save as PDF falls back to when no browser is found, which always opens in your browser.
+
 ## Save as PDF
 
-**MarkCopy: Save as PDF** (or the PDF button in the preview's title bar, or **Save as PDF…** in the right-click menu) asks where to save, writes the file, and opens it. What comes out is the preview as you see it: equations, diagrams, highlighted code, and local images intact, and real text rather than a picture of text, so it stays selectable and searchable.
+**MarkCopy: Save as PDF** (or the PDF button in the preview's title bar, or **Save as PDF…** in the right-click menu) asks where to save, writes the file, and [offers to open it](#after-the-file-is-saved). What comes out is the preview as you see it: equations, diagrams, highlighted code, and local images intact, and real text rather than a picture of text, so it stays selectable and searchable.
 
 It renders with a headless Chrome, Edge, or Chromium already installed on your machine instead of handing you to a browser's print dialog, which is what keeps the output clean:
 
@@ -18,7 +29,7 @@ PDF export embeds local images and blocks remote images by default. If you enabl
 
 ## Save as Word
 
-**MarkCopy: Save as Word Document** (or **Save as Word…** in the preview's right-click menu) asks where to save, writes a `.docx`, and opens it.
+**MarkCopy: Save as Word Document** (or **Save as Word…** in the preview's right-click menu) asks where to save, writes a `.docx`, and [offers to open it](#after-the-file-is-saved).
 
 This is the export to reach for when the document has to be **read aloud** (Read Aloud, Immersive Reader, or a screen reader), or edited after it lands. A PDF keeps the layout and the images and nothing else: it is a picture of a page, and a screen reader has to infer the reading order from where the ink fell. A `.docx` keeps the structure, and structure is what assistive software actually reads:
 
@@ -36,7 +47,7 @@ Everything is written in memory and needs nothing installed: no Word, no Pandoc,
 
 ## Save as PowerPoint
 
-**MarkCopy: Save as PowerPoint** (or **Save as PowerPoint…** in the preview's right-click menu) asks where to save, writes a `.pptx`, and opens it.
+**MarkCopy: Save as PowerPoint** (or **Save as PowerPoint…** in the preview's right-click menu) asks where to save, writes a `.pptx`, and [offers to open it](#after-the-file-is-saved).
 
 Like [Save as Word](#save-as-word) and unlike Save as PDF, what lands is a real, editable deck rather than a picture of one:
 

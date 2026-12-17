@@ -4,6 +4,7 @@ import { revealInOs, openInDefaultApp } from './revealInOs';
 import { posix } from 'node:path';
 import { applyMarkcopySetting } from './settingsScope';
 import { ALLOW_REMOTE_IMAGES, htmlShell } from './previewShell';
+import { exportOpenAfter } from './afterExport';
 import { openExternalLink } from './externalLink';
 import { classifyLink } from './preview-utils';
 import { parseOoxmlMessage, type OoxmlMessage } from './messages/ooxml';
@@ -224,6 +225,7 @@ export abstract class OoxmlEditorProvider implements vscode.CustomReadonlyEditor
         math: cfg.get<boolean>('math', true),
         footnotes: cfg.get<boolean>('footnotes', true),
         wrapCode: cfg.get<boolean>('wrapCode', true),
+        exportOpenAfter: exportOpenAfter(document.uri),
         // What this surface does, which is a different question from what the
         // user has enabled: this format has no TextDocument to reveal into,
         // so scroll sync never applies regardless of the setting above.
@@ -385,6 +387,12 @@ export abstract class OoxmlEditorProvider implements vscode.CustomReadonlyEditor
           webview.html = htmlShell(this.context, webview, this.viewType);
         } else if (this.redrawSettings.some((key) => e.affectsConfiguration(key, document.uri))) {
           void draw();
+        } else if (e.affectsConfiguration('markcopy.export.openAfter', document.uri)) {
+          // Only the Preferences menu shows it, so it does not cost a re-read of the file.
+          void webview.postMessage({
+            type: 'exportOpenAfter',
+            value: exportOpenAfter(document.uri),
+          });
         }
       }),
     );

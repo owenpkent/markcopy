@@ -37,7 +37,8 @@ type Msg = { type: string } & Record<string, unknown>;
 type Parser = (raw: unknown) => unknown;
 
 const THEMES = ['auto', 'light', 'dark', 'green'];
-const PREVIEW_TOGGLES = ['syncScroll', 'autoPreview', 'math', 'footnotes'];
+const PREVIEW_TOGGLES = ['syncScroll', 'autoPreview', 'math', 'footnotes', 'wrapCode'];
+const EXPORT_OPEN_AFTER = ['defaultApp', 'vscode', 'ask', 'nothing'];
 const IMAGE_BACKGROUNDS = ['checkerboard', 'light', 'dark', 'theme'];
 const VIEWER_TOGGLES = ['video.loop', 'video.autoplay', 'video.review', 'video.meters'];
 const AUDIO_TOGGLES = ['audio.review', 'audio.loop', 'audio.autoplay', 'audio.showTags'];
@@ -199,7 +200,13 @@ function settingAllowed(surface: string, key: string, value: unknown): boolean {
   switch (surface) {
     case 'markdown':
     case 'ooxml':
-      return theme || (PREVIEW_TOGGLES.includes(key) && bool);
+      return (
+        theme ||
+        (PREVIEW_TOGGLES.includes(key) && bool) ||
+        (key === 'export.openAfter' &&
+          typeof value === 'string' &&
+          EXPORT_OPEN_AFTER.includes(value))
+      );
     case 'video':
       return theme || (VIEWER_TOGGLES.includes(key) && bool);
     case 'image':

@@ -9,6 +9,10 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - PlantUML support.
 - An email-safe export profile (table-based layout, fully inlined).
 
+### Changed
+
+- **An export now asks what to do with the file.** Save as PDF, Save as Word and Save as PowerPoint used to open the saved file in the default app every time. They now show a dialog with **Open in Default App**, **Open in VS Code** and **Show in Folder** buttons, which stays until you answer it. In a remote window (SSH, a container, WSL) it offers only the ones that can reach the file. The new `markcopy.export.openAfter` setting, also under **Preferences** > **After Export** in the preview's right-click menu, changes that: `defaultApp` opens the file straight away as before, `vscode` opens it in a tab, and `nothing` only saves it. A warning about the export, such as images without alt text, is part of the same dialog.
+
 ### Security
 
 - **The Content Security Policy nonce comes from the system's secure random generator.** Every preview page's script nonce was built with `Math.random`, whose output can be predicted from a few observed values. It is now 16 bytes from `crypto.randomBytes`. No known way to exploit the old nonce existed: reading it required being able to read the page it protects.

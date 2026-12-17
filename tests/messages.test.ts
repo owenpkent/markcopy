@@ -689,7 +689,7 @@ describe('settings a page may write through updateSetting', () => {
     ['markdown', parseMarkdownMessage],
     ['ooxml', parseOoxmlMessage],
   ])('%s preview', (_name, parse) => {
-    it('accepts the theme and the five toggles', () => {
+    it('accepts the theme, the after-export choice and the five toggles', () => {
       for (const [key, value] of [
         ['theme', 'auto'],
         ['theme', 'green'],
@@ -698,6 +698,8 @@ describe('settings a page may write through updateSetting', () => {
         ['math', true],
         ['footnotes', false],
         ['wrapCode', false],
+        ['export.openAfter', 'defaultApp'],
+        ['export.openAfter', 'nothing'],
       ] as const) {
         expect(parse({ type: 'updateSetting', key, value })).toEqual({
           type: 'updateSetting',
@@ -720,6 +722,8 @@ describe('settings a page may write through updateSetting', () => {
         ['math', 1],
         ['footnotes', null],
         ['wrapCode', 'off'],
+        ['export.openAfter', 'run'],
+        ['export.openAfter', true],
         // Video and GIF settings are not this surface's.
         ['video.loop', true],
       ] as const) {

@@ -1213,6 +1213,23 @@
           "default": true,
           "description": "Rebuild the LaTeX preview when you save the document, or any .tex, .bib, .sty, .cls, or .tikz file beside it. Turn off to rebuild only from the Recompile button."
         },
+        "markcopy.export.openAfter": {
+          "type": "string",
+          "enum": [
+            "defaultApp",
+            "vscode",
+            "ask",
+            "nothing"
+          ],
+          "enumDescriptions": [
+            "Open the file in the operating system's default app for its type.",
+            "Open the file in a VS Code tab.",
+            "Show a dialog with buttons to open the file or show it in its folder. It stays until you answer it.",
+            "Only save the file."
+          ],
+          "default": "ask",
+          "description": "What to do with the file after 'Save as PDF', 'Save as Word' or 'Save as PowerPoint' has written it."
+        },
         "markcopy.pdf.pageSize": {
           "type": "string",
           "enum": [
