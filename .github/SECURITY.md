@@ -21,11 +21,6 @@ nested vsce 3. None of that chain was ever bundled into the extension. Check
 
 Every GitHub Action in the workflows is pinned by full commit SHA with its version in a trailing comment, so a moved tag cannot change what CI runs. Dependabot's `github-actions` ecosystem opens weekly pull requests that update the SHA and the comment together. The `github/codeql-action` steps are grouped into one pull request, because `init` and `analyze` must run the same CodeQL version.
 
-The `package.json` overrides for `@vscode/test-cli` replace vulnerable versions of
-`diff` and `serialize-javascript` used by its nested Mocha 11 dependency. Remove
-these overrides when the CLI resolves patched versions without them. The direct Mocha
-dependency uses version 12 and does not need these overrides.
-
 The root `package.json` override for `@azure/msal-node`, which `@vscode/vsce` pulls
 in through `@azure/identity`, moves it from 6 to 7 to fix
 [GHSA-xcx6-jx8p-x3h5](https://github.com/advisories/GHSA-xcx6-jx8p-x3h5) in MSAL's
@@ -51,8 +46,8 @@ past [GHSA-cf2h-pxjq-68xw](https://github.com/advisories/GHSA-cf2h-pxjq-68xw),
 [GHSA-hqmv-qgp3-jx75](https://github.com/advisories/GHSA-hqmv-qgp3-jx75). Remove this
 override once those packages depend on a patched `minimatch` 11 themselves.
 
-The root `package.json` override for `glob` moves the 10 and 13 copies under
-`@vscode/test-cli` (its own, its nested Mocha 11, and `c8` through `test-exclude`)
+The root `package.json` override for `glob` moves the 13 copies under
+`@vscode/test-cli` (its own, Mocha 12's, and `c8` through `test-exclude`)
 to 14 to fix
 [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4), an
 AbortSignal cancellation bypass. Its floor is 14.0.7, past
@@ -78,7 +73,7 @@ version. Remove this override when `cmake-js` accepts tar 8.
 
 The `package.json` override for `mermaid` makes it use the project's own `katex`
 (`"$katex"` resolves to the direct dependency's version) instead of a nested copy
-from its `^0.16` range. This keeps one KaTeX version in the lockfile, so Mermaid's
+from its `^0.18` range. This keeps one KaTeX version in the lockfile, so Mermaid's
 math labels use the same markup as the KaTeX CSS the preview loads, and the webview
 build emits one KaTeX chunk instead of two. Remove this override when Mermaid's own
 `katex` range includes the project's version.

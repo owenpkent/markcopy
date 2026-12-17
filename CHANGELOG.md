@@ -13,6 +13,10 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 - **The Content Security Policy nonce comes from the system's secure random generator.** Every preview page's script nonce was built with `Math.random`, whose output can be predicted from a few observed values. It is now 16 bytes from `crypto.randomBytes`. No known way to exploit the old nonce existed: reading it required being able to read the page it protects.
 
+### Fixed
+
+- **Some Mermaid diagrams no longer hang the preview.** State, flowchart, ER and class diagrams could hang when a container was nested inside itself, or when a class shared its namespace's name. Mermaid is updated to 12.4.1, which fixes this.
+
 ## [1.10.2] - 2026-12-08
 
 ### Fixed
