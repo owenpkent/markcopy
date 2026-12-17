@@ -16,6 +16,7 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 ### Fixed
 
 - **Some Mermaid diagrams no longer hang the preview.** State, flowchart, ER and class diagrams could hang when a container was nested inside itself, or when a class shared its namespace's name. Mermaid is updated to 12.4.1, which fixes this.
+- **An open PDF follows the file.** A PDF preview read its file once and went on showing that version when the file was written again, for example by exporting to the same name. It now loads the new version and keeps your page, your place on it, the zoom and your comments. A tab in the background reloads when you return to it.
 
 ## [1.10.2] - 2026-12-08
 
