@@ -149,11 +149,15 @@ window.addEventListener('message', (e: MessageEvent) => {
     }
     load(base64ToBytes(msg.data as string)).catch(showFatal);
   } else if (msg?.type === 'loadError' && typeof msg.message === 'string') {
-    showFatal(msg.message);
-    // The file changed again and could not be read. A load of the version before it
-    // stops, or its pages would appear under the message.
+    // The file could not be read again. What was open goes with its pages, or the
+    // menu under the message would still copy from it, and a load of the version
+    // before it stops, or its pages would appear there.
+    keepPlace();
     loadGeneration++;
     loadingDoc = false;
+    resetViewer();
+    updatePageLabel();
+    showFatal(msg.message);
   } else if (msg?.type === 'setTheme' && typeof msg.value === 'string') {
     // markcopy.theme changed elsewhere (another surface or settings.json). Re-tint
     // to match, without persisting again.
@@ -2106,14 +2110,13 @@ async function textOfPage(n: number): Promise<string> {
   return text;
 }
 
-// Settles when the document on screen is replaced. A reload terminates the worker, and
-// pdf.js then never answers a read that was under way, so waiting on it alone would
-// hang without a word.
-let settleReplaced = (): void => undefined;
-let replaced = new Promise<void>((resolve) => (settleReplaced = resolve));
+// What to call when the document on screen is replaced. A reload terminates the worker,
+// and pdf.js then never answers a read that was under way, so a copy waiting on it alone
+// would hang without a word. Each copy removes its entry when it ends: one promise shared
+// by all of them would hold on to every text copied until the next reload.
+const onReplaced = new Set<() => void>();
 function documentReplaced(): void {
-  settleReplaced();
-  replaced = new Promise<void>((resolve) => (settleReplaced = resolve));
+  onReplaced.forEach((stop) => stop());
 }
 
 const COPY_INTERRUPTED = 'The document changed while its text was being copied. Copy it again.';
@@ -2125,17 +2128,24 @@ let copyInterrupted = false;
 async function copyWhileOpen(read: () => Promise<string>): Promise<void> {
   const source = doc;
   let text = '';
+  let stop = (): void => undefined;
+  const cutShort = new Promise<string>((resolve) => (stop = () => resolve('')));
+  onReplaced.add(stop);
   try {
-    text = await Promise.race([read(), replaced.then(() => '')]);
+    text = await Promise.race([read(), cutShort]);
   } catch (err) {
     if (doc === source) {
       throw err;
     }
+  } finally {
+    onReplaced.delete(stop);
   }
   if (doc === source) {
     copyText(text);
-  } else {
+  } else if (loadingDoc) {
     copyInterrupted = true;
+  } else {
+    toast(COPY_INTERRUPTED, 3500);
   }
 }
 
@@ -2187,7 +2197,9 @@ async function truePageCanvas(n: number): Promise<HTMLCanvasElement> {
   const appearance = pageAppearance();
   const onscreen = wrappers[n - 1].querySelector('canvas') as HTMLCanvasElement;
 
-  if (appearance !== 'normal') {
+  // A page that is not painted (it is away from the view, or a reload replaced it
+  // while the menu was open) has only an empty canvas to offer.
+  if (appearance !== 'normal' || renderedScale.get(n) !== scale) {
     const page = pages[n - 1];
     const viewport = page.getViewport({ scale });
     const outputScale = outputScaleFor(viewport);

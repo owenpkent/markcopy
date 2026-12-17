@@ -20,6 +20,10 @@ let gate: Promise<void> | undefined;
 // Set to leave every read of a page's text unanswered, as pdf.js does once the worker
 // under it is gone.
 let textStalls = false;
+// Page sizes where they differ from 100, by page number.
+let pageSizes: Record<number, number> = {};
+// The canvases pdf.js was asked to paint.
+let painted: HTMLCanvasElement[] = [];
 
 vi.mock('pdfjs-dist', () => ({
   GlobalWorkerOptions: {},
@@ -30,7 +34,11 @@ vi.mock('pdfjs-dist', () => ({
       numPages: pageCount,
       getPage: (n: number) =>
         Promise.resolve({
-          getViewport: () => ({ width: 100, height: 100 }),
+          getViewport: () => ({ width: pageSizes[n] ?? 100, height: pageSizes[n] ?? 100 }),
+          render: ({ canvas }: { canvas: HTMLCanvasElement }) => {
+            painted.push(canvas);
+            return { promise: Promise.resolve(), cancel: () => undefined };
+          },
           getTextContent: () => {
             textCalls.push(n);
             if (textStalls) return new Promise(() => undefined);
@@ -49,6 +57,8 @@ beforeEach(async () => {
   pageCount = PAGES;
   gate = undefined;
   textStalls = false;
+  pageSizes = {};
+  painted = [];
   document.body.innerHTML = BODY;
   document.body.dataset.workerSrc = 'w.js';
   const mine = posted;
@@ -215,8 +225,9 @@ describe('a PDF that changed on disk', () => {
   const pages = () => document.querySelectorAll('.mc-page').length;
   const label = () => document.getElementById('mc-page-label')?.textContent;
 
-  // jsdom has no layout, so this is one: square pages of 100px times the zoom, stacked
-  // from the top and moved by a scroll offset that is kept within the pages there are.
+  // jsdom has no layout, so this is one: square pages of 100px (or what pageSizes says)
+  // times the zoom, stacked from the top and moved by a scroll offset that is kept
+  // within the pages there are.
   // A page no longer in the document has no size, as in a browser.
   let offset = { top: 0, left: 0 };
   const view = () => document.scrollingElement ?? document.documentElement;
@@ -249,7 +260,8 @@ describe('a PDF that changed on disk', () => {
     ) {
       const el = this as HTMLElement;
       const size = el.isConnected && el.classList.contains('mc-page') ? sizeOf(el) : 0;
-      const top = size ? (Number(el.dataset.page) - 1) * size - view().scrollTop : 0;
+      const above = size ? laidOut().slice(0, Number(el.dataset.page) - 1) : [];
+      const top = size ? above.reduce((sum, p) => sum + sizeOf(p), 0) - view().scrollTop : 0;
       const left = size ? -view().scrollLeft : 0;
       return {
         top,
@@ -303,6 +315,24 @@ describe('a PDF that changed on disk', () => {
     expect(label()).toBe(before);
   });
 
+  it('keeps fit width on the page at mid-view when the one at the top is wider', async () => {
+    pageSizes = { 1: 800, 2: 400 };
+    Object.defineProperty(view(), 'clientWidth', { configurable: true, value: 432 });
+    try {
+      await send({ comments: [] });
+      scrollTo(790); // the last of page 1 at the top, page 2 at mid-view
+      window.dispatchEvent(new Event('scroll'));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      document.getElementById('mc-fit-width')!.click();
+      expect([label(), sizeOf(laidOut()[1])]).toEqual(['2 / 5', 400]);
+      await send();
+      expect([label(), sizeOf(laidOut()[1])]).toEqual(['2 / 5', 400]);
+      expect(view().scrollTop).toBe(790);
+    } finally {
+      Reflect.deleteProperty(view(), 'clientWidth');
+    }
+  });
+
   it('is not thrown off by a wheel tick while the pages are rebuilt', async () => {
     await send({ comments: [] });
     scrollTo(250);
@@ -320,6 +350,12 @@ describe('a PDF that changed on disk', () => {
     scrollTo(150);
     fail();
     expect(document.querySelector('.mc-error')).not.toBeNull();
+    // The document behind the message is gone too, so nothing can be copied from it.
+    rightClick(document.querySelector('.mc-error')!);
+    menuItem('Copy as').click();
+    menuItem('All Text').click();
+    await settle();
+    expect(copied).toEqual([]);
     const last = savedPositions().pop();
     expect(last).toMatchObject({ page: 2, y: 0.5 });
     // Nothing is left to scroll: the message must not be reported as a place.
@@ -461,6 +497,33 @@ describe('a PDF that changed on disk', () => {
       expect(last.comments).toEqual([
         expect.objectContaining({ page: 2, xPct: 0.25, yPct: 0.4, text: 'here' }),
       ]);
+    });
+
+    it('copies the new page, not an empty canvas, when it is not painted yet', async () => {
+      const copiedCanvases: HTMLCanvasElement[] = [];
+      HTMLCanvasElement.prototype.getContext = vi.fn(() => ({})) as never;
+      HTMLCanvasElement.prototype.toBlob = function (this: HTMLCanvasElement, done) {
+        copiedCanvases.push(this);
+        done(new Blob(['x']));
+      };
+      vi.stubGlobal('ClipboardItem', class {});
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { write: () => Promise.resolve() },
+      });
+      try {
+        await send({ comments: [] });
+        rightClickAt(laidOut()[1], 25, 140);
+        const png = menuItem('Copy Page 2 as PNG');
+        await send();
+        png.click();
+        await settle();
+        expect(document.getElementById('mc-toast')!.textContent).toBe('Copied page as PNG');
+        expect(copiedCanvases).toHaveLength(1);
+        expect(painted).toContain(copiedCanvases[0]);
+      } finally {
+        Reflect.deleteProperty(navigator, 'clipboard');
+      }
     });
 
     it('does nothing harmful for a page that is gone', async () => {

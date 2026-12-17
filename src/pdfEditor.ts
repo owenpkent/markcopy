@@ -142,6 +142,9 @@ export class PdfEditorProvider implements vscode.CustomReadonlyEditorProvider {
     };
     const reloadSoon = (): void => {
       clearTimeout(reloadTimer);
+      // A change noted for a hidden tab waits for this one too: showing the tab now
+      // would read a file that is being written.
+      stale = false;
       reloadTimer = setTimeout(() => {
         stale = true;
         reloadIfStale();

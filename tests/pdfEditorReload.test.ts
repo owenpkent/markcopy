@@ -150,6 +150,24 @@ describe('a PDF changed on disk', () => {
     expect(posted).toHaveLength(2);
   });
 
+  it('waits for a newer write to end when the tab is shown during it', async () => {
+    const { posted, panel } = await open();
+    const reads = host.read.mock.calls.length;
+    panel.visible = false;
+    host.fire.change();
+    await quiet();
+    content = 'half';
+    host.fire.change();
+    await vi.advanceTimersByTimeAsync(5);
+    panel.visible = true;
+    host.fire.view();
+    await vi.advanceTimersByTimeAsync(290);
+    expect(host.read).toHaveBeenCalledTimes(reads);
+    content = 'whole';
+    await vi.advanceTimersByTimeAsync(10);
+    expect(posted.slice(1).map(sent)).toEqual(['whole']);
+  });
+
   it('is read again when it changed during the read', async () => {
     const { posted } = await open();
     let finish = (): void => undefined;
