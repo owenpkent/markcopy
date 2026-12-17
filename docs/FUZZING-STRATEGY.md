@@ -580,8 +580,9 @@ which branches an input reached. It is now a listed parser, reached by `cpio` (s
 `blend` and `pkg`, with `deb-zst-endless-weights.seed` and `deb-zst-long-sequences.seed`
 for the two stalls in the findings table. The committed seeds replayed once cover 372 of its
 488 lines (76.2%, minimum 70), and `pkg/decompress.ts` measures 81.7%. Smoke runs on Windows,
-one process, 60 s each, no findings: `pkg-deb` 248,364 runs, `cpio` 432,110 runs. The first
-nightly with it instrumented had not run when this was written.
+one process, 60 s each, no findings: `pkg-deb` 248,364 runs, `cpio` 432,110 runs. The
+nightly has run with it instrumented since 2026-12-07. Up to 2026-12-17 the `pkg`,
+`pkg-deb`, `cpio` and `blend` jobs had no findings.
 
 The export writers (`ooxml/xhtml.ts`, `docx/build.ts`, `docx/package.ts`,
 `pptx/write/*`, `ooxml/write.ts`, `ooxml/tableLimits.ts`) had no target: they read the
