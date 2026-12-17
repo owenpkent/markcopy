@@ -824,11 +824,11 @@ default-src 'none';
 img-src ${cspSource} data: blob:;
 style-src ${cspSource} 'unsafe-inline';
 font-src  ${cspSource} data:;
-connect-src ${cspSource};
+connect-src ${cspSource} blob:;
 script-src 'nonce-${nonce}' 'strict-dynamic';
 ```
 
-Only the nonce-tagged bundle can execute, and it loads as `<script type="module">`. `'strict-dynamic'` is what makes the code-split build work under CSP: the nonce'd entry module can `import()` its sibling `media/chunk-*.js` chunks (Mermaid, KaTeX, html-to-image, Turndown) even though those chunks carry no nonce of their own, because `'strict-dynamic'` propagates trust from the entry module to the scripts it loads. `blob:` and `data:` image sources are allowed so Mermaid SVGs and html-to-image output render. All local assets are referenced through `webview.asWebviewUri`. `connect-src ${cspSource}` was added for math: rasterizing an equation to PNG (`copyPng`, see [PNG copy](#png-copy)) needs `html-to-image` to `fetch` and inline KaTeX's web fonts, which requires a `connect-src` grant; Mermaid never needed one because it renders with system fonts. The directive is scoped to the webview's own origin, so it cannot reach any external host.
+Only the nonce-tagged bundle can execute, and it loads as `<script type="module">`. `'strict-dynamic'` is what makes the code-split build work under CSP: the nonce'd entry module can `import()` its sibling `media/chunk-*.js` chunks (Mermaid, KaTeX, html-to-image, Turndown) even though those chunks carry no nonce of their own, because `'strict-dynamic'` propagates trust from the entry module to the scripts it loads. `blob:` and `data:` image sources are allowed so Mermaid SVGs and html-to-image output render. All local assets are referenced through `webview.asWebviewUri`. `connect-src ${cspSource}` was added for math: rasterizing an equation to PNG (`copyPng`, see [PNG copy](#png-copy)) needs `html-to-image` to `fetch` and inline KaTeX's web fonts, which requires a `connect-src` grant; Mermaid never needed one because it renders with system fonts. The directive is scoped to the webview's own origin, so it cannot reach any external host. The `blob:` beside it covers only the page's own object URLs, which the pictures of a Word or PowerPoint preview are.
 
 See [SECURITY.md](../.github/SECURITY.md) for the threat model.
 
