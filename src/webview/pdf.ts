@@ -150,6 +150,10 @@ window.addEventListener('message', (e: MessageEvent) => {
     load(base64ToBytes(msg.data as string)).catch(showFatal);
   } else if (msg?.type === 'loadError' && typeof msg.message === 'string') {
     showFatal(msg.message);
+    // The file changed again and could not be read. A load of the version before it
+    // stops, or its pages would appear under the message.
+    loadGeneration++;
+    loadingDoc = false;
   } else if (msg?.type === 'setTheme' && typeof msg.value === 'string') {
     // markcopy.theme changed elsewhere (another surface or settings.json). Re-tint
     // to match, without persisting again.
@@ -206,11 +210,9 @@ function showFatal(err: unknown): void {
   if (String(err).includes('Rendering cancelled')) {
     return; // expected when zooming/scrolling supersedes a render
   }
-  // The message replaces the pages, so there is no place to report from here on. The
-  // host keeps the last one, and the next load resumes there.
-  if (wrappers[0]?.isConnected) {
-    flushPosition();
-  }
+  // The message replaces the pages, so there is no place to report from here on: the
+  // next load returns to this one.
+  keepPlace();
   positionTracked = false;
   root.innerHTML = `<pre class="mc-error">PDF preview error: ${escapeHtml(String(err))}</pre>`;
 }
@@ -263,15 +265,9 @@ async function loadDocument(data: Uint8Array, overtaken: () => boolean): Promise
   // reload, and `resetViewer` is about to throw the page list away, so it has to
   // be read first.
   // Pages an error message replaced have no place to read.
-  const onScreen = wrappers[0]?.isConnected === true;
-  const wasAt = onScreen ? pageAtViewportCenter() : 0;
-  // The PDF preview, reloading a file that changed on disk, returns to the exact
-  // spot. The host is told it too, for when this load fails and a later one works.
-  const here = onScreen && positionTracked ? currentPosition() : null;
-  const hereLeft = scroller().scrollLeft;
-  if (here) {
-    flushPosition();
-  }
+  const wasAt = wrappers[0]?.isConnected ? pageAtViewportCenter() : 0;
+  // The PDF preview, reloading a file that changed on disk, returns to the exact spot.
+  keepPlace();
   resetViewer();
   jumpedWhileLoading = false;
   pageChosenWhileLoading = false;
@@ -359,18 +355,20 @@ async function loadDocument(data: Uint8Array, overtaken: () => boolean): Promise
   pendingResume = null;
   const jumped = jumpedWhileLoading;
   jumpedWhileLoading = false;
+  const back = returnTo;
+  returnTo = null;
   // On a reload the view was emptied under the reader, so a wheel tick meanwhile
   // moved nothing and is no choice of place: only going to a page is.
-  if (here ? pageChosenWhileLoading : jumped) {
+  if (back ? pageChosenWhileLoading : jumped) {
     // The reader followed a link while the pages were still being laid out; that
     // is where they asked to be.
-  } else if (here) {
-    if (here.page > doc.numPages) {
+  } else if (back) {
+    if (back.position.page > doc.numPages) {
       goToPage(doc.numPages);
     } else {
       // At the zoom of now, which the reader may have changed meanwhile.
-      resumeAt({ ...here, zoom: scale, fitWidth });
-      scroller().scrollLeft = hereLeft;
+      resumeAt({ ...back.position, zoom: scale, fitWidth });
+      scroller().scrollLeft = back.left;
     }
   } else if (resume) {
     resumeAt(resume);
@@ -384,7 +382,12 @@ async function loadDocument(data: Uint8Array, overtaken: () => boolean): Promise
   // Report only from here: the viewer sits at page 1 while it is laid out and
   // that must not overwrite the position that was just read back.
   positionTracked = reportPosition;
-  toast(`Loaded ${doc.numPages} page${doc.numPages === 1 ? '' : 's'}`);
+  if (copyInterrupted) {
+    toast(COPY_INTERRUPTED, 3500);
+    copyInterrupted = false;
+  } else {
+    toast(`Loaded ${doc.numPages} page${doc.numPages === 1 ? '' : 's'}`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -406,6 +409,24 @@ const POSITION_DEBOUNCE_MS = 600;
 const POSITION_CHECKPOINT_MS = 2000;
 let positionMoving = false;
 let lastCheckpoint = 0;
+
+// Where a reload returns to. It is kept until a document is laid out in full, so a
+// load that failed, or that a newer one overtook, does not lose the reader's place.
+let returnTo: { position: PdfPosition; left: number } | null = null;
+
+// Called while the pages are still there, before something replaces them. Pages that
+// are only being laid out show no place of the reader's, unless they went to one.
+function keepPlace(): void {
+  const chosen = positionTracked || (loadingDoc && pageChosenWhileLoading);
+  if (!reportPosition || !chosen || !wrappers[0]?.isConnected) {
+    return;
+  }
+  const position = currentPosition();
+  if (position) {
+    returnTo = { position, left: scroller().scrollLeft };
+    flushPosition(); // the host is told too, for when the tab closes before a load works
+  }
+}
 
 function resumeAt(p: PdfPosition): void {
   // A page past the end means the file is a different one now: ignore, do not clamp.
@@ -516,6 +537,7 @@ function resetViewer(): void {
     currentWorkerUrl = null;
   }
   doc = null;
+  documentReplaced();
   pages.length = 0;
   baseSize.length = 0;
   wrappers.length = 0;
@@ -1503,11 +1525,11 @@ document.addEventListener('contextmenu', (e) => {
     variants.push({
       kind: 'item',
       label: `Page ${n} Text`,
-      run: async () => copyText(await textOfPage(n)),
+      run: () => copyWhileOpen(() => textOfPage(n)),
     });
   }
 
-  variants.push({ kind: 'item', label: 'All Text', run: async () => copyText(await allText()) });
+  variants.push({ kind: 'item', label: 'All Text', run: () => copyWhileOpen(allText) });
   entries.push({ kind: 'submenu', label: 'Copy as', entries: variants });
 
   if (pageEl) {
@@ -2077,14 +2099,42 @@ async function textOfPage(n: number): Promise<string> {
   const source = doc;
   // Past the end: the menu was opened before a reload that left fewer pages.
   if (!source || n > source.numPages) return '';
+  const page = pages[n - 1] ?? (await source.getPage(n));
+  const text = flattenText(await page.getTextContent());
+  if (doc === source) pageText.set(n, text);
+  return text;
+}
+
+// Settles when the document on screen is replaced. A reload terminates the worker, and
+// pdf.js then never answers a read that was under way, so waiting on it alone would
+// hang without a word.
+let settleReplaced = (): void => undefined;
+let replaced = new Promise<void>((resolve) => (settleReplaced = resolve));
+function documentReplaced(): void {
+  settleReplaced();
+  replaced = new Promise<void>((resolve) => (settleReplaced = resolve));
+}
+
+const COPY_INTERRUPTED = 'The document changed while its text was being copied. Copy it again.';
+// The message is shown once the new pages are up; "Loaded" would cover it otherwise.
+let copyInterrupted = false;
+
+// Copy what `read` returns, unless the document is replaced meanwhile: the text would
+// be cut short, or part old and part new.
+async function copyWhileOpen(read: () => Promise<string>): Promise<void> {
+  const source = doc;
+  let text = '';
   try {
-    const page = pages[n - 1] ?? (await source.getPage(n));
-    const text = flattenText(await page.getTextContent());
-    if (doc === source) pageText.set(n, text);
-    return text;
+    text = await Promise.race([read(), replaced.then(() => '')]);
   } catch (err) {
-    if (doc === source) throw err;
-    return ''; // a reload replaced the document under the read
+    if (doc === source) {
+      throw err;
+    }
+  }
+  if (doc === source) {
+    copyText(text);
+  } else {
+    copyInterrupted = true;
   }
 }
 

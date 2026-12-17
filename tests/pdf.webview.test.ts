@@ -17,6 +17,9 @@ const PAGES = 5;
 let pageCount = PAGES;
 // Set to hold the next document open until the test lets it through.
 let gate: Promise<void> | undefined;
+// Set to leave every read of a page's text unanswered, as pdf.js does once the worker
+// under it is gone.
+let textStalls = false;
 
 vi.mock('pdfjs-dist', () => ({
   GlobalWorkerOptions: {},
@@ -30,6 +33,7 @@ vi.mock('pdfjs-dist', () => ({
           getViewport: () => ({ width: 100, height: 100 }),
           getTextContent: () => {
             textCalls.push(n);
+            if (textStalls) return new Promise(() => undefined);
             return Promise.resolve({ items: [{ str: `text of page ${n}`, hasEOL: false }] });
           },
         }),
@@ -44,6 +48,7 @@ beforeEach(async () => {
   textCalls = [];
   pageCount = PAGES;
   gate = undefined;
+  textStalls = false;
   document.body.innerHTML = BODY;
   document.body.dataset.workerSrc = 'w.js';
   const mine = posted;
@@ -313,6 +318,92 @@ describe('a PDF that changed on disk', () => {
     const { page, y, zoom, fitWidth } = last as Record<string, unknown>;
     await send({ resume: { page, y, zoom, fitWidth } });
     expect(view().scrollTop).toBe(150);
+  });
+
+  // Holds the next document open and returns what lets it through.
+  function hold(): () => Promise<void> {
+    let open = (): void => undefined;
+    gate = new Promise((resolve) => (open = resolve));
+    return async () => {
+      open();
+      await settle();
+    };
+  }
+  // What the host resends as the place to resume: the last one it was told.
+  const resume = () => {
+    const { page, y, zoom, fitWidth } = savedPositions().pop() as Record<string, unknown>;
+    return { page, y, zoom, fitWidth };
+  };
+
+  it('is not thrown off by a wheel tick while it recovers from a failed read', async () => {
+    await send({ comments: [] });
+    scrollTo(150, 20);
+    fail();
+    const open = hold();
+    await send({ resume: resume() });
+    window.dispatchEvent(new Event('wheel'));
+    await open();
+    expect(view().scrollTop).toBe(150);
+    expect(view().scrollLeft).toBe(20);
+  });
+
+  it('is not thrown off by a wheel tick when a second reload overtakes the first', async () => {
+    await send({ comments: [] });
+    scrollTo(150);
+    const open = hold();
+    await send();
+    await send({ resume: resume() });
+    window.dispatchEvent(new Event('wheel'));
+    await open();
+    expect(view().scrollTop).toBe(150);
+  });
+
+  it('keeps a zoom chosen while it recovers from a failed read', async () => {
+    await send({ comments: [] });
+    scrollTo(150);
+    fail();
+    const open = hold();
+    await send({ resume: resume() });
+    document.querySelector<HTMLElement>('#mc-toolbar [data-act="in"]')!.click();
+    await open();
+    const size = sizeOf(laidOut()[0]);
+    expect(size).toBeGreaterThan(100);
+    expect(view().scrollTop).toBeCloseTo(1.5 * size);
+  });
+
+  it('shows only the message when a read fails while a reload is still opening', async () => {
+    await send({ comments: [] });
+    scrollTo(150);
+    const open = hold();
+    await send();
+    fail();
+    await open();
+    expect(document.querySelector('.mc-error')).not.toBeNull();
+    expect(pages()).toBe(0);
+    await send({ resume: resume() });
+    expect(document.querySelector('.mc-error')).toBeNull();
+    expect(view().scrollTop).toBe(150);
+  });
+
+  it.each(['All Text', 'Page 1 Text'])('says so when a reload cuts %s short', async (item) => {
+    await send({ comments: [] });
+    rightClick(laidOut()[0]);
+    menuItem('Copy as').click();
+    textStalls = true;
+    menuItem(item).click();
+    await settle();
+    textStalls = false;
+    await send();
+    expect(copied).toEqual([]);
+    expect(document.getElementById('mc-toast')!.textContent).toContain('Copy it again');
+    // Said once, and the next copy works.
+    rightClick(laidOut()[0]);
+    menuItem('Copy as').click();
+    menuItem(item).click();
+    await settle();
+    expect(copied).toHaveLength(1);
+    await send();
+    expect(document.getElementById('mc-toast')!.textContent).toBe('Loaded 5 pages');
   });
 
   it('starts at the top after a failed read of a document left there', async () => {
