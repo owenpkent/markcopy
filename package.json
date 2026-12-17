@@ -1283,12 +1283,6 @@
     "yaml": "^2.9.1"
   },
   "overrides": {
-    "@vscode/test-cli": {
-      "mocha": {
-        "diff": "^8.0.4",
-        "serialize-javascript": "^7.1.4"
-      }
-    },
     "mermaid": {
       "katex": "$katex"
     },
