@@ -41,7 +41,7 @@ This is the export to reach for when the document has to be **read aloud** (Read
 
 Mermaid diagrams and equations have no Word equivalent, so they are rasterized. Their **alt text is the source they came from**: a flowchart reads aloud as its Mermaid source and an equation as its LaTeX, which is a good deal better than silence. Code blocks keep their syntax colors and become one paragraph per line, so a reader can step through them a line at a time.
 
-**Alt text is the one thing MarkCopy cannot supply for you.** `![](chart.png)` with an empty alt is the norm in Markdown, and it is exactly what makes a document stop being audible. So the export counts them and tells you: _"exported report.docx, but 3 images without alt text (a screen reader will skip past them)."_ Fix them in the Markdown and export again.
+**Alt text is the one thing MarkCopy cannot supply for you.** `![](chart.png)` with an empty alt is the norm in Markdown, and it is exactly what makes a document stop being audible. So the export counts them and the dialog that follows it tells you: _"Exported report.docx, but 3 images without alt text (a screen reader will skip past them)."_ With [**After Export**](#after-the-file-is-saved) set to anything but **Ask Each Time** there is no dialog, and a warning notification says the same thing. Fix them in the Markdown and export again.
 
 Everything is written in memory and needs nothing installed: no Word, no Pandoc, no browser. The same export works from the CSV, TSV, Excel, and PowerPoint previews, where a sheet becomes a Word table with its header row marked and a deck becomes one section per slide.
 

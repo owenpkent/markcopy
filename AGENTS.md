@@ -51,6 +51,10 @@ boundary.
   a parser folder that the manifest does not list.
 - A test for a hang in synchronous code runs it in a child process with a timeout (see
   `tests/pkg/zstdStall.test.ts`); Vitest's own timeout cannot fire.
+- A webview test file that imports its page script in each test undoes what that copy added
+  when the test ends (see `tests/pdf.webview.test.ts`): a copy left running answers the next
+  test's messages and writes to its page. Timers are coarser on Windows (about 15 ms) than
+  on the Linux runner, so a test that depends on when one fires can pass locally and fail in CI.
 - For documentation-only changes, check formatting and local links; a manual
   extension-host run is unnecessary unless the change needs behavior verification.
 - Use [TESTING](docs/TESTING.md) for manual coverage of canvas, media playback,

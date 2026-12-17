@@ -22,6 +22,14 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - **Some Mermaid diagrams no longer hang the preview.** State, flowchart, ER and class diagrams could hang when a container was nested inside itself, or when a class shared its namespace's name. Mermaid is updated to 12.4.1, which fixes this.
 - **An open PDF follows the file.** A PDF preview read its file once and went on showing that version when the file was written again, for example by exporting to the same name. It now loads the new version and keeps your page, your place on it, the zoom and your comments. A tab in the background reloads when you return to it.
 
+### Maintenance
+
+- Dependency advisories: Vite 8.4.4 fixes a critical advisory about its development server when that is reachable from a network; MarkCopy has Vite only as part of Vitest ([GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7), #375), and the lockfile has the patched semver releases ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6), #378). Neither package is in the extension. `npm audit` reports no vulnerabilities.
+- Dependency bumps: dompurify 3.5.1 and fflate 0.8.4 (#371), and the development dependency group: @vscode/test-cli 0.0.16, eslint 10.17.0, globals 17.15.0, jsdom 31.3.0, mermaid 12.4.1, ovsx 1.5.0, prettier 3.10.3 and typescript-eslint 8.76.0 (#377). The overrides for `diff` and `serialize-javascript` under `@vscode/test-cli` are gone: 0.0.16 uses Mocha 12, which does not need them. CI: `actions/setup-node` 7.2.0 (#369) and the CodeQL action 4.39.6 (#376).
+- Fuzzing: a nightly `pkg-age` failure was a false alarm in the key-material check, now fixed, with the case kept as a generated seed. The check reads a file again with its marker bytes changed to another value; that value was fixed, so two age stanza types that differed only in a marker byte and that value became one row. It is now a value from `0xc0` to `0xff` that the file does not hold, or the rarest of them when the file holds all 64, where the same false alarm is still possible ([#372](https://github.com/owenpkent/markcopy/issues/372), #379).
+- Test stability: the PDF preview tests each remove the listeners and timers of the page script they loaded. A timer left by one test changed the page number the next was checking, which failed CI on `main` (Linux) and did not fail on Windows, where timers are coarser (#380).
+- Docs: the vendored Zstandard decoder, what the package and Blender previews decompress and their limits, and the fuzz target counts are described as they are now (#363).
+
 ## [1.10.2] - 2026-12-08
 
 ### Fixed

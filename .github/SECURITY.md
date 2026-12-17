@@ -12,7 +12,8 @@ tab (Code scanning). Generated bundles and vendored assets are excluded in
 `.github/codeql/codeql-config.yml`.
 
 `npm audit` is clean as of the move to `@vscode/vsce` 4 and `ovsx` 1.3 on Node 22,
-and again after `ovsx` 1.4 and jsdom 31 (2026-11-12).
+and again after `ovsx` 1.4 and jsdom 31 (2026-11-12), and after Vite 8.4.4, the patched
+semver releases, `ovsx` 1.5 and jsdom 31.3 (2026-12-17).
 That removed the only advisory with no fixed release, `braces`
 (GHSA-vfj7-8cjw-p6xm), which vsce 3 reached through `secretlint`, `globby`,
 `fast-glob` and `micromatch` and which `ovsx` 1.2 pulled in again through its
