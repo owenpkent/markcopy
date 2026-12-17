@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import * as vscode from 'vscode';
 import { revealInOs, openInDefaultApp } from './revealInOs';
 import { applyMarkcopySetting } from './settingsScope';
@@ -66,6 +67,10 @@ export class PdfEditorProvider implements vscode.CustomReadonlyEditorProvider {
     // it must not go to the new one: without the comments, the new page's first save
     // would replace the saved ones.
     let pageRun = 0;
+    // The digest of the bytes the page was sent last, while it still shows them. An
+    // event does not mean new content: on Windows a read alone can raise one, by
+    // updating the file's access time, and that includes the read done here.
+    let shown: string | undefined;
     // The file changed and the page does not show it yet.
     let stale = false;
     let reloadTimer: ReturnType<typeof setTimeout> | undefined;
@@ -77,6 +82,10 @@ export class PdfEditorProvider implements vscode.CustomReadonlyEditorProvider {
       const run = pageRun;
       try {
         const bytes = await readDocument(document.uri, MAX_PDF_BYTES);
+        const digest = createHash('sha256').update(bytes).digest('hex');
+        if (digest === shown && run === pageRun) {
+          return; // rebuilding the same pages would only drop the reader's selection
+        }
         const comments = commentsSent ? {} : { comments: await readComments(commentsUri) };
         if (disposed || run !== pageRun) {
           return;
@@ -96,10 +105,12 @@ export class PdfEditorProvider implements vscode.CustomReadonlyEditorProvider {
           resume: findPosition(this.context.globalState, positionKey) ?? null,
         });
         commentsSent = true;
+        shown = digest;
       } catch (err) {
         // A file that went away under an open page keeps showing what was read: it
         // is usually about to be written again, and that brings another event.
         if (!disposed && run === pageRun && !(commentsSent && missing(err))) {
+          shown = undefined; // the message replaces the pages
           void webview.postMessage({ type: 'loadError', message: String(err) });
         }
       }
@@ -166,6 +177,7 @@ export class PdfEditorProvider implements vscode.CustomReadonlyEditorProvider {
         // running notices and starts again.
         pageRun++;
         commentsSent = false;
+        shown = undefined;
         await load();
       } else if (msg.type === 'savePosition') {
         // Validated by parsePdfMessage; the store checks it again. The webview

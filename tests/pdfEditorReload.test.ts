@@ -124,6 +124,7 @@ describe('a PDF changed on disk', () => {
 
   it('is read once for a burst of events', async () => {
     const { posted } = await open();
+    content = 'two';
     for (let i = 0; i < 20; i++) {
       host.fire.change();
       await vi.advanceTimersByTimeAsync(50);
@@ -175,6 +176,31 @@ describe('a PDF changed on disk', () => {
     host.fire.change();
     await quiet();
     expect(posted[1].type).toBe('loadError');
+  });
+
+  it('leaves the page alone when the bytes are the same', async () => {
+    const { posted } = await open();
+    host.fire.change();
+    await quiet();
+    expect(host.read).toHaveBeenCalledTimes(3); // the file, its comments, the file again
+    expect(posted).toHaveLength(1);
+    // Nor does that stop it from following the next real change, or a change back.
+    for (content of ['two', 'one']) {
+      host.fire.change();
+      await quiet();
+    }
+    expect(posted.slice(1).map(sent)).toEqual(['two', 'one']);
+  });
+
+  it('sends the same bytes again when an error message took their place', async () => {
+    const { posted } = await open();
+    host.read.mockRejectedValueOnce(new Error('locked'));
+    host.fire.change();
+    await quiet();
+    host.fire.change();
+    await quiet();
+    expect(posted.map((msg) => msg.type)).toEqual(['load', 'loadError', 'load']);
+    expect(sent(posted[2])).toBe('one');
   });
 
   it('gives a page that starts over its comments again', async () => {

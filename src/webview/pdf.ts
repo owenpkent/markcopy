@@ -367,7 +367,7 @@ async function loadDocument(data: Uint8Array, overtaken: () => boolean): Promise
       goToPage(doc.numPages);
     } else {
       // At the zoom of now, which the reader may have changed meanwhile.
-      resumeAt({ ...back.position, zoom: scale, fitWidth });
+      resumeAt({ ...back.position, zoom: scale, fitWidth }, Math.min(back.label, doc.numPages));
       scroller().scrollLeft = back.left;
     }
   } else if (resume) {
@@ -412,7 +412,8 @@ let lastCheckpoint = 0;
 
 // Where a reload returns to. It is kept until a document is laid out in full, so a
 // load that failed, or that a newer one overtook, does not lose the reader's place.
-let returnTo: { position: PdfPosition; left: number } | null = null;
+// `label` is the page the toolbar names, which is the one at mid-view.
+let returnTo: { position: PdfPosition; left: number; label: number } | null = null;
 
 // Called while the pages are still there, before something replaces them. Pages that
 // are only being laid out show no place of the reader's, unless they went to one.
@@ -423,17 +424,17 @@ function keepPlace(): void {
   }
   const position = currentPosition();
   if (position) {
-    returnTo = { position, left: scroller().scrollLeft };
+    returnTo = { position, left: scroller().scrollLeft, label: currentPage };
     flushPosition(); // the host is told too, for when the tab closes before a load works
   }
 }
 
-function resumeAt(p: PdfPosition): void {
+function resumeAt(p: PdfPosition, label = p.page): void {
   // A page past the end means the file is a different one now: ignore, do not clamp.
   if (!doc || p.page > doc.numPages) {
     return;
   }
-  currentPage = p.page;
+  currentPage = label; // fit width measures this page
   if (p.fitWidth) {
     applyFitWidth();
   } else {

@@ -291,6 +291,18 @@ describe('a PDF that changed on disk', () => {
     expect(view().scrollLeft).toBe(60);
   });
 
+  it('names the same page in the toolbar, the one at mid-view', async () => {
+    await send({ comments: [] });
+    const half = window.innerHeight / 2;
+    scrollTo(420 - half); // page 5 is at mid-view and an earlier one at the top
+    window.dispatchEvent(new Event('scroll'));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const before = label();
+    expect(before).toBe('5 / 5');
+    await send();
+    expect(label()).toBe(before);
+  });
+
   it('is not thrown off by a wheel tick while the pages are rebuilt', async () => {
     await send({ comments: [] });
     scrollTo(250);
