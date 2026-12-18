@@ -6,6 +6,7 @@
 //
 // The DOM mirrors the ids written by src/gifEditor.ts's html().
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isolatePageScripts } from './webview/pageScripts';
 
 const BODY = `
   <div id="mc-stage" hidden>
@@ -37,6 +38,8 @@ function gifBase64(): string {
 
 const posted = vi.fn();
 
+isolatePageScripts();
+
 beforeEach(() => {
   vi.resetModules();
   document.body.className = 'mc-gif';
@@ -52,26 +55,8 @@ beforeEach(() => {
   URL.revokeObjectURL = vi.fn();
 });
 
-// Each test re-imports the module, which subscribes to window and document;
-// drop those so an earlier test's instance does not answer a later test's events.
-const listeners: Array<[EventTarget, string, EventListenerOrEventListenerObject]> = [];
-for (const target of [window, document]) {
-  const add = target.addEventListener.bind(target) as EventTarget['addEventListener'];
-  target.addEventListener = ((
-    type: string,
-    fn: EventListenerOrEventListenerObject,
-    opts?: never,
-  ) => {
-    listeners.push([target, type, fn]);
-    add(type, fn, opts);
-  }) as EventTarget['addEventListener'];
-}
-
 afterEach(() => {
   vi.unstubAllGlobals();
-  for (const [target, type, fn] of listeners.splice(0)) {
-    target.removeEventListener(type, fn);
-  }
 });
 
 function fromHost(data: unknown): void {

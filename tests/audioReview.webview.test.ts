@@ -4,21 +4,11 @@
 // document and window listeners on every import, so they are removed between tests.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AudioReviewStateMessage, ReviewNote } from '../src/review/protocol';
+import { isolatePageScripts } from './webview/pageScripts';
 
 const posted = vi.fn();
 
-const listeners: Array<[EventTarget, string, EventListenerOrEventListenerObject]> = [];
-for (const target of [window, document]) {
-  const add = target.addEventListener.bind(target) as EventTarget['addEventListener'];
-  target.addEventListener = ((
-    type: string,
-    fn: EventListenerOrEventListenerObject,
-    opts?: never,
-  ) => {
-    listeners.push([target, type, fn]);
-    add(type, fn, opts);
-  }) as EventTarget['addEventListener'];
-}
+isolatePageScripts();
 
 beforeEach(() => {
   vi.resetModules();
@@ -51,9 +41,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  for (const [target, type, fn] of listeners.splice(0)) {
-    target.removeEventListener(type, fn);
-  }
 });
 
 function fromHost(data: unknown): void {

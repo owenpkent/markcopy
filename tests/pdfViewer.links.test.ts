@@ -3,6 +3,7 @@
 // by a stubbed getBoundingClientRect, and the IntersectionObserver is driven by
 // hand so a chosen page rasterises and gets its link layer).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isolatePageScripts } from './webview/pageScripts';
 
 const BODY = `
   <div id="pdf-root"></div>
@@ -59,22 +60,6 @@ vi.mock('pdfjs-dist', () => ({
   }),
 }));
 
-// Every import of the viewer listens on the shared window and document; without
-// removing them, a message or click would also reach each earlier test's copy
-// and they would all rebuild the same page.
-const listeners: Array<[EventTarget, string, EventListenerOrEventListenerObject]> = [];
-for (const target of [window, document]) {
-  const add = target.addEventListener.bind(target) as EventTarget['addEventListener'];
-  target.addEventListener = ((
-    type: string,
-    fn: EventListenerOrEventListenerObject,
-    o?: unknown,
-  ) => {
-    listeners.push([target, type, fn]);
-    add(type, fn, o as AddEventListenerOptions);
-  }) as EventTarget['addEventListener'];
-}
-
 let posted: Array<Record<string, unknown>> = [];
 let scrollTop = 0;
 let frames: Array<(ts: number) => void> = [];
@@ -84,6 +69,8 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 async function settle(): Promise<void> {
   for (let i = 0; i < 12; i++) await tick();
 }
+
+isolatePageScripts();
 
 beforeEach(async () => {
   vi.resetModules();
@@ -166,9 +153,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  for (const [target, type, fn] of listeners.splice(0)) {
-    target.removeEventListener(type, fn);
-  }
   vi.useRealTimers();
   vi.unstubAllGlobals();
   document.querySelectorAll('.mc-note').forEach((n) => n.remove());

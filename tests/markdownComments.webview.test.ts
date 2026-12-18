@@ -3,6 +3,7 @@
 // panel, the highlights and the rows for a comment the host sent back.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMarkdownIt } from '../src/render';
+import { isolatePageScripts } from './webview/pageScripts';
 
 const diagram = vi.hoisted(() => ({
   release: undefined as undefined | (() => void),
@@ -55,6 +56,8 @@ type Listener = [EventTarget, string, EventListenerOrEventListenerObject, unknow
 let listeners: Listener[] = [];
 const realWindowAdd = window.addEventListener.bind(window);
 const realDocumentAdd = document.addEventListener.bind(document);
+
+isolatePageScripts();
 
 afterEach(() => {
   for (const [target, type, fn, opts] of listeners) {

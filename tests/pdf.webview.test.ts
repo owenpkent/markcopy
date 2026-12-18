@@ -3,6 +3,7 @@
 // IntersectionObserver is stubbed to never fire, so no page is ever rasterised:
 // that is exactly the state "All Text" has to cope with.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isolatePageScripts } from './webview/pageScripts';
 
 const BODY = `
   <div id="pdf-root"></div>
@@ -49,59 +50,10 @@ vi.mock('pdfjs-dist', () => ({
   }),
 }));
 
-// Each test imports the webview afresh, and a copy left running from an earlier test
-// answers the same messages and writes to the same toolbar: its 120 ms zoom timer once
-// changed the page number under the next test. So what a copy adds is recorded and undone.
-let undo: Array<() => void> = [];
-function recordWhatTheWebviewAdds(): void {
-  for (const target of [window, document]) {
-    const add = target.addEventListener.bind(target);
-    vi.spyOn(target, 'addEventListener').mockImplementation(
-      (type: string, listener: unknown, options?: unknown) => {
-        add(type, listener as EventListener, options as AddEventListenerOptions);
-        undo.push(() =>
-          target.removeEventListener(
-            type,
-            listener as EventListener,
-            options as EventListenerOptions,
-          ),
-        );
-      },
-    );
-  }
-  let live = true;
-  const pending = new Map<unknown, () => void>();
-  const { setTimeout: later, clearTimeout: cancel, requestAnimationFrame: nextFrame } = window;
-  vi.stubGlobal('setTimeout', (callback: () => void, ms?: number) => {
-    const run = (): void => {
-      pending.delete(id);
-      callback();
-    };
-    const id = later(run, ms);
-    pending.set(id, run);
-    return id;
-  });
-  vi.stubGlobal('clearTimeout', (id: number) => {
-    pending.delete(id);
-    cancel(id);
-  });
-  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
-    nextFrame((time) => live && callback(time)),
-  );
-  // Timers are run early, not dropped: jsdom's animation frames are on one of them, and
-  // none would come again.
-  undo.push(() => {
-    live = false;
-    for (const [id, run] of pending) {
-      cancel(id as number);
-      run();
-    }
-  });
-}
+isolatePageScripts();
 
 beforeEach(async () => {
   vi.resetModules();
-  recordWhatTheWebviewAdds();
   posted = [];
   copied = [];
   textCalls = [];
@@ -150,9 +102,6 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-  undo.forEach((step) => step());
-  undo = [];
-  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.querySelectorAll('.mc-note').forEach((n) => n.remove());
 });
@@ -386,6 +335,33 @@ describe('a PDF that changed on disk', () => {
     } finally {
       Reflect.deleteProperty(view(), 'clientWidth');
     }
+  });
+
+  // Two tests, in this order. The first ends with a resize debounce pending. Running it
+  // out when the test ends changes the zoom, which starts a second debounce, the one
+  // that writes the page number: that one must not be left for the next test either.
+  describe('a timer that the cleanup after a test starts', () => {
+    // The pane keeps its new width until the second test starts: the cleanup runs after
+    // this test's own, and it is then that the pending fit reads the width.
+    const pane = (width: number): void =>
+      void Object.defineProperty(view(), 'clientWidth', { configurable: true, value: width });
+
+    it('is pending when the first test ends', async () => {
+      pane(132);
+      await send({ comments: [] });
+      document.getElementById('mc-fit-width')!.click();
+      pane(232);
+      window.dispatchEvent(new Event('resize'));
+      expect(sizeOf(laidOut()[0])).toBe(100); // the fit to the new width has not run yet
+    });
+    it('does not change the page number of the second', async () => {
+      Reflect.deleteProperty(view(), 'clientWidth');
+      pageCount = 7;
+      await send({ comments: [], resume: { page: 4, y: 0, zoom: 1, fitWidth: false } });
+      expect(label()).toBe('4 / 7');
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      expect(label()).toBe('4 / 7');
+    });
   });
 
   it('is not thrown off by a wheel tick while the pages are rebuilt', async () => {
