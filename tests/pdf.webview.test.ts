@@ -337,6 +337,33 @@ describe('a PDF that changed on disk', () => {
     }
   });
 
+  // Two tests, in this order. The first ends with a resize debounce pending. Running it
+  // out when the test ends changes the zoom, which starts a second debounce, the one
+  // that writes the page number: that one must not be left for the next test either.
+  describe('a timer that the cleanup after a test starts', () => {
+    // The pane keeps its new width until the second test starts: the cleanup runs after
+    // this test's own, and it is then that the pending fit reads the width.
+    const pane = (width: number): void =>
+      void Object.defineProperty(view(), 'clientWidth', { configurable: true, value: width });
+
+    it('is pending when the first test ends', async () => {
+      pane(132);
+      await send({ comments: [] });
+      document.getElementById('mc-fit-width')!.click();
+      pane(232);
+      window.dispatchEvent(new Event('resize'));
+      expect(sizeOf(laidOut()[0])).toBe(100); // the fit to the new width has not run yet
+    });
+    it('does not change the page number of the second', async () => {
+      Reflect.deleteProperty(view(), 'clientWidth');
+      pageCount = 7;
+      await send({ comments: [], resume: { page: 4, y: 0, zoom: 1, fitWidth: false } });
+      expect(label()).toBe('4 / 7');
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      expect(label()).toBe('4 / 7');
+    });
+  });
+
   it('is not thrown off by a wheel tick while the pages are rebuilt', async () => {
     await send({ comments: [] });
     scrollTo(250);
