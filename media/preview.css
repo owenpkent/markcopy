@@ -2103,7 +2103,21 @@ body.mc-video .mc-seek-frame[hidden] {
    picture by the fixed share, in src/webview/imageReview.ts, and keeps it.) */
 :is(body.mc-video, body.mc-audio) .mc-rv--narrow .mc-rv-panel {
   height: auto;
-  max-height: 40%;
+  max-height: max(40%, 200px);
+}
+/* A pane too short for all of it. The stage keeps its least height and the
+   transport and timeline theirs, so the column over the panel never shrinks under
+   them (it used to, and the panel covered the scrubber); the panel keeps room for
+   a card, and the review scrolls as one page. Beside the panel there is nothing
+   to trade with, so there the column scrolls on its own. */
+:is(body.mc-video, body.mc-audio) .mc-rv--narrow {
+  overflow: hidden auto;
+}
+:is(body.mc-video, body.mc-audio) .mc-rv--narrow .mc-rv-main {
+  flex: 1 0 auto;
+}
+:is(body.mc-video, body.mc-audio) .mc-rv:not(.mc-rv--narrow) .mc-rv-main {
+  overflow: hidden auto;
 }
 :is(body.mc-video, body.mc-audio) .mc-rv--narrow .mc-rv-list {
   flex: 0 1 auto;

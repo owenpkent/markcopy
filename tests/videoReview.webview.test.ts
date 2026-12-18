@@ -146,6 +146,25 @@ describe('reviewNarrow', () => {
     expect(reviewNarrow(650)).toBe(false);
     expect(reviewNarrow(0, landscape)).toBe(false);
   });
+
+  it('puts the panel under a landscape video in a pane tall enough to show it larger there', () => {
+    const landscape = { w: 1920, h: 1080 };
+    const vertical = { w: 1080, h: 1920 };
+    // 800 px wide: beside the panel the picture is 456 px wide however tall the pane.
+    expect(reviewNarrow(800, landscape, 600)).toBe(false);
+    expect(reviewNarrow(800, landscape, 770)).toBe(false);
+    expect(reviewNarrow(800, landscape, 970)).toBe(true);
+    // A wider pane needs to be taller still, and a wide one never moves the panel.
+    expect(reviewNarrow(1000, landscape, 970)).toBe(false);
+    expect(reviewNarrow(1000, landscape, 1200)).toBe(true);
+    expect(reviewNarrow(1600, landscape, 900)).toBe(false);
+    // A vertical video is height-bound either way, and audio has no picture.
+    expect(reviewNarrow(700, vertical, 1400)).toBe(false);
+    expect(reviewNarrow(800, undefined, 1400)).toBe(false);
+    // No height, or a picture not measured yet: the width decides alone.
+    expect(reviewNarrow(800, landscape)).toBe(false);
+    expect(reviewNarrow(800, { w: 0, h: 0 }, 970)).toBe(false);
+  });
 });
 
 describe('render-targeted notes', () => {

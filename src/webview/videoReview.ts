@@ -117,18 +117,45 @@ const MIN_AUDIO_W = 320;
 // while under it the panel takes 40% of that height. It needs only the room the
 // transport and timeline wrap into.
 const MIN_PORTRAIT_W = 280;
+// What the main column holds besides the picture: the transport, the timeline with
+// its marker row, the gaps between them and the stage's padding.
+const CHROME_H = 170;
+// The stage's side padding, and the most of the height a panel under it takes.
+const MAIN_PAD_W = 24;
+const PANEL_SHARE = 0.4;
+// How much wider the picture has to be under the panel than beside it before a
+// pane wide enough for either moves the panel: under the stage the notes list
+// loses height, so a small gain is not worth it.
+const BELOW_GAIN = 1.15;
 
 /**
  * Whether the notes panel drops below the stage in a review `width` px wide.
- * Pass the picture's size for a video, nothing for audio.
+ * Pass the picture's size for a video, nothing for audio. With the review's
+ * `height` too, a pane wide enough for the panel beside the picture still puts
+ * it below when the pane is tall enough that the picture is clearly larger
+ * there: beside the panel it is held to what is left of the width, with dead
+ * space above and below it.
  */
-export function reviewNarrow(width: number, picture?: { w: number; h: number }): boolean {
+export function reviewNarrow(
+  width: number,
+  picture?: { w: number; h: number },
+  height?: number,
+): boolean {
   if (!(width > 0)) {
     return false;
   }
   const portrait = picture !== undefined && picture.h > picture.w && picture.w > 0;
   const min = picture === undefined ? MIN_AUDIO_W : portrait ? MIN_PORTRAIT_W : MIN_VIDEO_W;
-  return width < PANEL_W + min;
+  if (width < PANEL_W + min) {
+    return true;
+  }
+  if (picture === undefined || !(picture.w > 0) || !(picture.h > 0) || !(height && height > 0)) {
+    return false;
+  }
+  const aspect = picture.w / picture.h;
+  const beside = Math.min(width - PANEL_W - MAIN_PAD_W, aspect * (height - CHROME_H));
+  const below = Math.min(width - MAIN_PAD_W, aspect * (height * (1 - PANEL_SHARE) - CHROME_H));
+  return below > beside * BELOW_GAIN;
 }
 
 export type NoteSort = 'time' | 'newest';
@@ -621,7 +648,11 @@ export function createReview(deps: ReviewDeps): ReviewController {
       const { videoWidth = 0, videoHeight = 0 } = video as HTMLVideoElement;
       root.classList.toggle(
         'mc-rv--narrow',
-        reviewNarrow(root.clientWidth, clock ? undefined : { w: videoWidth, h: videoHeight }),
+        reviewNarrow(
+          root.clientWidth,
+          clock ? undefined : { w: videoWidth, h: videoHeight },
+          root.clientHeight,
+        ),
       );
       renderMarkers();
       renderPins(true);
