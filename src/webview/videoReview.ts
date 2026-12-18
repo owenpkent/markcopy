@@ -117,18 +117,51 @@ const MIN_AUDIO_W = 320;
 // while under it the panel takes 40% of that height. It needs only the room the
 // transport and timeline wrap into.
 const MIN_PORTRAIT_W = 280;
+// What the main column holds besides the picture: the transport, the timeline with
+// its marker row, the gaps between them and the stage's padding.
+const CHROME_H = 170;
+// The stage's side padding, and the most of the height a panel under it takes.
+const MAIN_PAD_W = 24;
+const PANEL_SHARE = 0.4;
+// How much wider the picture has to be under the panel than beside it before a
+// pane wide enough for either moves the panel: under the stage the notes list
+// loses height, so a small gain is not worth it.
+const BELOW_GAIN = 1.15;
 
 /**
  * Whether the notes panel drops below the stage in a review `width` px wide.
- * Pass the picture's size for a video, nothing for audio.
+ * Pass the picture's size for a video, nothing for audio. With the review's
+ * `height` too, a pane wide enough for the panel beside the picture still puts
+ * it below when the pane is tall enough that the picture is clearly larger
+ * there: beside the panel it is held to what is left of the width, with dead
+ * space above and below it.
  */
-export function reviewNarrow(width: number, picture?: { w: number; h: number }): boolean {
+export function reviewNarrow(
+  width: number,
+  picture?: { w: number; h: number },
+  height?: number,
+): boolean {
   if (!(width > 0)) {
     return false;
   }
   const portrait = picture !== undefined && picture.h > picture.w && picture.w > 0;
   const min = picture === undefined ? MIN_AUDIO_W : portrait ? MIN_PORTRAIT_W : MIN_VIDEO_W;
-  return width < PANEL_W + min;
+  if (width < PANEL_W + min) {
+    return true;
+  }
+  if (picture === undefined || !(picture.w > 0) || !(picture.h > 0) || !(height && height > 0)) {
+    return false;
+  }
+  // The player never draws a clip larger than its own size, so a small one gains
+  // nothing from the room under the panel and keeps the full-height list beside it.
+  const aspect = picture.w / picture.h;
+  const beside = Math.min(picture.w, width - PANEL_W - MAIN_PAD_W, aspect * (height - CHROME_H));
+  const below = Math.min(
+    picture.w,
+    width - MAIN_PAD_W,
+    aspect * (height * (1 - PANEL_SHARE) - CHROME_H),
+  );
+  return below > beside * BELOW_GAIN;
 }
 
 export type NoteSort = 'time' | 'newest';
@@ -419,10 +452,12 @@ export function createReview(deps: ReviewDeps): ReviewController {
     readout.setAttribute('role', 'timer');
     const total = el('span', 'mc-rv-total');
     const rate = el('span', 'mc-rv-rate');
+    // The position, the length and the frame rate are one group: it stays beside the
+    // buttons, folding onto two lines within their row, before it takes a row of its own.
+    const times = el('div', 'mc-rv-clock');
+    times.append(...(clock ? [readout, total] : [readout, total, rate]));
     // The audio page's toolbar is the transport; here only the position is shown.
-    transport.append(
-      ...(clock ? [readout, total] : [play, back, forward, speed, readout, total, rate]),
-    );
+    transport.append(...(clock ? [times] : [play, back, forward, speed, times]));
 
     const timeline = el('div', 'mc-rv-timeline');
     const markers = el('div', 'mc-rv-markers');
@@ -601,7 +636,8 @@ export function createReview(deps: ReviewDeps): ReviewController {
     }
 
     // Two rows that never wrap: the range keys with the pending range and Clear, then
-    // play, the note field and Send.
+    // play, the note field and Send. Under a narrow stage, where the panel is wide,
+    // the stylesheet joins them into one row and drops this second play button.
     const keys = el('div', 'mc-rv-row');
     keys.append(
       ...(clock ? [inBtn, outBtn, chip, clearBtn] : [inBtn, outBtn, pinBtn, chip, clearBtn]),
@@ -618,13 +654,27 @@ export function createReview(deps: ReviewDeps): ReviewController {
       const { videoWidth = 0, videoHeight = 0 } = video as HTMLVideoElement;
       root.classList.toggle(
         'mc-rv--narrow',
-        reviewNarrow(root.clientWidth, clock ? undefined : { w: videoWidth, h: videoHeight }),
+        reviewNarrow(
+          root.clientWidth,
+          clock ? undefined : { w: videoWidth, h: videoHeight },
+          root.clientHeight,
+        ),
       );
       renderMarkers();
       renderPins(true);
     };
     if (typeof ResizeObserver === 'function') {
       new ResizeObserver(relayout).observe(root);
+      // The stage also changes size with the pane unchanged: the marker row opens
+      // with the first note, and the panel under a narrow stage grows with its list.
+      // Pins are placed in pixels, so they follow it.
+      if (!clock) {
+        new ResizeObserver(() => renderPins(true)).observe(stage);
+      }
+      // The scrubber likewise: a scrollbar that comes or goes with the panel's
+      // height (a growing draft, a pending range) changes its width alone, and the
+      // markers are placed in pixels along it.
+      new ResizeObserver(() => renderMarkers()).observe(track);
     }
     window.addEventListener('resize', relayout);
 
@@ -747,6 +797,15 @@ export function createReview(deps: ReviewDeps): ReviewController {
       return;
     }
     const { markers, bands } = ui;
+    // Render notes sit on the output timeline, which this scrubber cannot place, so
+    // they get no dot, band, or pin; their card still selects them.
+    const sourceNotes = state.notes.filter((n) => n.target !== 'render');
+    // The row is closed while there is no note to mark. Whether it is open is
+    // settled here, from the notes, before the scrubber is measured: its 44px can
+    // decide whether the pane has a scrollbar, and so how wide the scrubber is. An
+    // emptied row closing for the length of the measurement placed every marker
+    // for a scrubber wider than the one they were drawn on.
+    markers.classList.toggle('mc-rv-markers--none', sourceNotes.length === 0);
     markers.textContent = '';
     bands.textContent = '';
     const width = ui.slider.clientWidth || ui.markers.clientWidth;
@@ -754,9 +813,6 @@ export function createReview(deps: ReviewDeps): ReviewController {
     if (!(width > 0) || !(dur > 0)) {
       return;
     }
-    // Render notes sit on the output timeline, which this scrubber cannot place, so
-    // they get no dot, band, or pin; their card still selects them.
-    const sourceNotes = state.notes.filter((n) => n.target !== 'render');
     const rows: DotRow[] = sourceNotes.map((n) => ({
       id: n.id,
       at: n.at,

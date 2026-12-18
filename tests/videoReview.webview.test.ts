@@ -6,6 +6,8 @@
 // HTMLElement.prototype, and the video's duration and time are defined by hand.
 // Modules booted by earlier tests still listen on the shared window and build
 // their own panels, so queries go to the newest `.mc-rv`, which is this test's.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReviewNote, ReviewStateMessage } from '../src/review/protocol';
 import { arrangeNotes, fpsLabel, reviewNarrow } from '../src/webview/videoReview';
@@ -96,6 +98,29 @@ function root(): HTMLElement {
 }
 
 const cards = () => [...root().querySelectorAll<HTMLButtonElement>('.mc-rv-card')];
+
+/** media/preview.css as [selector, declarations] pairs, comments removed. */
+function stylesheetRules(): Array<[string, string]> {
+  const css = readFileSync(join(process.cwd(), 'media', 'preview.css'), 'utf8').replace(
+    /\/\*[\s\S]*?\*\//g,
+    '',
+  );
+  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [
+    m[1].trim().replace(/\s+/g, ' '),
+    m[2],
+  ]);
+}
+
+/** The selector the stylesheet closes the marker row on, as it would match in the page. */
+function closedMarkerRow(): string {
+  const rule = stylesheetRules().find(
+    ([sel, body]) => /\.mc-rv-markers\S*$/.test(sel) && /height:\s*0;/.test(body),
+  );
+  if (!rule) {
+    throw new Error('no rule closes the marker row');
+  }
+  return rule[0].slice(rule[0].lastIndexOf('.mc-rv-markers'));
+}
 const markers = () => [...root().querySelectorAll<HTMLButtonElement>('.mc-rv-marker')];
 const copyButton = () =>
   [...root().querySelectorAll<HTMLButtonElement>('.mc-rv-btn')].find(
@@ -143,6 +168,30 @@ describe('reviewNarrow', () => {
     // Audio has its own floor, and a pane not laid out yet is never narrow.
     expect(reviewNarrow(650)).toBe(false);
     expect(reviewNarrow(0, landscape)).toBe(false);
+  });
+
+  it('puts the panel under a landscape video in a pane tall enough to show it larger there', () => {
+    const landscape = { w: 1920, h: 1080 };
+    const vertical = { w: 1080, h: 1920 };
+    // 800 px wide: beside the panel the picture is 456 px wide however tall the pane.
+    expect(reviewNarrow(800, landscape, 600)).toBe(false);
+    expect(reviewNarrow(800, landscape, 770)).toBe(false);
+    expect(reviewNarrow(800, landscape, 970)).toBe(true);
+    // A wider pane needs to be taller still, and a wide one never moves the panel.
+    expect(reviewNarrow(1000, landscape, 970)).toBe(false);
+    expect(reviewNarrow(1000, landscape, 1200)).toBe(true);
+    expect(reviewNarrow(1600, landscape, 900)).toBe(false);
+    // A vertical video is height-bound either way, and audio has no picture.
+    expect(reviewNarrow(700, vertical, 1400)).toBe(false);
+    expect(reviewNarrow(800, undefined, 1400)).toBe(false);
+    // No height, or a picture not measured yet: the width decides alone.
+    expect(reviewNarrow(800, landscape)).toBe(false);
+    expect(reviewNarrow(800, { w: 0, h: 0 }, 970)).toBe(false);
+    // The player never enlarges a clip: one already at its own size beside the
+    // panel gains nothing below it, and one that gains 5% does not move either.
+    expect(reviewNarrow(800, { w: 320, h: 180 }, 970)).toBe(false);
+    expect(reviewNarrow(800, { w: 480, h: 270 }, 970)).toBe(false);
+    expect(reviewNarrow(800, { w: 640, h: 360 }, 970)).toBe(true);
   });
 });
 
@@ -203,6 +252,84 @@ describe('review mode', () => {
     expect(ranged.textContent).toContain('Done');
     expect(markers()[1].getAttribute('aria-label')).toBe('Note n2 at 00:00:08:00');
     expect(root().querySelectorAll('.mc-rv-band')).toHaveLength(1);
+  });
+
+  it('keeps the position, the length and the frame rate in one group after the buttons', async () => {
+    await open();
+    fromHost(review());
+    const transport = root().querySelector('.mc-rv-transport')!;
+    const clock = transport.lastElementChild!;
+    expect(clock.className).toBe('mc-rv-clock');
+    expect([...clock.children].map((c) => c.className)).toEqual([
+      'mc-rv-time',
+      'mc-rv-total',
+      'mc-rv-rate',
+    ]);
+    // Nothing else of the transport is a time, so the group wraps as one.
+    expect(transport.querySelectorAll(':scope > span')).toHaveLength(0);
+  });
+
+  it('closes the marker row without source notes and opens it with one', async () => {
+    await open();
+    fromHost(review({ notes: [] }));
+    const row = root().querySelector('.mc-rv-markers')!;
+    expect(row.matches(closedMarkerRow())).toBe(true);
+    // A render note has no marker, so it does not open the row either.
+    fromHost(review({ notes: [note('n1', 8, { target: 'render' })] }));
+    expect(row.matches(closedMarkerRow())).toBe(true);
+    fromHost(review({ notes: [note('n1', 8)] }));
+    expect(row.matches(closedMarkerRow())).toBe(false);
+  });
+
+  it('measures the scrubber with the marker row as it will be drawn', async () => {
+    // The row's 44px can bring a scrollbar, and with it a different scrubber: here
+    // 290px wide while the row is closed and 412px once it is open. The row is
+    // emptied on every redraw, and must not count as closed for that moment.
+    const closed = closedMarkerRow();
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        const row = this.closest('.mc-rv')?.querySelector('.mc-rv-markers');
+        return row && !row.matches(closed) ? 412 : 290;
+      },
+    });
+    await open();
+    fromHost(review({ notes: [] }));
+    fromHost(review({ notes: [note('n1', 54)] }));
+    const tick = root().querySelector<HTMLElement>('.mc-rv-tick')!;
+    // 54 s of 60 s along the 412px scrubber, between its 22px ends.
+    expect(parseFloat(tick.style.left)).toBeCloseTo(22 + ((412 - 44) * 54) / 60, 1);
+    const marker = markers()[0];
+    expect(parseFloat(marker.style.left) + parseFloat(marker.style.width) / 2).toBeCloseTo(
+      parseFloat(tick.style.left),
+      1,
+    );
+  });
+
+  it('limits the list, not the panel, under the stage, and keeps a card of room', () => {
+    // jsdom has no layout: this holds the rules a growing draft relies on. A limit
+    // on the panel let a six-line draft and a pending range leave the list nothing.
+    const rules = stylesheetRules();
+    const panel = rules.filter(([sel]) =>
+      /^:is\(body\.mc-video, body\.mc-audio\) \.mc-rv--narrow \.mc-rv-panel$/.test(sel),
+    );
+    expect(panel.length).toBeGreaterThan(0);
+    for (const [, body] of panel) {
+      expect(body).not.toMatch(/max-height/);
+    }
+    const list = rules
+      .filter(([sel]) =>
+        /^:is\(body\.mc-video, body\.mc-audio\) \.mc-rv--narrow \.mc-rv-list$/.test(sel),
+      )
+      .map(([, body]) => body)
+      .join('\n');
+    expect(list).toMatch(/max-height:\s*max\(72px,/);
+    // The review scrolls for what no longer fits, and the column over the panel
+    // does not shrink under its content.
+    const scroll = rules.find(([sel]) =>
+      /^:is\(body\.mc-video, body\.mc-audio\) \.mc-rv--narrow$/.test(sel),
+    );
+    expect(scroll?.[1]).toMatch(/overflow:\s*hidden auto/);
   });
 
   it('shows the empty state and the read-only banner', async () => {
