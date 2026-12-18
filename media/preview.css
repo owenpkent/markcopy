@@ -1449,7 +1449,8 @@ body[data-mc-kind='markdown'] #mc-autoscroll {
 /* The video's status line is 30px, and gone in fullscreen. The review fills what
    is left, with no room kept for the control bar: its transport replaces it. */
 body.mc-video .mc-rv {
-  inset: 0 0 calc(var(--mc-status-h, 30px) + var(--mc-notice-h, 0px)) 0;
+  --rv-foot: calc(var(--mc-status-h, 30px) + var(--mc-notice-h, 0px));
+  inset: 0 0 var(--rv-foot) 0;
 }
 /* The viewer is dark under a light VS Code theme in auto, so use the dark accent. */
 body.mc-video.vscode-light[data-mc-theme='auto'] .mc-rv {
@@ -1772,8 +1773,10 @@ body.mc-video .mc-rv-transport .mc-video-volume-slider {
   position: relative;
   height: 44px;
 }
-/* No notes on the timeline, no row: the picture has the 44px until the first one. */
-:is(body.mc-video, body.mc-image, body.mc-audio) .mc-rv-markers:empty {
+/* No notes on the timeline, no row: the picture has the 44px until the first one.
+   A class, set from the notes before the scrubber is measured, and not :empty:
+   the row is emptied on every redraw, and must not close for that moment. */
+:is(body.mc-video, body.mc-image, body.mc-audio) .mc-rv-markers--none {
   height: 0;
 }
 /* The bands lie over the slider's track, the full height of it, and let every
@@ -2100,15 +2103,26 @@ body.mc-video .mc-seek-frame[hidden] {
 }
 /* Under a video or an audio stage the panel is as tall as its notes, up to that
    40%, so a short list leaves the height to the picture. (Image Notes places its
-   picture by the fixed share, in src/webview/imageReview.ts, and keeps it.) */
+   picture by the fixed share, in src/webview/imageReview.ts, and keeps it.)
+   The limit is on the list, not on the panel: 40% of the review (the page less
+   --rv-foot) less the rest of the panel at rest, --rv-panel-rest, which is its
+   padding and edge, its head, two gaps and the composer (196px, and less where
+   the queries below put the head and the composer on one row each). The list
+   keeps 72px, about a card, whatever the pane; and what the panel holds beyond
+   its rest (a draft of several lines, a pending range, a banner) makes the panel
+   taller instead of taking the list's room, with the review scrolling if it must.
+   A limit on the panel let a six-line draft leave the cards no height at all. */
 :is(body.mc-video, body.mc-audio) .mc-rv--narrow .mc-rv-panel {
+  --rv-panel-rest: 196px;
   height: auto;
-  max-height: max(40%, 200px);
+}
+:is(body.mc-video, body.mc-audio) .mc-rv--narrow .mc-rv-list {
+  max-height: max(72px, calc((100vh - var(--rv-foot, 30px)) * 0.4 - var(--rv-panel-rest)));
 }
 /* A pane too short for all of it. The stage keeps its least height and the
    transport and timeline theirs, so the column over the panel never shrinks under
-   them (it used to, and the panel covered the scrubber); the panel keeps room for
-   a card, and the review scrolls as one page. Beside the panel there is nothing
+   them (it used to, and the panel covered the scrubber); the panel is not shrunk
+   either, and the review scrolls as one page. Beside the panel there is nothing
    to trade with, so there the column scrolls on its own. */
 :is(body.mc-video, body.mc-audio) .mc-rv--narrow {
   overflow: hidden auto;
@@ -2157,6 +2171,9 @@ body.mc-video .mc-seek-frame[hidden] {
 /* A panel wide enough (one under the stage, in a pane of about 450px or more)
    has the count, Sort, Copy and Close on one row instead of two. */
 @container mc-rv-panel (min-width: 420px) {
+  :is(body.mc-video, body.mc-audio) .mc-rv-list {
+    --rv-panel-rest: 175px;
+  }
   :is(body.mc-video, body.mc-audio) .mc-rv-head {
     flex-direction: row;
     align-items: center;
@@ -2429,6 +2446,9 @@ body.mc-video .mc-seek-frame[hidden] {
    range is a line of its own over them, there only while it is set. The second
    play button goes: the transport's (the toolbar's, for audio) is next to it. */
 @container mc-rv-panel (min-width: 480px) {
+  :is(body.mc-video, body.mc-audio) .mc-rv-list {
+    --rv-panel-rest: 131px;
+  }
   :is(body.mc-video, body.mc-audio) .mc-rv-composer {
     flex-direction: row;
     flex-wrap: wrap;
@@ -3391,7 +3411,8 @@ body.mc-editing-enabled #content a {
 body.mc-audio .mc-rv {
   --rv-bg: var(--mc-bg);
   --rv-fg: var(--mc-fg);
-  inset: 0 0 90px 0;
+  --rv-foot: 90px;
+  inset: 0 0 var(--rv-foot) 0;
 }
 body.mc-audio #mc-audio-stage {
   position: fixed;

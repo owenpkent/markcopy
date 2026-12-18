@@ -152,9 +152,15 @@ export function reviewNarrow(
   if (picture === undefined || !(picture.w > 0) || !(picture.h > 0) || !(height && height > 0)) {
     return false;
   }
+  // The player never draws a clip larger than its own size, so a small one gains
+  // nothing from the room under the panel and keeps the full-height list beside it.
   const aspect = picture.w / picture.h;
-  const beside = Math.min(width - PANEL_W - MAIN_PAD_W, aspect * (height - CHROME_H));
-  const below = Math.min(width - MAIN_PAD_W, aspect * (height * (1 - PANEL_SHARE) - CHROME_H));
+  const beside = Math.min(picture.w, width - PANEL_W - MAIN_PAD_W, aspect * (height - CHROME_H));
+  const below = Math.min(
+    picture.w,
+    width - MAIN_PAD_W,
+    aspect * (height * (1 - PANEL_SHARE) - CHROME_H),
+  );
   return below > beside * BELOW_GAIN;
 }
 
@@ -665,6 +671,10 @@ export function createReview(deps: ReviewDeps): ReviewController {
       if (!clock) {
         new ResizeObserver(() => renderPins(true)).observe(stage);
       }
+      // The scrubber likewise: a scrollbar that comes or goes with the panel's
+      // height (a growing draft, a pending range) changes its width alone, and the
+      // markers are placed in pixels along it.
+      new ResizeObserver(() => renderMarkers()).observe(track);
     }
     window.addEventListener('resize', relayout);
 
@@ -787,6 +797,15 @@ export function createReview(deps: ReviewDeps): ReviewController {
       return;
     }
     const { markers, bands } = ui;
+    // Render notes sit on the output timeline, which this scrubber cannot place, so
+    // they get no dot, band, or pin; their card still selects them.
+    const sourceNotes = state.notes.filter((n) => n.target !== 'render');
+    // The row is closed while there is no note to mark. Whether it is open is
+    // settled here, from the notes, before the scrubber is measured: its 44px can
+    // decide whether the pane has a scrollbar, and so how wide the scrubber is. An
+    // emptied row closing for the length of the measurement placed every marker
+    // for a scrubber wider than the one they were drawn on.
+    markers.classList.toggle('mc-rv-markers--none', sourceNotes.length === 0);
     markers.textContent = '';
     bands.textContent = '';
     const width = ui.slider.clientWidth || ui.markers.clientWidth;
@@ -794,9 +813,6 @@ export function createReview(deps: ReviewDeps): ReviewController {
     if (!(width > 0) || !(dur > 0)) {
       return;
     }
-    // Render notes sit on the output timeline, which this scrubber cannot place, so
-    // they get no dot, band, or pin; their card still selects them.
-    const sourceNotes = state.notes.filter((n) => n.target !== 'render');
     const rows: DotRow[] = sourceNotes.map((n) => ({
       id: n.id,
       at: n.at,
