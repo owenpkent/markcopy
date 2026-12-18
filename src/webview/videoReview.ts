@@ -419,10 +419,12 @@ export function createReview(deps: ReviewDeps): ReviewController {
     readout.setAttribute('role', 'timer');
     const total = el('span', 'mc-rv-total');
     const rate = el('span', 'mc-rv-rate');
+    // The position, the length and the frame rate are one group: it stays beside the
+    // buttons, folding onto two lines within their row, before it takes a row of its own.
+    const times = el('div', 'mc-rv-clock');
+    times.append(...(clock ? [readout, total] : [readout, total, rate]));
     // The audio page's toolbar is the transport; here only the position is shown.
-    transport.append(
-      ...(clock ? [readout, total] : [play, back, forward, speed, readout, total, rate]),
-    );
+    transport.append(...(clock ? [times] : [play, back, forward, speed, times]));
 
     const timeline = el('div', 'mc-rv-timeline');
     const markers = el('div', 'mc-rv-markers');
@@ -601,7 +603,8 @@ export function createReview(deps: ReviewDeps): ReviewController {
     }
 
     // Two rows that never wrap: the range keys with the pending range and Clear, then
-    // play, the note field and Send.
+    // play, the note field and Send. Under a narrow stage, where the panel is wide,
+    // the stylesheet joins them into one row and drops this second play button.
     const keys = el('div', 'mc-rv-row');
     keys.append(
       ...(clock ? [inBtn, outBtn, chip, clearBtn] : [inBtn, outBtn, pinBtn, chip, clearBtn]),
@@ -625,6 +628,12 @@ export function createReview(deps: ReviewDeps): ReviewController {
     };
     if (typeof ResizeObserver === 'function') {
       new ResizeObserver(relayout).observe(root);
+      // The stage also changes size with the pane unchanged: the marker row opens
+      // with the first note, and the panel under a narrow stage grows with its list.
+      // Pins are placed in pixels, so they follow it.
+      if (!clock) {
+        new ResizeObserver(() => renderPins(true)).observe(stage);
+      }
     }
     window.addEventListener('resize', relayout);
 

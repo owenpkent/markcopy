@@ -1489,8 +1489,35 @@ body.mc-review #mc-stage[hidden] {
   align-items: center;
   gap: 0 8px;
 }
-:is(body.mc-video, body.mc-image, body.mc-audio) .mc-rv-time {
+/* The position, the length and the frame rate. On one line where the row has the
+   room; with less, the group folds onto two lines inside the buttons' 44px row
+   (28ch is about the position and the length side by side), and only when that
+   does not fit either does it take a row of its own under them. */
+:is(body.mc-video, body.mc-image, body.mc-audio) .mc-rv-clock {
+  flex: 1 1 28ch;
+  max-width: max-content;
+  min-width: 0;
   margin-left: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: center;
+  gap: 4px 8px;
+  font: 14px/1 var(--rv-mono);
+}
+/* The speaker gives way first: its slider narrows from 88px to 40px before the
+   times leave the row, and gets its width back before they unfold. */
+body.mc-video .mc-rv-transport .mc-video-volume {
+  flex: 1000 1 76px;
+  max-width: 124px;
+  min-width: 0;
+}
+body.mc-video .mc-rv-transport .mc-video-volume-slider {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+:is(body.mc-video, body.mc-image, body.mc-audio) .mc-rv-time {
   font: 600 18px/1 var(--rv-mono);
   color: var(--rv-accent);
 }
@@ -1744,6 +1771,10 @@ body.mc-review #mc-stage[hidden] {
 :is(body.mc-video, body.mc-image, body.mc-audio) .mc-rv-markers {
   position: relative;
   height: 44px;
+}
+/* No notes on the timeline, no row: the picture has the 44px until the first one. */
+:is(body.mc-video, body.mc-image, body.mc-audio) .mc-rv-markers:empty {
+  height: 0;
 }
 /* The bands lie over the slider's track, the full height of it, and let every
    press through to the slider and its thumb. */
@@ -2059,12 +2090,23 @@ body.mc-video .mc-seek-frame[hidden] {
   overflow: hidden;
   background: var(--rv-surface);
   border-left: 1px solid var(--rv-line);
+  container: mc-rv-panel / inline-size;
 }
 :is(body.mc-video, body.mc-image, body.mc-audio) .mc-rv--narrow .mc-rv-panel {
   width: auto;
   height: 40%;
   border-left: 0;
   border-top: 1px solid var(--rv-line);
+}
+/* Under a video or an audio stage the panel is as tall as its notes, up to that
+   40%, so a short list leaves the height to the picture. (Image Notes places its
+   picture by the fixed share, in src/webview/imageReview.ts, and keeps it.) */
+:is(body.mc-video, body.mc-audio) .mc-rv--narrow .mc-rv-panel {
+  height: auto;
+  max-height: 40%;
+}
+:is(body.mc-video, body.mc-audio) .mc-rv--narrow .mc-rv-list {
+  flex: 0 1 auto;
 }
 :is(body.mc-video, body.mc-image, body.mc-audio) .mc-rv-head {
   display: flex;
@@ -2097,6 +2139,25 @@ body.mc-video .mc-seek-frame[hidden] {
   flex-wrap: wrap;
   gap: 0 8px;
   margin-left: -8px;
+}
+/* A panel wide enough (one under the stage, in a pane of about 450px or more)
+   has the count, Sort, Copy and Close on one row instead of two. */
+@container mc-rv-panel (min-width: 420px) {
+  :is(body.mc-video, body.mc-audio) .mc-rv-head {
+    flex-direction: row;
+    align-items: center;
+    gap: 0 8px;
+  }
+  :is(body.mc-video, body.mc-audio) .mc-rv-titlerow {
+    display: contents;
+  }
+  :is(body.mc-video, body.mc-audio) .mc-rv-tools {
+    margin-left: 0;
+  }
+  :is(body.mc-video, body.mc-audio) .mc-rv-close {
+    order: 1;
+    margin: 0 -8px 0 auto;
+  }
 }
 :is(body.mc-video, body.mc-image, body.mc-audio) .mc-rv-banner {
   padding: 8px 12px;
@@ -2271,7 +2332,8 @@ body.mc-video .mc-seek-frame[hidden] {
   border: 1px solid var(--rv-line);
   border-radius: 8px;
 }
-/* Neither row wraps: the range keys and the pending range, then play, the field, Send. */
+/* Neither row wraps: the range keys and the pending range, then play, the field, Send.
+   (A wide panel under the stage joins the two rows into one, further down.) */
 :is(body.mc-video, body.mc-image, body.mc-audio) .mc-rv-row {
   display: flex;
   flex-wrap: nowrap;
@@ -2347,6 +2409,33 @@ body.mc-video .mc-seek-frame[hidden] {
 /* A note in flight: the draft stays visible but waits for the host's answer. */
 :is(body.mc-video, body.mc-image, body.mc-audio) .mc-rv-composer--busy .mc-rv-field:disabled {
   cursor: progress;
+}
+/* A panel 480px wide or more (one under the stage) has the composer on one row:
+   the range keys, Clear while something is pending, the field and Send. A pending
+   range is a line of its own over them, there only while it is set. The second
+   play button goes: the transport's (the toolbar's, for audio) is next to it. */
+@container mc-rv-panel (min-width: 480px) {
+  :is(body.mc-video, body.mc-audio) .mc-rv-composer {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0 8px;
+  }
+  :is(body.mc-video, body.mc-audio) .mc-rv-row {
+    display: contents;
+  }
+  :is(body.mc-video, body.mc-audio) .mc-rv-chip {
+    order: -1;
+    flex: 1 1 100%;
+    box-sizing: border-box;
+    padding: 8px 8px 0;
+  }
+  :is(body.mc-video, body.mc-audio) .mc-rv-clear {
+    margin-left: 0;
+  }
+  :is(body.mc-video, body.mc-audio) .mc-rv-write .mc-rv-ghost {
+    display: none;
+  }
 }
 
 /* ---- Image Notes ---------------------------------------------------------

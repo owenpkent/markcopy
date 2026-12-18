@@ -4,6 +4,10 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Changed
+
+- **Video and Audio Notes give a narrow pane back to the picture.** With the notes panel under the video, the row above the scrubber that holds the note markers is closed until there is a note to mark; the panel is only as tall as its notes need, up to the 40% of the pane it always took before; its count, **Sort**, **Copy as Markdown** and **Close** share one row where the panel is about 450 px wide or more; from about 500 px its composer is one row too (**In**, **Out**, **Pin**, the note field and **Send**, without the second play button, and with a pending range on a line of its own above them only while it is set); and the timecode, the length and the frame rate stay beside the play buttons, folding onto two lines there before they take a row of their own (the volume slider narrows first to make room). In a pane 567 px wide and 647 px high, measured in headless Chrome, an empty Video Notes shows a 16:9 video 543 by 305 px (the full width) where it was 335 by 188 px, and one with three notes shows it 202 px high where it was 188 px, with 116 px of list where there were 51 px. The marker row closes beside the panel in a wide pane as well.
+
 ### Planned
 
 - PlantUML support.

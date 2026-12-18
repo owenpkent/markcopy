@@ -6,6 +6,8 @@
 // HTMLElement.prototype, and the video's duration and time are defined by hand.
 // Modules booted by earlier tests still listen on the shared window and build
 // their own panels, so queries go to the newest `.mc-rv`, which is this test's.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReviewNote, ReviewStateMessage } from '../src/review/protocol';
 import { arrangeNotes, fpsLabel, reviewNarrow } from '../src/webview/videoReview';
@@ -203,6 +205,30 @@ describe('review mode', () => {
     expect(ranged.textContent).toContain('Done');
     expect(markers()[1].getAttribute('aria-label')).toBe('Note n2 at 00:00:08:00');
     expect(root().querySelectorAll('.mc-rv-band')).toHaveLength(1);
+  });
+
+  it('keeps the position, the length and the frame rate in one group after the buttons', async () => {
+    await open();
+    fromHost(review());
+    const transport = root().querySelector('.mc-rv-transport')!;
+    const clock = transport.lastElementChild!;
+    expect(clock.className).toBe('mc-rv-clock');
+    expect([...clock.children].map((c) => c.className)).toEqual([
+      'mc-rv-time',
+      'mc-rv-total',
+      'mc-rv-rate',
+    ]);
+    // Nothing else of the transport is a time, so the group wraps as one.
+    expect(transport.querySelectorAll(':scope > span')).toHaveLength(0);
+  });
+
+  it('leaves the marker row empty without notes, so the stylesheet can close it', async () => {
+    await open();
+    fromHost(review({ notes: [] }));
+    const row = root().querySelector('.mc-rv-markers')!;
+    expect(row.childNodes).toHaveLength(0);
+    const css = readFileSync(join(process.cwd(), 'media', 'preview.css'), 'utf8');
+    expect(css).toMatch(/\.mc-rv-markers:empty\s*\{\s*height:\s*0;/);
   });
 
   it('shows the empty state and the read-only banner', async () => {

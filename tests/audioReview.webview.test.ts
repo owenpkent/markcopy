@@ -124,6 +124,9 @@ describe('Audio Notes webview', () => {
     expect(document.querySelector('.mc-rv-rate')).toBeNull();
     expect(document.querySelector('.mc-rv-time')?.textContent).toBe('00:00:00.000');
     expect(document.querySelector('.mc-rv-total')?.textContent).toBe('/ 00:02:00.000');
+    // The transport is the two times alone, in their group.
+    const transport = document.querySelector('.mc-rv-transport')!;
+    expect([...transport.children].map((c) => c.className)).toEqual(['mc-rv-clock']);
     expect(document.querySelector('.mc-rv-remain')?.textContent).toBe('-00:02:00.000');
     expect(document.querySelector('.mc-rv-count')?.textContent).toBe('3 notes');
     const when = cards().map((c) => c.querySelector('.mc-rv-tc')?.textContent);
