@@ -1506,8 +1506,9 @@ body.mc-review #mc-stage[hidden] {
   gap: 4px 8px;
   font: 14px/1 var(--rv-mono);
 }
-/* The speaker gives way first: its slider narrows from 88px to 40px before the
-   times leave the row, and gets its width back before they unfold. */
+/* The speaker gives way once the times have folded: its slider narrows from 88px
+   to 40px before they leave the row. Growing 1000 to the group's 1, it has its
+   full width back before they unfold. */
 body.mc-video .mc-rv-transport .mc-video-volume {
   flex: 1000 1 76px;
   max-width: 124px;
