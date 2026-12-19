@@ -114,7 +114,7 @@ const MIN_VIDEO_W = 400;
 // An audio page has no picture to protect, only its name and the timeline.
 const MIN_AUDIO_W = 320;
 // A vertical video is tall and thin, so beside the panel it keeps its height,
-// while under it the panel takes 40% of that height. It needs only the room the
+// while under it the panel takes up to 40% of that height. It needs only the room the
 // transport and timeline wrap into.
 const MIN_PORTRAIT_W = 280;
 // What the main column holds besides the picture: the transport, the timeline with
