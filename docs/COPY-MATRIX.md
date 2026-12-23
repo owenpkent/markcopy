@@ -211,7 +211,7 @@ There is no cell editing, so no equivalent of the CSV grid's writeback: the docu
 
 ## Slides in the PowerPoint preview (.pptx / .pptm)
 
-A slide is a right-click block, so it offers exactly the same rows as [any other block](#any-other-block-paragraph-heading-list-blockquote-with-no-text-selected) above: **Copy Block** (`text/html` + `text/plain`) at the top level, and **Copy as** > **Markdown** and **PNG**. Known problem: with nothing selected, **Copy as** > **Markdown** on a slide copies empty text, because a deck has no Markdown source to take the block from; select the text first, which converts what is on screen. A table on a slide offers the full [table](#table) menu instead of the plain-block one: **Copy Table** at the top level, and **Copy as** > **Markdown**, **CSV**, **TSV**, and **PNG**, exactly as a Markdown table does.
+A slide is a right-click block, so it offers exactly the same rows as [any other block](#any-other-block-paragraph-heading-list-blockquote-with-no-text-selected) above: **Copy Block** (`text/html` + `text/plain`) at the top level, and **Copy as** > **Markdown** and **PNG**. A deck has no Markdown source, so **Copy as** > **Markdown** converts the slide as it is on screen, speaker notes included and the slide number left out. A table on a slide offers the full [table](#table) menu instead of the plain-block one: **Copy Table** at the top level, and **Copy as** > **Markdown**, **CSV**, **TSV**, and **PNG**, exactly as a Markdown table does.
 
 Three differences are worth stating explicitly, and they run the opposite way from the spreadsheet preview above:
 
