@@ -1115,7 +1115,7 @@ function copyGroups(target: HTMLElement, hasSelection: boolean): CopyGroup[] {
         // here, so this is also how a range of cells leaves as a Markdown table:
         // the thing no other extension offers and the reason someone reaches for
         // MarkCopy over a viewer.
-        { label: 'Markdown', run: () => void copyTableMarkdown(table) },
+        { label: 'Markdown', run: () => copyTableMarkdown(table) },
         { label: 'CSV', run: () => copyText(tableToDelimited(table, ',')) },
         { label: 'TSV', run: () => copyText(tableToDelimited(table, '\t')) },
         { label: 'PNG', run: () => copyPng(table) },
@@ -1532,21 +1532,20 @@ function buildSettingsEntries(): MenuEntry[] {
 // ---------------------------------------------------------------------------
 // Markdown slicing (for "copy as Markdown")
 // ---------------------------------------------------------------------------
-async function copyBlockMarkdown(block: HTMLElement): Promise<void> {
-  // A deck has no source text (the host sends ''): its slides carry a line number
-  // only to be right-click blocks, so there is nothing to slice. What is on
-  // screen is converted instead, as for a selection.
-  const hasSource = sourceLines.some((line) => line !== '');
-  const md = hasSource
-    ? blockMarkdown(block)
-    : await renderedMarkdown([block.cloneNode(true)], prepareTablesForMarkdown);
-  if (md === undefined) {
-    toast(TOO_LARGE);
-  } else if (md) {
-    copyText(md);
-  } else {
-    toast('Nothing to copy');
-  }
+function copyBlockMarkdown(block: HTMLElement): Promise<void> {
+  return runCopy(async () => {
+    // A deck has no source text (the host sends ''): its slides carry a line number
+    // only to be right-click blocks, so there is nothing to slice. What is on
+    // screen is converted instead, as for a selection.
+    const hasSource = sourceLines.some((line) => line !== '');
+    const md = hasSource
+      ? blockMarkdown(block)
+      : await renderedMarkdown([block.cloneNode(true)], prepareTablesForMarkdown);
+    if (md === undefined) {
+      return TOO_LARGE;
+    }
+    return md ? textClip(md) : NOTHING;
+  });
 }
 
 function blockMarkdown(block: HTMLElement): string {
@@ -1567,7 +1566,7 @@ function blockMarkdown(block: HTMLElement): string {
   return sourceLines.slice(start, end).join('\n').trim();
 }
 
-const TOO_LARGE = 'Too many large pictures to copy as Markdown';
+const TOO_LARGE: Clip = { said: 'Too many large pictures to copy as Markdown' };
 
 /**
  * Convert a detached copy of rendered content to Markdown, without the viewer's
@@ -1588,13 +1587,11 @@ async function renderedMarkdown(
   return inlinedMediaFits(wrapper) ? (await htmlToMarkdown(wrapper.innerHTML)).trim() : undefined;
 }
 
-async function copySelectionMarkdown(): Promise<void> {
-  const md = await selectionMarkdown();
-  if (md === undefined) {
-    toast(TOO_LARGE);
-  } else {
-    copyText(md);
-  }
+function copySelectionMarkdown(): Promise<void> {
+  return runCopy(async () => {
+    const md = await selectionMarkdown();
+    return md === undefined ? TOO_LARGE : textClip(md);
+  });
 }
 
 async function selectionMarkdown(): Promise<string | undefined> {
@@ -1623,37 +1620,95 @@ async function selectionMarkdown(): Promise<string | undefined> {
  * `data-mc-ignore` and would otherwise become real columns in the output, which
  * is the same reason tableToDelimited skips them.
  */
-async function copyTableMarkdown(table: HTMLElement): Promise<void> {
-  // The reshaping lives in table.ts, next to the other serializer and away from
-  // the clipboard, so it can be unit-tested against real grid markup.
-  // A Word table can hold a picture, which is a blob: URL on screen and has to
-  // leave as a data: URI like everywhere else; the clone keeps that off the
-  // live table.
-  const clone = table.cloneNode(true) as HTMLElement;
-  await materializeMedia(clone);
-  const md = (await tableToMarkdown(clone, htmlToMarkdown)).trim();
-  if (md && md.includes('|')) {
-    copyText(md);
-  } else {
-    toast('Nothing to copy');
-  }
+function copyTableMarkdown(table: HTMLElement): Promise<void> {
+  return runCopy(async () => {
+    // The reshaping lives in table.ts, next to the other serializer and away from
+    // the clipboard, so it can be unit-tested against real grid markup.
+    // A Word table can hold a picture, which is a blob: URL on screen and has to
+    // leave as a data: URI like everywhere else; the clone keeps that off the
+    // live table.
+    const clone = table.cloneNode(true) as HTMLElement;
+    await materializeMedia(clone);
+    const md = (await tableToMarkdown(clone, htmlToMarkdown)).trim();
+    return md.includes('|') ? textClip(md) : NOTHING;
+  });
 }
 
 // ---------------------------------------------------------------------------
 // Clipboard
 // ---------------------------------------------------------------------------
-function copyText(text: string): void {
-  writeClipboard(null, text);
-  toast('Copied');
+/** What a copy came to: the write, if there is something to write, and what to tell the user. */
+interface Clip {
+  write?: () => void | Promise<void>;
+  said: string;
 }
 
-async function copyRichText(el: HTMLElement): Promise<void> {
-  const clone = inlineStyledClone(el);
-  // Async, but writeClipboard's execCommand still runs inside the click's
-  // transient activation window (seconds), which a few image decodes fit in.
-  await materializeMedia(clone);
-  writeClipboard(`<div>${clone.outerHTML}</div>`, visibleText(el));
-  toast('Copied as rich text');
+const NOTHING: Clip = { said: 'Nothing to copy' };
+
+const textClip = (text: string): Clip => ({
+  write: () => writeClipboard(null, text),
+  said: 'Copied',
+});
+
+let latestCopy = 0;
+
+/**
+ * Every copy goes through here, so that only the newest one writes to the
+ * clipboard or reports.
+ *
+ * Many copies wait on something first: a picture to decode, Turndown to load, a
+ * capture to finish. One that finished after a newer copy would replace it, and
+ * the user would paste the wrong thing after being told "Copied".
+ *
+ * `make` runs at once and a clip it returns directly is written in the same tick.
+ */
+async function runCopy(make: () => Clip | Promise<Clip>): Promise<void> {
+  const turn = ++latestCopy;
+  let said: string;
+  try {
+    const made = make();
+    const clip = made instanceof Promise ? await made : made;
+    if (turn !== latestCopy) {
+      return;
+    }
+    said = clip.said;
+    const writing = clip.write?.();
+    // Read after a synchronous write the count has moved on: that write's own copy
+    // event is counted below. Only one that took time can have been overtaken.
+    if (writing instanceof Promise) {
+      await writing;
+      if (turn !== latestCopy) {
+        return;
+      }
+    }
+  } catch {
+    if (turn !== latestCopy) {
+      return;
+    }
+    said = 'Copy failed';
+  }
+  toast(said);
+}
+
+// The browser's own Ctrl+C and Ctrl+X are newer copies too.
+for (const type of ['copy', 'cut']) {
+  document.addEventListener(type, () => void latestCopy++, true);
+}
+
+function copyText(text: string): void {
+  void runCopy(() => textClip(text));
+}
+
+function copyRichText(el: HTMLElement): Promise<void> {
+  return runCopy(async () => {
+    const clone = inlineStyledClone(el);
+    // Async, but writeClipboard's execCommand still runs inside the click's
+    // transient activation window (seconds), which a few image decodes fit in.
+    await materializeMedia(clone);
+    const html = `<div>${clone.outerHTML}</div>`;
+    const plain = visibleText(el);
+    return { write: () => writeClipboard(html, plain), said: 'Copied as rich text' };
+  });
 }
 
 /**
@@ -1746,23 +1801,25 @@ async function copyRichFromSelection(): Promise<void> {
   if (!sel || sel.rangeCount === 0) {
     return;
   }
-  const wrapper = document.createElement('div');
-  wrapper.appendChild(sel.getRangeAt(0).cloneContents());
-  content.appendChild(wrapper); // attach so computed styles resolve
-  const clone = inlineStyledClone(wrapper);
-  await materializeMedia(clone);
-  const html = `<div>${clone.outerHTML}</div>`;
-  // The plain flavor must leave out the same chrome the HTML does. A selection
-  // with none keeps the browser's own text, so other previews are unchanged.
-  const hasChrome = wrapper.querySelector('[data-mc-ignore], mark[data-mc-comment]') !== null;
-  let plain = sel.toString();
-  if (hasChrome) {
-    stripViewerChrome(wrapper);
-    plain = blockText(wrapper);
-  }
-  wrapper.remove();
-  writeClipboard(html, plain);
-  toast('Copied selection as rich text');
+  const range = sel.getRangeAt(0);
+  await runCopy(async () => {
+    const wrapper = document.createElement('div');
+    wrapper.appendChild(range.cloneContents());
+    content.appendChild(wrapper); // attach so computed styles resolve
+    const clone = inlineStyledClone(wrapper);
+    await materializeMedia(clone);
+    const html = `<div>${clone.outerHTML}</div>`;
+    // The plain flavor must leave out the same chrome the HTML does. A selection
+    // with none keeps the browser's own text, so other previews are unchanged.
+    const hasChrome = wrapper.querySelector('[data-mc-ignore], mark[data-mc-comment]') !== null;
+    let plain = sel.toString();
+    if (hasChrome) {
+      stripViewerChrome(wrapper);
+      plain = blockText(wrapper);
+    }
+    wrapper.remove();
+    return { write: () => writeClipboard(html, plain), said: 'Copied selection as rich text' };
+  });
 }
 
 // Synchronous copy-event write: the most reliable way to put text/html on the
@@ -1790,24 +1847,23 @@ function writeClipboard(html: string | null, plain: string): void {
 // palette during capture so the image is dark-on-white regardless of the
 // preview theme (KaTeX and text inherit their color, so a dark theme would
 // otherwise render invisibly on the white background).
-async function copyPng(el: HTMLElement): Promise<void> {
-  // mc-copy-clean hides the viewer's own chrome (the CSV grid's row-number
-  // gutter) for the duration of the capture, so the image is the data.
-  el.classList.add('mc-force-light', 'mc-copy-clean');
-  try {
-    const { toBlob } = await import('html-to-image');
-    const blob = await toBlob(el, { pixelRatio: 2, backgroundColor: '#ffffff' });
-    if (blob && navigator.clipboard && 'write' in navigator.clipboard) {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      toast('Copied as PNG');
-    } else {
-      toast('PNG copy not supported here');
+function copyPng(el: HTMLElement): Promise<void> {
+  return runCopy(async () => {
+    // mc-copy-clean hides the viewer's own chrome (the CSV grid's row-number
+    // gutter) for the duration of the capture, so the image is the data.
+    el.classList.add('mc-force-light', 'mc-copy-clean');
+    try {
+      const { toBlob } = await import('html-to-image');
+      const blob = await toBlob(el, { pixelRatio: 2, backgroundColor: '#ffffff' });
+      if (!blob || !navigator.clipboard || !('write' in navigator.clipboard)) {
+        return { said: 'PNG copy not supported here' };
+      }
+      const item = new ClipboardItem({ 'image/png': blob });
+      return { write: () => navigator.clipboard.write([item]), said: 'Copied as PNG' };
+    } finally {
+      el.classList.remove('mc-force-light', 'mc-copy-clean');
     }
-  } catch {
-    toast('PNG copy failed');
-  } finally {
-    el.classList.remove('mc-force-light', 'mc-copy-clean');
-  }
+  });
 }
 
 // ---------------------------------------------------------------------------
