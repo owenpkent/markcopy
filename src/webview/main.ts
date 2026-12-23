@@ -2,8 +2,15 @@ import type MermaidApi from 'mermaid';
 import type KatexApi from 'katex';
 import DOMPurify from 'dompurify';
 import { htmlToMarkdown } from './markdownConvert';
-import { addMedia, applyMedia, beginMediaSet, materializeMedia, snapshotMedia } from './ooxmlMedia';
-import { tableToDelimited, tableToMarkdown } from './table';
+import {
+  addMedia,
+  applyMedia,
+  beginMediaSet,
+  inlinedMediaFits,
+  materializeMedia,
+  snapshotMedia,
+} from './ooxmlMedia';
+import { prepareTablesForMarkdown, tableToDelimited, tableToMarkdown } from './table';
 import {
   captureGridState,
   enhanceCsvTables,
@@ -1056,7 +1063,7 @@ function copyGroups(target: HTMLElement, hasSelection: boolean): CopyGroup[] {
       noun: 'Selection',
       actions: [
         { label: 'Rich Text', run: () => copyRichFromSelection() },
-        { label: 'Markdown', run: async () => copyText(await selectionMarkdown()) },
+        { label: 'Markdown', run: () => copySelectionMarkdown() },
       ],
     });
   }
@@ -1156,7 +1163,7 @@ function copyGroups(target: HTMLElement, hasSelection: boolean): CopyGroup[] {
       noun: 'Block',
       actions: [
         { label: 'Rich Text', run: () => copyRichText(block) },
-        { label: 'Markdown', run: () => copyText(blockMarkdown(block)) },
+        { label: 'Markdown', run: () => copyBlockMarkdown(block) },
         { label: 'PNG', run: () => copyPng(block) },
       ],
     });
@@ -1525,6 +1532,23 @@ function buildSettingsEntries(): MenuEntry[] {
 // ---------------------------------------------------------------------------
 // Markdown slicing (for "copy as Markdown")
 // ---------------------------------------------------------------------------
+async function copyBlockMarkdown(block: HTMLElement): Promise<void> {
+  // A deck has no source text (the host sends ''): its slides carry a line number
+  // only to be right-click blocks, so there is nothing to slice. What is on
+  // screen is converted instead, as for a selection.
+  const hasSource = sourceLines.some((line) => line !== '');
+  const md = hasSource
+    ? blockMarkdown(block)
+    : await renderedMarkdown([block.cloneNode(true)], prepareTablesForMarkdown);
+  if (md === undefined) {
+    toast(TOO_LARGE);
+  } else if (md) {
+    copyText(md);
+  } else {
+    toast('Nothing to copy');
+  }
+}
+
 function blockMarkdown(block: HTMLElement): string {
   const start = Number(block.dataset.sourceLine);
   if (Number.isNaN(start)) {
@@ -1543,7 +1567,37 @@ function blockMarkdown(block: HTMLElement): string {
   return sourceLines.slice(start, end).join('\n').trim();
 }
 
-async function selectionMarkdown(): Promise<string> {
+const TOO_LARGE = 'Too many large pictures to copy as Markdown';
+
+/**
+ * Convert a detached copy of rendered content to Markdown, without the viewer's
+ * own chrome. `prepare` gets a last change at the copy. Undefined when its
+ * pictures come to more than a copy can hold.
+ */
+async function renderedMarkdown(
+  nodes: Node[],
+  prepare?: (root: HTMLElement) => void,
+): Promise<string | undefined> {
+  const wrapper = document.createElement('div');
+  wrapper.append(...nodes);
+  // Rendered diagrams and raw SVG do not serialize to Markdown; drop them.
+  wrapper.querySelectorAll('svg, .mc-mermaid').forEach((n) => n.remove());
+  stripViewerChrome(wrapper);
+  prepare?.(wrapper);
+  await materializeMedia(wrapper);
+  return inlinedMediaFits(wrapper) ? (await htmlToMarkdown(wrapper.innerHTML)).trim() : undefined;
+}
+
+async function copySelectionMarkdown(): Promise<void> {
+  const md = await selectionMarkdown();
+  if (md === undefined) {
+    toast(TOO_LARGE);
+  } else {
+    copyText(md);
+  }
+}
+
+async function selectionMarkdown(): Promise<string | undefined> {
   // Exact: serialize just the selected fragment back to Markdown. Verbatim
   // source slicing is not possible (we only have block-level line mapping), so
   // the selected rendered HTML is converted with Turndown. This handles partial
@@ -1552,16 +1606,12 @@ async function selectionMarkdown(): Promise<string> {
   if (!sel || sel.rangeCount === 0) {
     return '';
   }
-  const wrapper = document.createElement('div');
+  const fragments: Node[] = [];
   for (let i = 0; i < sel.rangeCount; i++) {
-    wrapper.appendChild(sel.getRangeAt(i).cloneContents());
+    fragments.push(sel.getRangeAt(i).cloneContents());
   }
-  // Rendered diagrams and raw SVG do not serialize to Markdown; drop them.
-  wrapper.querySelectorAll('svg, .mc-mermaid').forEach((n) => n.remove());
-  stripViewerChrome(wrapper);
-  await materializeMedia(wrapper);
-  const md = (await htmlToMarkdown(wrapper.innerHTML)).trim();
-  return md || sel.toString();
+  const md = await renderedMarkdown(fragments);
+  return md === '' ? sel.toString() : md;
 }
 
 /**
@@ -1575,9 +1625,7 @@ async function selectionMarkdown(): Promise<string> {
  */
 async function copyTableMarkdown(table: HTMLElement): Promise<void> {
   // The reshaping lives in table.ts, next to the other serializer and away from
-  // the clipboard, so it can be unit-tested against real grid markup. It also
-  // owns the round trip for pipes in the data, which have to survive Turndown as
-  // a placeholder, so the conversion is handed to it rather than called here.
+  // the clipboard, so it can be unit-tested against real grid markup.
   // A Word table can hold a picture, which is a blob: URL on screen and has to
   // leave as a data: URI like everywhere else; the clone keeps that off the
   // live table.

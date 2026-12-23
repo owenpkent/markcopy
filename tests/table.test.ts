@@ -146,6 +146,24 @@ describe('tableToMarkdown', () => {
     expect(md).toContain('x y');
   });
 
+  it('keeps a cell with paragraphs, a list or a nested table on one row', async () => {
+    const table = build(
+      '<thead><tr><th>a</th><th>b</th></tr></thead><tbody>' +
+        '<tr><td><p>one</p><p>two</p></td><td>1</td></tr>' +
+        '<tr><td><ul><li>three</li><li><b>four</b></li></ul></td><td>2</td></tr>' +
+        '<tr><td><table><tbody><tr><td>five</td><td>six</td></tr></tbody></table></td><td>3</td></tr>' +
+        '</tbody>',
+    );
+    const md = await tableToMarkdown(table, convert);
+    expect(md.trim().split('\n')).toEqual([
+      '| a | b |',
+      '| --- | --- |',
+      '| one two | 1 |',
+      '| three **four** | 2 |',
+      '| five six | 3 |',
+    ]);
+  });
+
   it('expands a merged cell so the columns line up', async () => {
     const table = build(
       '<thead><tr><th>H</th><th>I</th><th>J</th></tr></thead>' +

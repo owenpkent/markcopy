@@ -178,6 +178,25 @@ export async function materializeMedia(
   );
 }
 
+/**
+ * The most picture data a Markdown copy may hold, in characters. A string stops
+ * at about 512 million; this leaves room for the conversion to work in.
+ */
+export const MAX_INLINED_CHARS = 256 * 1024 * 1024;
+
+/**
+ * Whether the pictures materializeMedia() wrote into `root` still fit in one
+ * string. The host caps each file once, but a picture used twenty times is
+ * written out twenty times, so ask this before serializing `root`.
+ */
+export function inlinedMediaFits(root: ParentNode, maxChars = MAX_INLINED_CHARS): boolean {
+  let total = 0;
+  root.querySelectorAll('img').forEach((img) => {
+    total += img.getAttribute('src')?.length ?? 0;
+  });
+  return total <= maxChars;
+}
+
 async function toDataUri(blob: Blob, maxSide: number): Promise<string> {
   // An SVG is already small and scales itself, and a canvas redraw of one
   // without an intrinsic size is unreliable (the Word and PowerPoint exports

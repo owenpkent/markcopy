@@ -39,7 +39,7 @@ Slides keep their real layout, positioned the way the file positions them, but t
 - **A picture keeps its alt text.**
 - **Speaker notes appear under each slide**, on by default (`markcopy.pptx.showNotes`); they come along whenever you copy the slide.
 
-Every slide is its own right-click block, so **Copy Block**, and **PNG** under **Copy as**, work per slide exactly as they do for a block in the Markdown preview. **Markdown** under **Copy as** needs a selection: with nothing selected it currently copies empty text, so select the slide's text first. A table on a slide gets the same full table menu (CSV, TSV, PNG) a Markdown table does.
+Every slide is its own right-click block, so **Copy Block**, and **Markdown** and **PNG** under **Copy as**, work per slide. **Markdown** converts what is on the slide, with its speaker notes. Code on a slide comes out as ordinary paragraphs, because a slide does not mark text as code. A table on a slide gets the same full table menu (CSV, TSV, PNG) a Markdown table does.
 
 **Charts, SmartArt, OLE objects, and embedded media are drawn as labelled placeholders** naming what they are, never as blanks. Pretending to render a chart would be worse than admitting there is one. Transitions and animations are not rendered either; a preview is a still document, not a player.
 

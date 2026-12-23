@@ -24,6 +24,31 @@ async function getTurndown(): Promise<TurndownService> {
   });
   turndown.use(gfm);
 
+  // Text on screen has to still be there when the Markdown is rendered. Turndown
+  // escapes most of Markdown's own syntax but not `~~`, and not HTML's, so a literal `<TBD>` came back as
+  // an unknown tag, which shows as nothing, and `&copy;` as a sign. This is where
+  // text becomes Markdown, so it holds for every copy, and code (which Turndown
+  // does not pass here) stays as it is. Only what could start a tag or an entity is
+  // touched: `a < b & c` reads the same. The end of a node counts, because the rest
+  // of the tag may be in the next one.
+  const escapeMarkdown = turndown.escape.bind(turndown);
+  turndown.escape = (text) =>
+    escapeMarkdown(text)
+      .replace(/<(?=[a-z/!?]|$)/gi, '\\<')
+      .replace(/&(?=#?\w+;|$)/g, '&amp;')
+      .replace(/~~/g, '~\\~');
+
+  // The plugin writes a cell as it comes. A '|' in it would end the cell and a line
+  // break the row, and the values after either would move or vanish. Done on the
+  // finished cell, so it covers code, links and alt text too.
+  turndown.addRule('mcTableCell', {
+    filter: ['th', 'td'],
+    replacement: (cell, node) => {
+      const text = cell.trim().replace(/\n\s*/g, ' ').replace(/\|/g, '\\|');
+      return `${node.parentNode?.firstChild === node ? '| ' : ' '}${text} |`;
+    },
+  });
+
   // Restore LaTeX from a rendered KaTeX element instead of serializing its spans.
   // The original source is stashed on `data-tex` by renderKatex().
   turndown.addRule('mcMath', {

@@ -81,33 +81,19 @@ function expandSpans(table: HTMLElement): void {
   });
 }
 
-// Turndown builds a GFM row by joining cells with '|', and neither it nor its
-// GFM plugin escapes a '|' inside a cell: one in the data closes the cell early
-// and the row grows a column that nothing else has. Escaping it in the DOM does
-// not survive either, because Turndown rewrites the backslash on the way out. So
-// the character rides through the conversion as a private-use placeholder, which
-// Turndown passes through untouched, and `tableToMarkdown` restores it after.
-const PIPE_PLACEHOLDER = '\uE000';
+// What a Word or PowerPoint cell can hold besides a run of text. Each is a line of
+// its own in Markdown, and a line break ends the row it is in.
+const CELL_BLOCKS =
+  'br,p,div,ul,ol,li,h1,h2,h3,h4,h5,h6,blockquote,pre,table,caption,colgroup,thead,tbody,tfoot,tr,td,th';
 
-/** Make every cell's text safe to sit inside one GFM table cell. */
-function escapeCellText(root: HTMLElement): void {
-  const doc = root.ownerDocument;
-  // A line break inside a cell ends the Markdown row, splitting one row across
-  // two lines and corrupting every column after it.
-  root.querySelectorAll('br').forEach((br) => br.replaceWith(doc.createTextNode(' ')));
-
-  // Collected before editing: rewriting nodeValue while walking is undefined
-  // behaviour for a TreeWalker.
-  const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT */);
-  const texts: Text[] = [];
-  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    texts.push(node as Text);
-  }
-  for (const text of texts) {
-    const value = text.nodeValue ?? '';
-    if (value.includes('|') || /[\r\n]/.test(value)) {
-      text.nodeValue = value.replace(/\|/g, PIPE_PLACEHOLDER).replace(/\s*[\r\n]+\s*/g, ' ');
-    }
+/** Reduce the line breaks, paragraphs, lists and nested tables in every cell to text on one line. */
+function flattenCellBlocks(table: HTMLElement): void {
+  const doc = table.ownerDocument;
+  for (const cell of ownRows(table).flatMap((tr) => Array.from(tr.cells))) {
+    cell.querySelectorAll(CELL_BLOCKS).forEach((block) => {
+      // The spaces keep neighbours apart; Turndown collapses any it does not need.
+      block.replaceWith(doc.createTextNode(' '), ...block.childNodes, doc.createTextNode(' '));
+    });
   }
 }
 
@@ -146,7 +132,7 @@ export function tableToDelimited(table: HTMLElement, delimiter: string): string 
 /**
  * A copy of `table` reshaped into something Turndown will emit as a GFM table.
  *
- * Four things have to happen, and none of them are cosmetic:
+ * Five things have to happen, and none of them are cosmetic:
  *
  *  1. Drop the viewer's chrome (`data-mc-ignore`): the row-number gutter, and a
  *     spreadsheet sheet's A/B/C header, which labels the grid rather than being
@@ -161,6 +147,8 @@ export function tableToDelimited(table: HTMLElement, delimiter: string): string 
  *  4. Pad that header out to the widest row. A merged title cell promoted from
  *     row 1 is one cell wide against a three-column body, and a GFM table with
  *     fewer header cells than body cells renders with the extra columns dropped.
+ *  5. Keep each row on one line: paragraphs, lists and line breaks inside a cell
+ *     become spaces, since a GFM row ends at the first newline.
  *
  * Returns a detached clone; the live table is never touched.
  */
@@ -169,8 +157,8 @@ export function prepareTableForMarkdown(table: HTMLElement): HTMLElement {
   const clone = table.cloneNode(true) as HTMLElement;
 
   clone.querySelectorAll('[data-mc-ignore]').forEach((n) => n.remove());
+  flattenCellBlocks(clone);
   expandSpans(clone);
-  escapeCellText(clone);
   clone.querySelectorAll('tr').forEach((tr) => {
     if ((tr as HTMLTableRowElement).cells.length === 0) {
       tr.remove();
@@ -210,17 +198,27 @@ export function prepareTableForMarkdown(table: HTMLElement): HTMLElement {
 }
 
 /**
- * `table` as a GFM table, with the pipes in its data escaped.
+ * `table` as a GFM table.
  *
  * `convert` is the Turndown wrapper, injected so this stays testable without
- * pulling the lazy Turndown import into a unit test.
+ * pulling the lazy Turndown import into a unit test. It also makes the text in
+ * the cells safe (see src/webview/markdownConvert.ts).
  */
 export async function tableToMarkdown(
   table: HTMLElement,
   convert: (html: string) => Promise<string>,
 ): Promise<string> {
-  const md = await convert(prepareTableForMarkdown(table).outerHTML);
-  return md.split(PIPE_PLACEHOLDER).join('\\|');
+  return convert(prepareTableForMarkdown(table).outerHTML);
+}
+
+/** Reshape every table in `root`, a detached clone, as `prepareTableForMarkdown` does. */
+export function prepareTablesForMarkdown(root: HTMLElement): void {
+  root.querySelectorAll<HTMLElement>('table').forEach((table) => {
+    // A nested table is dealt with as part of the cell that holds it.
+    if (!table.parentElement?.closest('table')) {
+      table.replaceWith(prepareTableForMarkdown(table));
+    }
+  });
 }
 
 export function escapeField(value: string, delimiter: string): string {
