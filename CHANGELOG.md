@@ -17,6 +17,7 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 ### Maintenance
 
 - Dependency advisory: the lockfile has es-toolkit 1.54.0, which fixes a high-severity advisory about its `template` function running code placed in its options ([GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877), #388). es-toolkit comes with Mermaid, which is in the extension, but Mermaid does not use `template`, and that function is not in the published 2.0.0 package. `npm audit` reports no vulnerabilities.
+- Fuzzing: a nightly `markdown-html` failure was a false alarm in the script-address check, now fixed, with the input kept as a seed. The check dropped every control character before looking for `javascript:`, while a browser drops only tabs and newlines inside an address, so a form address with a DEL character inside the word was reported although no browser runs it. The URL parser now decides. No change to the extension ([#389](https://github.com/owenpkent/markcopy/issues/389)).
 
 ### Planned
 

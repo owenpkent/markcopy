@@ -29,18 +29,20 @@ let sanitized = 0;
 export const SESSION_SECONDS = 90;
 
 const URL_ATTRS = ['href', 'src', 'xlink:href', 'action', 'formaction', 'data', 'poster'];
-const SCRIPT_URL = /^(?:javascript|vbscript):/i;
+const SCRIPT_PROTOCOLS = new Set(['javascript:', 'vbscript:']);
 
-// A browser ignores tabs, newlines and control characters inside a scheme.
-function stripControls(value: string): string {
-  let out = '';
-  for (const ch of value) {
-    const code = ch.codePointAt(0)!;
-    if (code > 0x20 && (code < 0x7f || code > 0x9f)) {
-      out += ch;
-    }
+/**
+ * Whether a browser reads `value` as a script URL. The URL parser decides, since
+ * it is the one browsers follow: it drops tabs and newlines anywhere, and control
+ * characters and spaces only at the ends. A filter that dropped every control
+ * character took `jav\x7fascript:`, which is a relative URL, for a finding (#389).
+ */
+export function isScriptUrl(value: string): boolean {
+  try {
+    return SCRIPT_PROTOCOLS.has(new URL(value, 'https://doc.invalid/').protocol);
+  } catch {
+    return false;
   }
-  return out;
 }
 
 // A manual walk, not querySelectorAll: under the fuzzer jsdom's selector engine
@@ -73,10 +75,7 @@ function check(html: string): void {
       if (/^on/i.test(attr.name)) {
         throw new Error(`${attr.name} survived sanitizing: ${clean()}`);
       }
-      if (
-        URL_ATTRS.includes(attr.name.toLowerCase()) &&
-        SCRIPT_URL.test(stripControls(attr.value))
-      ) {
+      if (URL_ATTRS.includes(attr.name.toLowerCase()) && isScriptUrl(attr.value)) {
         throw new Error(`${attr.name}=${attr.value} survived sanitizing: ${clean()}`);
       }
     }
