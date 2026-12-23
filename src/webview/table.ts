@@ -89,6 +89,22 @@ function expandSpans(table: HTMLElement): void {
 // Turndown passes through untouched, and `tableToMarkdown` restores it after.
 const PIPE_PLACEHOLDER = '\uE000';
 
+// What a Word or PowerPoint cell can hold besides a run of text. Turndown puts a
+// blank line around each, which ends the row it is in.
+const CELL_BLOCKS =
+  'p,div,ul,ol,li,h1,h2,h3,h4,h5,h6,blockquote,pre,table,caption,colgroup,thead,tbody,tfoot,tr,td,th';
+
+/** Reduce the paragraphs, lists and nested tables in every cell to text on one line. */
+function flattenCellBlocks(table: HTMLElement): void {
+  const doc = table.ownerDocument;
+  for (const cell of ownRows(table).flatMap((tr) => Array.from(tr.cells))) {
+    cell.querySelectorAll(CELL_BLOCKS).forEach((block) => {
+      // The spaces keep neighbours apart; Turndown collapses any it does not need.
+      block.replaceWith(doc.createTextNode(' '), ...block.childNodes, doc.createTextNode(' '));
+    });
+  }
+}
+
 /** Make every cell's text safe to sit inside one GFM table cell. */
 function escapeCellText(root: HTMLElement): void {
   const doc = root.ownerDocument;
@@ -146,7 +162,7 @@ export function tableToDelimited(table: HTMLElement, delimiter: string): string 
 /**
  * A copy of `table` reshaped into something Turndown will emit as a GFM table.
  *
- * Four things have to happen, and none of them are cosmetic:
+ * Five things have to happen, and none of them are cosmetic:
  *
  *  1. Drop the viewer's chrome (`data-mc-ignore`): the row-number gutter, and a
  *     spreadsheet sheet's A/B/C header, which labels the grid rather than being
@@ -161,6 +177,8 @@ export function tableToDelimited(table: HTMLElement, delimiter: string): string 
  *  4. Pad that header out to the widest row. A merged title cell promoted from
  *     row 1 is one cell wide against a three-column body, and a GFM table with
  *     fewer header cells than body cells renders with the extra columns dropped.
+ *  5. Keep each row on one line: paragraphs, lists and line breaks inside a cell
+ *     become spaces, since a GFM row ends at the first newline.
  *
  * Returns a detached clone; the live table is never touched.
  */
@@ -169,6 +187,7 @@ export function prepareTableForMarkdown(table: HTMLElement): HTMLElement {
   const clone = table.cloneNode(true) as HTMLElement;
 
   clone.querySelectorAll('[data-mc-ignore]').forEach((n) => n.remove());
+  flattenCellBlocks(clone);
   expandSpans(clone);
   escapeCellText(clone);
   clone.querySelectorAll('tr').forEach((tr) => {
@@ -219,7 +238,27 @@ export async function tableToMarkdown(
   table: HTMLElement,
   convert: (html: string) => Promise<string>,
 ): Promise<string> {
-  const md = await convert(prepareTableForMarkdown(table).outerHTML);
+  return restorePipes(await convert(prepareTableForMarkdown(table).outerHTML));
+}
+
+/**
+ * Everything in `root` as Markdown, with each table in it reshaped as
+ * `tableToMarkdown` does. Changes `root`, so hand it a detached clone.
+ */
+export async function blockWithTablesToMarkdown(
+  root: HTMLElement,
+  convert: (html: string) => Promise<string>,
+): Promise<string> {
+  root.querySelectorAll<HTMLElement>('table').forEach((table) => {
+    // A nested table is dealt with as part of the cell that holds it.
+    if (!table.parentElement?.closest('table')) {
+      table.replaceWith(prepareTableForMarkdown(table));
+    }
+  });
+  return restorePipes(await convert(root.innerHTML));
+}
+
+function restorePipes(md: string): string {
   return md.split(PIPE_PLACEHOLDER).join('\\|');
 }
 

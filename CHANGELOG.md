@@ -14,6 +14,8 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - **Video and Audio Notes in a short pane no longer hide the scrubber.** With the panel under the stage in a pane under about 500 px high (an editor above an open terminal, say), the panel covered the scrubber and its note markers, and the notes list shrank to nothing. The review now scrolls as one page there, with the video, transport and scrubber at their least sizes and room for a note card in the panel. With the panel beside the video, a pane under about 310 px high scrolls the video column instead of running under the status line.
 - **A long draft no longer squeezes the notes out of the panel under the video.** A note of several lines, more so with a range set, could leave the list no height at all, with the cards out of reach. The list now keeps room for a card and the panel grows instead, scrolling the review if it has to.
 - **Copy as > Markdown works on a slide.** In the PowerPoint preview, right-clicking a slide with nothing selected and choosing **Copy as > Markdown** put empty text on the clipboard and said "Copied". It now copies the slide as Markdown: its title, text, lists, tables and notes. A slide with nothing on it says "Nothing to copy" and leaves the clipboard alone.
+- **A table cell with several paragraphs or bullets stays on one row when copied as Markdown.** In a Word document or a slide, such a cell broke its row in two, and the values after it were lost.
+- **The last copy wins.** A copy that had to wait, for a large picture say, could finish after a newer one and replace it on the clipboard. It now gives way to the newer copy.
 
 ### Maintenance
 

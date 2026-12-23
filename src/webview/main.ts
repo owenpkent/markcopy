@@ -2,8 +2,15 @@ import type MermaidApi from 'mermaid';
 import type KatexApi from 'katex';
 import DOMPurify from 'dompurify';
 import { htmlToMarkdown } from './markdownConvert';
-import { addMedia, applyMedia, beginMediaSet, materializeMedia, snapshotMedia } from './ooxmlMedia';
-import { tableToDelimited, tableToMarkdown } from './table';
+import {
+  addMedia,
+  applyMedia,
+  beginMediaSet,
+  inlinedMediaFits,
+  materializeMedia,
+  snapshotMedia,
+} from './ooxmlMedia';
+import { blockWithTablesToMarkdown, tableToDelimited, tableToMarkdown } from './table';
 import {
   captureGridState,
   enhanceCsvTables,
@@ -1056,7 +1063,7 @@ function copyGroups(target: HTMLElement, hasSelection: boolean): CopyGroup[] {
       noun: 'Selection',
       actions: [
         { label: 'Rich Text', run: () => copyRichFromSelection() },
-        { label: 'Markdown', run: async () => copyText(await selectionMarkdown()) },
+        { label: 'Markdown', run: () => copySelectionMarkdown() },
       ],
     });
   }
@@ -1529,9 +1536,19 @@ async function copyBlockMarkdown(block: HTMLElement): Promise<void> {
   // A deck has no source text (the host sends ''): its slides carry a line number
   // only to be right-click blocks, so there is nothing to slice. What is on
   // screen is converted instead, as for a selection.
+  const isLatest = claimCopy();
   const hasSource = sourceLines.some((line) => line !== '');
-  const md = hasSource ? blockMarkdown(block) : await renderedMarkdown(block.cloneNode(true));
-  if (md) {
+  const md = hasSource
+    ? blockMarkdown(block)
+    : await renderedMarkdown([block.cloneNode(true)], (root) =>
+        blockWithTablesToMarkdown(root, htmlToMarkdown),
+      );
+  if (!isLatest()) {
+    return;
+  }
+  if (md === undefined) {
+    toast(TOO_LARGE);
+  } else if (md) {
     copyText(md);
   } else {
     toast('Nothing to copy');
@@ -1556,18 +1573,39 @@ function blockMarkdown(block: HTMLElement): string {
   return sourceLines.slice(start, end).join('\n').trim();
 }
 
-/** Convert a detached copy of rendered content to Markdown, without the viewer's own chrome. */
-async function renderedMarkdown(...nodes: Node[]): Promise<string> {
+const TOO_LARGE = 'Too many large pictures to copy as Markdown';
+
+/**
+ * Convert a detached copy of rendered content to Markdown, without the viewer's
+ * own chrome. Undefined when its pictures come to more than a copy can hold.
+ */
+async function renderedMarkdown(
+  nodes: Node[],
+  convert: (root: HTMLElement) => Promise<string>,
+): Promise<string | undefined> {
   const wrapper = document.createElement('div');
   wrapper.append(...nodes);
   // Rendered diagrams and raw SVG do not serialize to Markdown; drop them.
   wrapper.querySelectorAll('svg, .mc-mermaid').forEach((n) => n.remove());
   stripViewerChrome(wrapper);
   await materializeMedia(wrapper);
-  return (await htmlToMarkdown(wrapper.innerHTML)).trim();
+  return inlinedMediaFits(wrapper) ? (await convert(wrapper)).trim() : undefined;
 }
 
-async function selectionMarkdown(): Promise<string> {
+async function copySelectionMarkdown(): Promise<void> {
+  const isLatest = claimCopy();
+  const md = await selectionMarkdown();
+  if (!isLatest()) {
+    return;
+  }
+  if (md === undefined) {
+    toast(TOO_LARGE);
+  } else {
+    copyText(md);
+  }
+}
+
+async function selectionMarkdown(): Promise<string | undefined> {
   // Exact: serialize just the selected fragment back to Markdown. Verbatim
   // source slicing is not possible (we only have block-level line mapping), so
   // the selected rendered HTML is converted with Turndown. This handles partial
@@ -1580,7 +1618,8 @@ async function selectionMarkdown(): Promise<string> {
   for (let i = 0; i < sel.rangeCount; i++) {
     fragments.push(sel.getRangeAt(i).cloneContents());
   }
-  return (await renderedMarkdown(...fragments)) || sel.toString();
+  const md = await renderedMarkdown(fragments, (root) => htmlToMarkdown(root.innerHTML));
+  return md === '' ? sel.toString() : md;
 }
 
 /**
@@ -1600,9 +1639,13 @@ async function copyTableMarkdown(table: HTMLElement): Promise<void> {
   // A Word table can hold a picture, which is a blob: URL on screen and has to
   // leave as a data: URI like everywhere else; the clone keeps that off the
   // live table.
+  const isLatest = claimCopy();
   const clone = table.cloneNode(true) as HTMLElement;
   await materializeMedia(clone);
   const md = (await tableToMarkdown(clone, htmlToMarkdown)).trim();
+  if (!isLatest()) {
+    return;
+  }
   if (md && md.includes('|')) {
     copyText(md);
   } else {
@@ -1613,16 +1656,36 @@ async function copyTableMarkdown(table: HTMLElement): Promise<void> {
 // ---------------------------------------------------------------------------
 // Clipboard
 // ---------------------------------------------------------------------------
+// Several copies wait on something first: a picture to decode, Turndown to load, a
+// capture to finish. One that finishes after a newer copy would replace it, and the
+// user would paste the wrong thing after being told "Copied". So each claims its
+// turn when it starts, and writes and reports nothing once a newer one has.
+let latestCopy = 0;
+
+/** Start a copy. The result says whether it is still the newest one. */
+function claimCopy(): () => boolean {
+  const mine = ++latestCopy;
+  return () => mine === latestCopy;
+}
+
+// Copies with nothing to wait for count too: writeClipboard and the browser's own
+// Ctrl+C both arrive here.
+document.addEventListener('copy', () => void claimCopy(), true);
+
 function copyText(text: string): void {
   writeClipboard(null, text);
   toast('Copied');
 }
 
 async function copyRichText(el: HTMLElement): Promise<void> {
+  const isLatest = claimCopy();
   const clone = inlineStyledClone(el);
   // Async, but writeClipboard's execCommand still runs inside the click's
   // transient activation window (seconds), which a few image decodes fit in.
   await materializeMedia(clone);
+  if (!isLatest()) {
+    return;
+  }
   writeClipboard(`<div>${clone.outerHTML}</div>`, visibleText(el));
   toast('Copied as rich text');
 }
@@ -1717,6 +1780,7 @@ async function copyRichFromSelection(): Promise<void> {
   if (!sel || sel.rangeCount === 0) {
     return;
   }
+  const isLatest = claimCopy();
   const wrapper = document.createElement('div');
   wrapper.appendChild(sel.getRangeAt(0).cloneContents());
   content.appendChild(wrapper); // attach so computed styles resolve
@@ -1732,6 +1796,9 @@ async function copyRichFromSelection(): Promise<void> {
     plain = blockText(wrapper);
   }
   wrapper.remove();
+  if (!isLatest()) {
+    return;
+  }
   writeClipboard(html, plain);
   toast('Copied selection as rich text');
 }
@@ -1762,12 +1829,16 @@ function writeClipboard(html: string | null, plain: string): void {
 // preview theme (KaTeX and text inherit their color, so a dark theme would
 // otherwise render invisibly on the white background).
 async function copyPng(el: HTMLElement): Promise<void> {
+  const isLatest = claimCopy();
   // mc-copy-clean hides the viewer's own chrome (the CSV grid's row-number
   // gutter) for the duration of the capture, so the image is the data.
   el.classList.add('mc-force-light', 'mc-copy-clean');
   try {
     const { toBlob } = await import('html-to-image');
     const blob = await toBlob(el, { pixelRatio: 2, backgroundColor: '#ffffff' });
+    if (!isLatest()) {
+      return;
+    }
     if (blob && navigator.clipboard && 'write' in navigator.clipboard) {
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
       toast('Copied as PNG');
@@ -1775,7 +1846,9 @@ async function copyPng(el: HTMLElement): Promise<void> {
       toast('PNG copy not supported here');
     }
   } catch {
-    toast('PNG copy failed');
+    if (isLatest()) {
+      toast('PNG copy failed');
+    }
   } finally {
     el.classList.remove('mc-force-light', 'mc-copy-clean');
   }
