@@ -10,7 +10,7 @@ worded on the page as a fact about the format.
 Builds on, and does not duplicate: PR #279 (`feat/polyglot-detection`, the signature
 table in `src/binary/signatures.ts` and `readAppended`) and the branch
 `feat/encryption-labels` (per-entry zip encryption labels in `src/pkg/zipRange.ts`).
-Neither is merged; see [Composition](#composition-with-pr-279-and-the-encryption-branch).
+Both have since merged; see [Composition](#composition-with-pr-279-and-the-encryption-branch).
 
 ## Sources and tags
 

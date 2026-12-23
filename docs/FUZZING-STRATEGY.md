@@ -208,7 +208,7 @@ Ordered by risk; each step lands with its tests and its measurement.
   `msi.ts`, `deb.ts`, `alpine.ts`, and build AXML attributes on `Object.create(null)`;
   unit tests with `constructor` and `__proto__` for each.
 - Per-format `pkg-<format>` variants in `fuzz/run.js` and the nightly matrix.
-- `scripts/make-fuzz-seeds.ts` writes seeds for `pe` and every `pkg` format from the
+- `scripts/make-fuzz-seeds.js` writes seeds for `pe` and every `pkg` format from the
   fixture builders; seeds committed under the TESTING caps.
 - Dictionaries `fuzz/dict/pe.dict` and `fuzz/dict/pkg.dict`.
 - The `blend` target for Blender files, with seeds and `fuzz/dict/blend.dict` (see "Blender files" below).
