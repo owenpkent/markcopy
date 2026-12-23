@@ -22,7 +22,7 @@ Copy the whole document or just a selection as rich text. It pastes formatted in
 
 Right-click copy is per element, with a short top-level menu that names whatever you clicked and a **Copy as** submenu for every other format:
 
-- Link or email address: top level copies the target itself, as **Copy Link** or **Copy Email Address** (the address without its `mailto:` or any `?subject=`); **Copy as** has **Link Text** and a ready-made **Markdown** link. It leads the menu, ahead of a selection, since right-clicking a link names a single thing.
+- Link or email address: top level copies the target itself, as **Copy Link** or **Copy Email Address** (the address without its `mailto:` or any `?subject=`); **Copy as** has **Link Text**, a ready-made **Markdown** link and, for an email link, **Link Address** (the full `mailto:`). It leads the menu, ahead of a selection, since right-clicking a link names a single thing.
 - Selection: top level copies **Rich Text**; **Copy as** has **Markdown**.
 - Code block: top level copies **Plain Text**.
 - Table: top level copies **Rich Text**; **Copy as** has **Markdown**, **CSV**, **TSV** (both paste as real cells in Excel and Google Sheets), and **PNG**. This is also how a spreadsheet sheet leaves as a Markdown table.

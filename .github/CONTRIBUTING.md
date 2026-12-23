@@ -28,7 +28,7 @@ npm run watch       # rebuild the extension host and webviews on change
 
 1. `check-types` (`tsc --noEmit`) type-checks the whole tree without emitting.
 2. `build:ext` (`esbuild.js`) bundles the Node extension to `dist/extension.js` and the file-information worker (`src/fileInfoWorker.ts`) to `dist/fileInfoWorker.js`.
-3. `build:web` (`esbuild.web.js`) bundles the webview to `media/webview.js`, plus `media/pdf.js` and `media/pdf.worker.js` for the PDF preview and `media/stl.js` (Three.js bundled in) for the STL preview, `media/video.js` for the video player, `media/gif.js` for the GIF viewer, and `media/image.js` for the image viewer.
+3. `build:web` (`esbuild.web.js`) bundles the webview to `media/webview.js`, plus `media/pdf.js` and `media/pdf.worker.js` for the PDF preview and `media/stl.js` (Three.js bundled in) for the STL preview, `media/video.js` for the video player, `media/gif.js` for the GIF viewer, `media/image.js` for the image viewer, and `media/audio.js` for the audio player.
 
 See [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) for why there are separate bundles.
 
@@ -115,7 +115,7 @@ To debug the webview itself, open **Developer: Open Webview Developer Tools** fr
 | `src/render.ts`                                                   | markdown-it setup and source-line mapping.                                                                                                                               |
 | `src/pdfExport.ts`                                                | Host: Save as PDF (browser discovery, `--print-to-pdf`, export page, print CSS).                                                                                         |
 | `src/webview/main.ts`                                             | Markdown webview: rendering, context-menu entry tree, clipboard, PNG, Mermaid.                                                                                           |
-| `src/webview/menu.ts`                                             | Shared context-menu engine (`MenuEntry`, `MenuController`, `createMenu`) used by the Markdown, PDF, video, GIF, and image webviews.                                      |
+| `src/webview/menu.ts`                                             | Shared context-menu engine (`MenuEntry`, `MenuController`, `createMenu`) used by all seven webviews.                                                                     |
 | `src/webview/scrollSync.ts`                                       | Scroll-sync interpolation (pure, unit-tested).                                                                                                                           |
 | `src/pdfEditor.ts`                                                | Host: read-only custom editor for `.pdf` files.                                                                                                                          |
 | `src/webview/pdf.ts`                                              | PDF webview: pdf.js rendering, page/text copy actions, and its context-menu entry tree.                                                                                  |
@@ -129,6 +129,7 @@ To debug the webview itself, open **Developer: Open Webview Developer Tools** fr
 | `src/ooxml/`                                                      | Host: the container code shared by the xlsx, docx, and pptx code (zip, XML, rels, XHTML).                                                                                |
 | `src/pptxEditor.ts`                                               | Host: read-only custom editor for `.pptx` / `.pptm` files.                                                                                                               |
 | `src/pptx/`                                                       | Host: the deck reader (`read/`) and the Save as PowerPoint writer (`write/`).                                                                                            |
+| `src/docxEditor.ts`, `src/docx/read/`                             | Host: read-only custom editor for `.docx` / `.docm` files, and the reader behind it.                                                                                     |
 | `src/docxExport.ts`, `src/docx/`                                  | Host: Save as Word, the `.docx` writer.                                                                                                                                  |
 | `src/exeEditor.ts`, `src/pe/`                                     | Host: read-only custom editor for `.exe`, `.dll` and related files, and the PE reader behind it.                                                                         |
 | `src/packageEditor.ts`, `src/pkg/`                                | Host: read-only custom editor for packages and installers (`.deb`, `.rpm`, `.msi`, `.dmg`, `.pkg`, `.apk`, `.jar`, `.so`, `.dylib` and more), and one reader per format. |
@@ -136,11 +137,15 @@ To debug the webview itself, open **Developer: Open Webview Developer Tools** fr
 | `src/fileInfoEditor.ts`, `src/fileInfoTask.ts`                    | Host: the scaffold the file-information previews share (confirmation page, then a read), and the task that reads one file.                                               |
 | `src/isolate.ts`, `src/fileInfoWorker.ts`                         | Host: starts the worker thread (256 MB heap, 15 seconds) the files are read in, and the worker's entry, built to `dist/fileInfoWorker.js`.                               |
 | `src/fileInspect.ts`, `src/binary/`                               | Host: SHA-256 and fetching a remote file, and the page-cached reader, ranged file access, text cleaning and HTML helpers the previews share.                             |
-| `src/stlEditor.ts`                                                | Host: read-only custom editor for `.stl` files.                                                                                                                          |
-| `src/webview/stl.ts`                                              | STL webview: the Three.js scene, orbit controls, and the toolbar.                                                                                                        |
+| `src/stlEditor.ts`                                                | Host: read-only custom editor for 3D models and sliced prints (`.stl`, `.3mf`, `.glb`, `.step`, `.obj`, `.gcode` and more).                                              |
+| `src/webview/stl.ts`                                              | 3D webview: the Three.js scene, orbit controls, and the toolbar.                                                                                                         |
 | `src/webview/stlInfo.ts`                                          | STL sniffing and the pre-allocation guards (pure, unit-tested).                                                                                                          |
 | `src/imageEditor.ts`, `src/webview/image.ts`                      | Host and webview: the image viewer, with Back and Next through the folder's images.                                                                                      |
-| `src/imageReview.ts`, `src/review/`, `src/webview/imageReview.ts` | Image Notes and Video Notes: the shared `NotesSession`, the `.review.yaml` sidecar reader and writer, and the notes UI.                                                  |
+| `src/videoEditor.ts`, `src/webview/video.ts`                      | Host and webview: the video player. `src/videoProxy.ts` converts what the player cannot play, with ffmpeg.                                                               |
+| `src/audioEditor.ts`, `src/webview/audio.ts`                      | Host and webview: the audio player.                                                                                                                                      |
+| `src/gifEditor.ts`, `src/webview/gif.ts`                          | Host and webview: the GIF viewer.                                                                                                                                        |
+| `src/texEditor.ts`, `src/texCompile.ts`                           | Host: the LaTeX preview, which compiles to a PDF and shows it in the PDF webview.                                                                                        |
+| `src/imageReview.ts`, `src/review/`, `src/webview/imageReview.ts` | Image Notes, Video Notes, Audio Notes and Markdown comments: the shared `NotesSession`, the `.review.yaml` sidecar reader and writer, and the notes UI.                  |
 | `src/webview/markdownConvert.ts`                                  | HTML-to-Markdown via Turndown (pure, unit-tested).                                                                                                                       |
 | `tests/`                                                          | Vitest unit tests.                                                                                                                                                       |
 | `tests/webview/harness.ts`                                        | Boots the real preview bundle in jsdom; the driver the E2E tests run on.                                                                                                 |
@@ -174,7 +179,7 @@ New or changed steps in `.github/workflows/` must:
 
 ## Adding a context-menu action
 
-1. Add a `MenuEntry` (see `src/webview/menu.ts` for the kinds: `item`, `submenu`, `label`, `divider`, `radio`, `checkbox`) in `buildMenu()` in `src/webview/main.ts` (or the equivalent in `src/webview/pdf.ts`, `video.ts`, `gif.ts` or `image.ts`), gated on the element type you detect with `target.closest(...)`. A new format for an existing element usually just adds another `item` to its `Copy as` submenu rather than a new top-level row.
+1. Add a `MenuEntry` (see `src/webview/menu.ts` for the kinds: `item`, `submenu`, `label`, `divider`, `radio`, `checkbox`) in `buildMenu()` in `src/webview/main.ts` (or the equivalent in `src/webview/pdf.ts`, `stl.ts`, `video.ts`, `audio.ts`, `gif.ts` or `image.ts`), gated on the element type you detect with `target.closest(...)`. A new format for an existing element usually just adds another `item` to its `Copy as` submenu rather than a new top-level row.
 2. Implement the copy in a helper (`copyText`, `copyRichText`, `copyPng`, or a new one) and call `toast()` on success.
 3. Document it in the [Copy Matrix](../docs/COPY-MATRIX.md).
 
@@ -190,13 +195,12 @@ git add -A && git commit -m "chore: release x.y.z"
 git push -u origin release/x.y.z       # open a PR, merge it once CI is green (main is protected)
 git checkout main && git pull --ff-only
 git tag -a vx.y.z -m vx.y.z            # tag the merge commit
-git push origin vx.y.z
-npm run vsix                     # build + package -> markcopy-<version>.vsix
-npm run publish:vsce -- --packagePath markcopy-<version>.vsix # VS Code Marketplace
-npm run publish:ovsx -- markcopy-<version>.vsix               # Open VSX
+git push origin vx.y.z                 # starts .github/workflows/release.yml
 ```
 
-Regenerate the icon or screenshots with `npm run icon` / `npm run screenshot` before committing if visuals changed. The release is cut in git before anything is published; see [RELEASING.md](../docs/RELEASING.md) for the full two-phase walkthrough.
+The tag builds and attests one VSIX and attaches it to a GitHub Release. Smoke-test that file, then approve the `release` environment, and the workflow publishes it to both registries. Do not publish a local build by hand: the only manual route is the token fallback in [RELEASING.md](../docs/RELEASING.md), and it uses the attested file.
+
+Regenerate the icon or screenshots with `npm run icon` / `npm run screenshot` before committing if visuals changed. See [RELEASING.md](../docs/RELEASING.md) for the full two-phase walkthrough.
 
 ## Filing issues
 

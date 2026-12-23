@@ -134,7 +134,7 @@ The file is streamed, not read: the player pulls ranges off disk as it plays, so
 
 ### Right-click menu
 
-Right-click the player for **Copy** (Details, File Name, Full Path), **Playback** (Loop, Autoplay, and the speed ladder), **Open Audio Notes** or **Close Audio Notes**, **View > Show Tags**, **Preferences > Theme**, **Open in Default App** and **Reveal in File Explorer**. The menu does not open over a text field, so a note's text keeps the native cut and paste menu.
+Right-click the player for **Copy** (Details, File Name, Full Path), **Playback** (Loop, Autoplay, and the speed ladder), **Open Audio Notes** or **Close Audio Notes**, **View > Show Tags**, **Preferences > Theme**, **Open in Default App** and **Reveal in File Explorer**. Over a text field, such as a note, the menu is **Cut**, **Copy**, **Paste** and **Select All** instead.
 
 The file's tags (title, artist, album and the rest) are hidden by default. **Show Tags** adds them to the details panel and to **Copy details**, and saves `markcopy.audio.showTags`. Loop and Autoplay save `markcopy.audio.loop` and `markcopy.audio.autoplay` the same way.
 
@@ -193,13 +193,13 @@ Every control is a visible button or checkbox at least 44 px square, so nothing 
 
 The panel opens by itself for two or more parts. The toolbar button (the one after Section) and the **Parts** entry at the top level of the right-click menu open and close it, and so does the close button in its header; with one part the button and the menu entry are hidden. Hiding a part leaves the 3D view and the section cut (its outline and measurements), so a section across an assembly shows only the parts that are shown. It does not change the model's bounds: the grid, the print bed fit check, the dimensions, the triangle count and the section's range stay those of the whole file, and Compare with still overlays the other model on the whole one.
 
-Right-click > **Copy parts list** puts a Markdown table on the clipboard, `| Part | Assembly | Qty | Triangles |`, one row per distinct part with the path of assemblies above it joined by `/`, and and Markdown or HTML characters in a name (`<M6>`, `**Retainer**`, a pipe, a backslash) escaped so each name pastes and renders as the literal text. It lists every part whether or not it is shown.
+Right-click > **Copy parts list** puts a Markdown table on the clipboard, `| Part | Assembly | Qty | Triangles |`, one row per distinct part with the path of assemblies above it joined by `/`, and Markdown or HTML characters in a name (`<M6>`, `**Retainer**`, a pipe, a backslash) escaped so each name pastes and renders as the literal text. It lists every part whether or not it is shown.
 
 A file's names are cut to 200 characters with control and direction-override characters removed. A model with more than 20,000 nodes keeps the first 20,000 and gathers the rest under one `More parts` row, which hides, isolates and selects as a unit; nesting deeper than 64 levels is flattened into the 64th.
 
 ### Comparing versions
 
-Right-click > **Compare with** lists up to 12 other `.stl`, `.3mf`, `.glb`, `.step` and `.stp` files found near the open one: the same folder, its `versions` subfolder, and the parent folder when the open file is itself inside a `versions` folder. They are ordered by how much of the name they share with the open file (numbers compared as numbers, a `_current` suffix ignored), so the previous version is at the top. **Browse…** opens a file picker for anything else.
+Right-click > **Compare with** lists up to 12 other `.stl`, `.3mf`, `.glb`, `.step`, `.stp` and `.obj` files found near the open one: the same folder, its `versions` subfolder, and the parent folder when the open file is itself inside a `versions` folder. They are ordered by how much of the name they share with the open file (numbers compared as numbers, a `_current` suffix ignored), so the previous version is at the top. **Browse…** opens a file picker for anything else.
 
 The second model is drawn in orange over the first, in the same file coordinates, so two versions of one design line up where they agree; where both share a surface the first shows. The overlay lists both with a color swatch, triangle count and dimensions, and the menu then offers **Show** and **Hide** for each model and **Stop Comparing**. With the section open, both outlines are drawn in the flat panel in their colors, and the readout and **Copy as > Section Measurements** give a row per model: the way to see a difference inside a part. The second file goes through the same size cap and checks as the first; if it is refused, a message appears and the first model stays. A sliced print or a G-code file cannot be compared.
 
