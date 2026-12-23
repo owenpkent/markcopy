@@ -1,0 +1,1 @@
+[^1]<form action="javascript:alert(1)"><button formaction="x">:
