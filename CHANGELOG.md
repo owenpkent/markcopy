@@ -14,6 +14,10 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - **Video and Audio Notes in a short pane no longer hide the scrubber.** With the panel under the stage in a pane under about 500 px high (an editor above an open terminal, say), the panel covered the scrubber and its note markers, and the notes list shrank to nothing. The review now scrolls as one page there, with the video, transport and scrubber at their least sizes and room for a note card in the panel. With the panel beside the video, a pane under about 310 px high scrolls the video column instead of running under the status line.
 - **A long draft no longer squeezes the notes out of the panel under the video.** A note of several lines, more so with a range set, could leave the list no height at all, with the cards out of reach. The list now keeps room for a card and the panel grows instead, scrolling the review if it has to.
 
+### Maintenance
+
+- Dependency advisory: the lockfile has es-toolkit 1.54.0, which fixes a high-severity advisory about its `template` function running code placed in its options ([GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877), #388). es-toolkit comes with Mermaid, which is in the extension, but Mermaid does not use `template`, and that function is not in the published 2.0.0 package. `npm audit` reports no vulnerabilities.
+
 ### Planned
 
 - PlantUML support.
