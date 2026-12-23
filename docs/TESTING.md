@@ -140,7 +140,7 @@ Rows marked ☑ are covered by an automated layer and are worth a glance rather 
 - [ ] ★ Open `sample.md`; its tab shows the rendered preview (`markcopy.autoPreview`), in one editor group, with no split and no text editor left beside it.
 - [ ] Headings, lists, task lists, blockquotes, links, and footnotes render GitHub-style.
 - [ ] Fenced code blocks are syntax-highlighted.
-- [ ] A fenced code block with a 400-character line (and one with a long URL that has no spaces) wraps inside the block with no sideways scrollbar, keeps its indentation on the first line, and the highlighting is intact. Right-click > **Preferences** > **Wrap code lines** unticks, the block scrolls sideways again, and `markcopy.wrapCode` is `false` in settings. **Copy Block** pasted into Word and Gmail looks the same with the setting on and off.
+- [ ] A fenced code block with a 400-character line (and one with a long URL that has no spaces) wraps inside the block with no sideways scrollbar, keeps its indentation on the first line, and the highlighting is intact. Right-click > **Preferences** > **Wrap code lines** unticks, the block scrolls sideways again, and `markcopy.wrapCode` is `false` in settings. **Copy Whole Document** pasted into Word and Gmail looks the same with the setting on and off.
 - [ ] Mermaid diagrams render and re-theme when the VS Code theme changes. A flowchart such as `flowchart LR; A[Alpha] -->|Edge| B[Beta]` shows its node text and the edge label, not empty boxes (the SVG passes through DOMPurify, which once stripped them).
 - [ ] With `"markcopy.mermaid": { "layout": "elk" }`, a flowchart still renders in the preview with no CSP errors in the webview developer tools (ELK loads as a separate chunk), and its edges are routed as orthogonal elbows rather than dagre's curves.
 - [ ] A `mindmap` diagram still renders with its radial layout (branches fanning out from the center), not a left-to-right tree.
@@ -332,7 +332,7 @@ Open [sample.docx](../sample.docx) (repo root), then a real document of your own
 - [ ] A web link and a mail link are clickable and open the browser or mail client. A bookmark link (a table of contents entry, or "numbers" in the sample) scrolls to its target. A `file:` link is plain text.
 - [ ] Monospace text (Consolas, Courier New) shows as code, and consecutive code lines form one block.
 - [ ] A document with equations (Insert > Equation in Word: a fraction, a root, a sum with limits, a matrix, an aligned equation) draws them as typeset math, display equations on their own line and inline ones in the sentence, legible in light, dark, and green themes. Right-click one: **Copy as** > **LaTeX** puts the LaTeX on the clipboard (paste it into a LaTeX editor or [katex.org](https://katex.org) and it renders the same equation) and **Copy Equation** pastes an image. With `markcopy.math` off, each equation shows its LaTeX as code instead.
-- [ ] Right-click: **Copy Block**, **Copy as** > **Markdown**, and a table's **Copy Table** / CSV work; **Search Google** works on a selection; **Save as PDF** and **Save as Word** export the whole document.
+- [ ] Select text and right-click: **Copy Selection**, **Copy as** > **Markdown**, and a table's **Copy Table** / CSV work; **Search Google** works on a selection; **Save as PDF** and **Save as Word** export the whole document.
 - [ ] Copy the whole document as rich text and paste into Word and Google Docs: headings, lists, tables and the image come across.
 - [ ] Light, dark, and green themes are all legible; the image and table borders are visible in each.
 - [ ] A header shows once at the top and a footer once at the bottom, muted, with no page number. **Copy Whole Document**: neither is in the paste.
@@ -350,7 +350,7 @@ Open [sample.pptx](../sample.pptx) (repo root), then a real deck of your own wit
 - [ ] The whole deck opens as one scrolling column of slides, each laid out as in PowerPoint. A `.pptm` opens too.
 - [ ] Speaker notes appear under their slide, and go away with `markcopy.pptx.showNotes` off.
 - [ ] A chart, SmartArt, an embedded object or a video shows a labelled placeholder, never a blank.
-- [ ] Right-click a slide: **Copy Block**, and **Copy as** > **Markdown** and **PNG**, take that slide. A table on a slide offers **Copy Table** and its CSV and TSV.
+- [ ] Right-click a slide: **Copy Block**, and **Copy as** > **PNG**, take that slide. With text selected, **Copy as** > **Markdown** gives that text. Known failure: with nothing selected, **Copy as** > **Markdown** copies empty text. A table on a slide offers **Copy Table** and its CSV and TSV.
 - [ ] **Copy Whole Document** pasted into Word reads in order: titles as headings, lists as lists, pictures present.
 - [ ] **Save as PDF**, **Save as Word** and **Save as PowerPoint** each take the whole deck.
 - [ ] With `markcopy.pptx.maxSlides` below the deck's slide count, the preview stops there and says how many slides it hid.
@@ -379,7 +379,7 @@ Measured so far, manually on Windows 11 on 2026-11-22 with a script over the par
 - [ ] Sections, Imports (loaded at start or on first use) and Exports are present; `kernel32.dll` lists its export count and only the first 100 names. `shell32.dll`, whose ordinals have gaps, shows 843 functions and says its ordinals run to 2,001.
 - [ ] No row, link or menu item launches the file. Right-click: there is **no Open in Default App**; **Reveal in file manager** works.
 - [ ] A text file renamed to `.exe` shows a notice in the panel, not a crash and not a blank page. So does a truncated copy of a real executable and a 16-bit or DOS executable.
-- [ ] Right-click: **Copy Block**, **Copy as** > **Markdown**, a table's **Copy Table** and its CSV and TSV work; **Search Google** works on a selection; **Save as PDF**, **Save as Word** and **Save as PowerPoint** export the whole page.
+- [ ] Select text and right-click: **Copy Selection**, **Copy as** > **Markdown**, a table's **Copy Table** and its CSV and TSV work; **Search Google** works on a selection; **Save as PDF**, **Save as Word** and **Save as PowerPoint** export the whole page.
 - [ ] Light, dark, and green themes are all legible, including the tables, notes and the signature caveat.
 - [ ] A file on a virtual or remote file system opens if it is under 64 MB, and over that shows a notice.
 
@@ -458,7 +458,7 @@ Every format:
 - [ ] A text file renamed to each extension shows a notice in the panel, not a crash and not a blank page. So does a truncated copy of a real package.
 - [ ] An encrypted `.7z`, `.rar`, `.kdbx`, `.age`, `.gpg` and `.p12` each show an **Encryption** table that matches how the file was made, and none asks for a password.
 - [ ] A `.pem`, `.key` or `.asc` file opens as text; **Reopen Editor With...** > **MarkCopy Key File Info** shows its page. A LUKS image opens with **MarkCopy: Open as Package Info**.
-- [ ] Right-click: **Copy Block**, **Copy as** > **Markdown**, a table's **Copy Table** and its CSV and TSV work; **Search Google** works on a selection; **Save as PDF**, **Save as Word** and **Save as PowerPoint** export the whole page.
+- [ ] Select text and right-click: **Copy Selection**, **Copy as** > **Markdown**, a table's **Copy Table** and its CSV and TSV work; **Search Google** works on a selection; **Save as PDF**, **Save as Word** and **Save as PowerPoint** export the whole page.
 - [ ] Light, dark, and green themes are all legible, including the tables and notes.
 - [ ] A file on a virtual or remote file system opens if it is under 64 MB, and over that shows a notice.
 - [ ] Any signature section names who the file claims signed it and says nothing was verified.
@@ -512,7 +512,7 @@ Measured so far, manually on Windows 11 with scripts over the reader and by hand
 - [ ] A copy cut short part way (truncate a copy of a real file) shows what was read with the note "Only part of this file was read: ...", not a blank page.
 - [ ] A text file renamed to `.blend` shows a refusal notice in the panel, not a crash and not a blank page.
 - [ ] Right-click: **Open in Default App** is present and opens the file in Blender; **Reveal in file manager** works.
-- [ ] Right-click: **Copy Block**, **Copy as** > **Markdown**, a table's **Copy Table** and its CSV and TSV work; **Search Google** works on a selection; **Save as PDF**, **Save as Word** and **Save as PowerPoint** export the whole page.
+- [ ] Select text and right-click: **Copy Selection**, **Copy as** > **Markdown**, a table's **Copy Table** and its CSV and TSV work; **Search Google** works on a selection; **Save as PDF**, **Save as Word** and **Save as PowerPoint** export the whole page.
 - [ ] Light, dark, and green themes are all legible, including the tables and notes.
 
 View in 3D (not yet run in a real window or against any Blender but 5.1 by hand: unit tests mock the process and never start Blender; as of this change):

@@ -26,7 +26,7 @@ Not drawn: SmartArt and embedded objects. A document too large for the preview s
 
 A password-protected `.docx` or `.docm` is not a zip but an older OLE container, so it cannot be shown. The preview says it is password-protected and, when it can read it, names the method: for example "MarkCopy could not preview this document: it is password-protected (Agile encryption, AES-256, SHA512), and MarkCopy does not ask for passwords or decrypt files." It never asks for a password and says nothing about whether the file is safe. The same notice appears for `.pptx` and `.pptm` below and for `.xlsx` and `.xlsm` in [Excel preview](spreadsheets.md#excel-preview).
 
-Everything copies the way it does in the other previews (rich text, Markdown, per-table CSV, **Save as PDF**, **Save as Word**), and the right-click **Search Google** row works on a selection.
+Select text and right-click for **Copy Selection** (rich text, with Markdown under **Copy as**); there is no **Copy Block** here. A table has **Copy Table** (with Markdown, CSV, TSV and PNG), a code block **Copy Code**, and **Copy Whole Document**, **Save as PDF** and **Save as Word** take everything, and the right-click **Search Google** row works on a selection.
 
 ## PowerPoint preview
 
@@ -39,7 +39,7 @@ Slides keep their real layout, positioned the way the file positions them, but t
 - **A picture keeps its alt text.**
 - **Speaker notes appear under each slide**, on by default (`markcopy.pptx.showNotes`); they come along whenever you copy the slide.
 
-Every slide is its own right-click block, so **Copy Block**, and **Markdown** and **PNG** under **Copy as**, all work per slide exactly as they do for a block in the Markdown preview, and a table on a slide gets the same full table menu (CSV, TSV, PNG) a Markdown table does.
+Every slide is its own right-click block, so **Copy Block**, and **PNG** under **Copy as**, work per slide exactly as they do for a block in the Markdown preview. **Markdown** under **Copy as** needs a selection: with nothing selected it currently copies empty text, so select the slide's text first. A table on a slide gets the same full table menu (CSV, TSV, PNG) a Markdown table does.
 
 **Charts, SmartArt, OLE objects, and embedded media are drawn as labelled placeholders** naming what they are, never as blanks. Pretending to render a chart would be worse than admitting there is one. Transitions and animations are not rendered either; a preview is a still document, not a player.
 

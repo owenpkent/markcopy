@@ -198,7 +198,7 @@ git tag -a vx.y.z -m vx.y.z            # tag the merge commit
 git push origin vx.y.z                 # starts .github/workflows/release.yml
 ```
 
-The tag builds and attests one VSIX and attaches it to a GitHub Release. Smoke-test that file, then approve the `release` environment, and the workflow publishes it to both registries. Do not publish a local build by hand: the only manual route is the token fallback in [RELEASING.md](../docs/RELEASING.md), and it uses the attested file.
+The tag builds and attests one VSIX and attaches it to a GitHub Release. Smoke-test that file, then approve the `release` environment, and the workflow publishes it to both registries. Do not publish a local build by hand: the only manual route is the [token fallback](../docs/RELEASING.md#token-fallback-when-trusted-publishing-is-refused), and it uses the attested file.
 
 Regenerate the icon or screenshots with `npm run icon` / `npm run screenshot` before committing if visuals changed. See [RELEASING.md](../docs/RELEASING.md) for the full two-phase walkthrough.
 

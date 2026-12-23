@@ -58,7 +58,7 @@ Then authenticate `vsce` with a **Personal Access Token (PAT)**. This publisher 
 
    Set the expiration to the maximum (1 year) while you are there. The default is 30 days, and a silently expired token is what broke publishing just before the 0.8.0 release. Copy the token; it is shown once.
 
-4. Publish with the PAT at release time: `npm run publish:vsce -- -p <PAT>`, or store it once with `npx vsce login OwenPKent` and then just `npm run publish:vsce`.
+4. Keep the PAT in `.env` (see [Publishing secrets](#publishing-secrets-env)). To publish with it, follow the [token fallback](#token-fallback-when-trusted-publishing-is-refused), which verifies the attested file and passes it to `vsce`. Do not run `npm run publish:vsce` on its own: without a package path it builds a new package from the checkout, with different bytes from the release.
 
 > ⚠️ **The Entra ID / `--azure-credential` path does NOT work for this publisher (do not waste time on it).** `az login` + `npm run publish:vsce:azure` (and even a hand-minted `az account get-access-token` used as a `--pat`) fail with `InvalidAccessException: "The requested operation is not allowed."`, even with `az login` done and the account as publisher **Owner**. That path requires an _organizational_ Entra identity added to the publisher as a member; a personal MSA and its auto-created "Default Directory" tenant are rejected. This is a known, unresolved vsce limitation ([microsoft/vscode-vsce#976](https://github.com/microsoft/vscode-vsce/issues/976)). The `publish:vsce:azure` script is kept only for a possible future move to a real Entra org tenant.
 

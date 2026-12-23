@@ -211,7 +211,7 @@ There is no cell editing, so no equivalent of the CSV grid's writeback: the docu
 
 ## Slides in the PowerPoint preview (.pptx / .pptm)
 
-A slide is a right-click block, so it offers exactly the same rows as [any other block](#any-other-block-paragraph-heading-list-blockquote-with-no-text-selected) above: **Copy Block** (`text/html` + `text/plain`) at the top level, and **Copy as** > **Markdown** and **PNG**. A table on a slide offers the full [table](#table) menu instead of the plain-block one: **Copy Table** at the top level, and **Copy as** > **Markdown**, **CSV**, **TSV**, and **PNG**, exactly as a Markdown table does.
+A slide is a right-click block, so it offers exactly the same rows as [any other block](#any-other-block-paragraph-heading-list-blockquote-with-no-text-selected) above: **Copy Block** (`text/html` + `text/plain`) at the top level, and **Copy as** > **Markdown** and **PNG**. Known problem: with nothing selected, **Copy as** > **Markdown** on a slide copies empty text, because a deck has no Markdown source to take the block from; select the text first, which converts what is on screen. A table on a slide offers the full [table](#table) menu instead of the plain-block one: **Copy Table** at the top level, and **Copy as** > **Markdown**, **CSV**, **TSV**, and **PNG**, exactly as a Markdown table does.
 
 Three differences are worth stating explicitly, and they run the opposite way from the spreadsheet preview above:
 
@@ -223,7 +223,7 @@ Three differences are worth stating explicitly, and they run the opposite way fr
 
 ## Word documents (.docx / .docm)
 
-The document is one scrollable column of ordinary semantic HTML, so every row of the Markdown preview applies unchanged: a paragraph, heading, list, quote, or code block offers the plain [block](#any-other-block-paragraph-heading-list-blockquote-with-no-text-selected) menu (**Copy Block**, **Copy as** > **Markdown** and **PNG**, where Markdown is produced from the HTML), a selection offers **Copy Selection** and **Copy as** > **Markdown**, a table offers the full [table](#table) menu (CSV, TSV, PNG; a row that starts after skipped grid columns keeps its empty leading cells, so values stay in their columns), and a link offers **Copy Link**. **Search Google** appears on a selection, as everywhere.
+The document is one scrollable column of ordinary semantic HTML, and most rows of the Markdown preview apply. The exception is the plain [block](#any-other-block-paragraph-heading-list-blockquote-with-no-text-selected) menu: there is no **Copy Block**, so on a paragraph, heading, list or quote with nothing selected the menu starts at **Copy Whole Document**. A selection offers **Copy Selection** and **Copy as** > **Markdown** (produced from the HTML), a code block offers **Copy Code**, a table offers the full [table](#table) menu (CSV, TSV, PNG; a row that starts after skipped grid columns keeps its empty leading cells, so values stay in their columns), and a link offers **Copy Link**. **Search Google** appears on a selection, as everywhere.
 
 Differences worth stating:
 
