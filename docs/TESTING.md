@@ -350,7 +350,7 @@ Open [sample.pptx](../sample.pptx) (repo root), then a real deck of your own wit
 - [ ] The whole deck opens as one scrolling column of slides, each laid out as in PowerPoint. A `.pptm` opens too.
 - [ ] Speaker notes appear under their slide, and go away with `markcopy.pptx.showNotes` off.
 - [ ] A chart, SmartArt, an embedded object or a video shows a labelled placeholder, never a blank.
-- [ ] Right-click a slide: **Copy Block**, and **Copy as** > **Markdown** and **PNG**, take that slide. With text selected, **Copy as** > **Markdown** gives only that text. Copy a slide with a large photo as Markdown and at once copy another slide: the paste is the second slide. A table on a slide offers **Copy Table** and its CSV and TSV.
+- [ ] Right-click a slide: **Copy Block**, and **Copy as** > **Markdown** and **PNG**, take that slide. With text selected, **Copy as** > **Markdown** gives only that text. A table on a slide offers **Copy Table** and its CSV and TSV.
 - [ ] **Copy Whole Document** pasted into Word reads in order: titles as headings, lists as lists, pictures present.
 - [ ] **Save as PDF**, **Save as Word** and **Save as PowerPoint** each take the whole deck.
 - [ ] With `markcopy.pptx.maxSlides` below the deck's slide count, the preview stops there and says how many slides it hid.

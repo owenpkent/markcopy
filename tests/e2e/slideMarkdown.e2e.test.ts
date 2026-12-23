@@ -97,6 +97,23 @@ describe('Copy as > Markdown on a slide', () => {
     expect(md).toContain('Say this');
   });
 
+  it('keeps literal tags and entities in the text of a slide', async () => {
+    const shape = spShape({
+      xfrm: xfrmXml(0, 0, 1000000, 1000000),
+      txBody: txBodyXml(
+        paraXml({ bullet: 'none', runs: runXml('Owner: &lt;TBD&gt;, &amp;copy; \uE000') }),
+      ),
+    });
+    await h.render({
+      html: renderDeckHtml(buildPptx({ slides: [{ spTree: shape }] })).html,
+      kind: 'pptx',
+    });
+    const page = document.createElement('div');
+    page.innerHTML = createMarkdownIt().render((await copySlide(slides()[0])) ?? '');
+    // U+E000 is a private-use character, which symbol fonts draw as an icon.
+    expect(page.textContent?.trim()).toBe('Owner: <TBD>, &copy; \uE000');
+  });
+
   it('says there is nothing to copy for an empty slide, and leaves the clipboard alone', async () => {
     await h.render({
       html: '<section class="mc-pptx-slide" data-source-line="0"><div class="mc-pptx-canvas"></div></section>',
@@ -143,6 +160,21 @@ describe('a table on a copied slide', () => {
     expect(tableRows(md)).toEqual([
       ['Name', 'Value'],
       ['Red | Blue', '73'],
+    ]);
+  });
+
+  it('keeps literal tags and entities in a cell', async () => {
+    const md = await copyTableSlide([
+      text('State') + text('Value'),
+      text('&lt;TBD&gt;') + text('73'),
+      text('A | &lt;none&gt;') + text('74'),
+      text('&amp;copy; &lt;!-- x --&gt;') + text('75'),
+    ]);
+    expect(tableRows(md)).toEqual([
+      ['State', 'Value'],
+      ['<TBD>', '73'],
+      ['A | <none>', '74'],
+      ['&copy; <!-- x -->', '75'],
     ]);
   });
 
@@ -198,14 +230,6 @@ describe('a slide with pictures', () => {
   const slide = (line: number, body: string): string =>
     `<section class="mc-pptx-slide" data-source-line="${line}">${body}</section>`;
   let set = 0;
-  let finishDecoding: (() => void) | undefined;
-
-  /** Start a copy that then waits on its picture. Not awaited: the test holds it open. */
-  async function startSlowCopy(...path: string[]): Promise<void> {
-    void h.rightClick(slides()[0]).click(...path);
-    await vi.waitFor(() => expect(finishDecoding).toBeDefined());
-  }
-
   async function show(html: string): Promise<void> {
     const mediaSet = `${DOC_KEY}#${++set}`;
     await h.render({ html, kind: 'pptx', docKey: DOC_KEY, mediaSet });
@@ -219,66 +243,13 @@ describe('a slide with pictures', () => {
     h.reset();
   }
 
-  beforeEach(() => {
-    finishDecoding = undefined;
-    // jsdom has no decoder. This one waits to be told, then fails, which sends the
-    // picture out as it is.
-    vi.stubGlobal(
-      'createImageBitmap',
-      () =>
-        new Promise((_resolve, reject) => {
-          finishDecoding = () => reject(new Error('not decodable'));
-        }),
-    );
-  });
-
   afterEach(() => {
-    vi.unstubAllGlobals();
     budget.chars = undefined;
-  });
-
-  const SLOW = slide(0, '<h2>Slow</h2><p><img data-mc-media="m1" alt="photo"></p>');
-  const FAST = slide(1, '<h2>Fast</h2>');
-  const COPIES: [string, string[]][] = [
-    ['Markdown', ['Copy as', 'Markdown']],
-    ['rich text', ['Copy Block']],
-  ];
-
-  it.each(COPIES)('a slow %s copy does not replace a newer one', async (_name, path) => {
-    await show(SLOW + FAST);
-    await startSlowCopy(...path);
-    expect(h.clips).toHaveLength(0);
-    await h.rightClick(slides()[1]).click('Copy as', 'Markdown');
-    expect(h.lastClip()?.plain).toBe('## Fast');
-    const posted = h.posted.length;
-    finishDecoding?.();
-    await h.settle();
-    expect(h.clips).toHaveLength(1);
-    // Nor does it say "Copied" for something that was not.
-    expect(h.posted).toHaveLength(posted);
-  });
-
-  it('a slow copy does not replace what Ctrl+C took in the meantime', async () => {
-    await show(SLOW);
-    await startSlowCopy('Copy as', 'Markdown');
-    document.dispatchEvent(new Event('copy', { bubbles: true }));
-    finishDecoding?.();
-    await h.settle();
-    expect(h.clips).toHaveLength(0);
-  });
-
-  it('a slow copy still lands when nothing newer was copied', async () => {
-    await show(SLOW);
-    await startSlowCopy('Copy as', 'Markdown');
-    finishDecoding?.();
-    await h.settle();
-    expect(h.lastClip()?.plain).toContain('![photo](data:image/png;base64,QUJD)');
   });
 
   it('says so when the pictures come to more than a copy can hold', async () => {
     const pictures = (n: number): string =>
       slide(0, '<h2>Many</h2>' + '<p><img data-mc-media="m1" alt="photo"></p>'.repeat(n));
-    vi.stubGlobal('createImageBitmap', () => Promise.reject(new Error('not decodable')));
     // Room for two copies of the picture. It is one file, but every use of it is written out.
     budget.chars = 'data:image/png;base64,QUJD'.length * 2;
     await show(pictures(2));

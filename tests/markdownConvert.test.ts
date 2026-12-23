@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { createMarkdownIt } from '../src/render';
 import { htmlToMarkdown } from '../src/webview/markdownConvert';
 
 describe('htmlToMarkdown', () => {
@@ -45,5 +46,53 @@ describe('htmlToMarkdown', () => {
     // Found by the paste-export fuzz target: the GFM plugin read rows[0] of it.
     expect(await htmlToMarkdown('before<table></table>after')).toBe('beforeafter');
     expect(await htmlToMarkdown('<table><tbody></tbody></table>')).toBe('');
+  });
+});
+
+// Text the reader can see has to survive the trip: copied as Markdown, then shown
+// by MarkCopy's own renderer.
+describe('literal text in copied Markdown', () => {
+  const parse = (html: string): HTMLElement => {
+    const page = document.createElement('div');
+    page.innerHTML = html;
+    return page;
+  };
+  const roundTrip = async (html: string): Promise<HTMLElement> =>
+    parse(createMarkdownIt().render(await htmlToMarkdown(html)));
+
+  const TEXTS: [string, string][] = [
+    ['a tag', '&lt;TBD&gt;'],
+    ['a closing tag', 'x &lt;/b&gt; y'],
+    ['a comment', '&lt;!-- note --&gt; after'],
+    ['an autolink', 'at &lt;https://example.com&gt; now'],
+    ['an entity', '&amp;copy; and &amp;#38; and &amp;lt;b&amp;gt;'],
+    ['a tag split over elements', '&lt;<span>TBD</span>&gt;'],
+    ['an entity split over elements', '&amp;<span>copy;</span>'],
+    ['a pipe', 'a | b'],
+    ['a pipe after a backslash', 'a\\|b \\\\|c'],
+    ['a private-use character', 'x\uE000y'],
+    ['code', '<code>a | &lt;b&gt; &amp;amp; \\|</code>'],
+    ['a price range', '$5 to $10'],
+    ['shell variables', '$HOME and $PATH'],
+    ['tildes', '~~not struck~~ ~this~'],
+  ];
+
+  it.each(TEXTS)('keeps %s in a paragraph', async (_name, html) => {
+    expect((await roundTrip(`<p>${html}</p>`)).textContent?.trim()).toBe(parse(html).textContent);
+  });
+
+  it.each(TEXTS)('keeps %s in a table cell', async (_name, html) => {
+    const page = await roundTrip(
+      '<table><thead><tr><th>A</th><th>B</th></tr></thead>' +
+        `<tbody><tr><td>${html}</td><td>73</td></tr></tbody></table>`,
+    );
+    const cells = Array.from(page.querySelectorAll('td')).map((td) => td.textContent);
+    expect(cells).toEqual([parse(html).textContent, '73']);
+  });
+
+  it('leaves a plain comparison or ampersand as it reads', async () => {
+    expect(await htmlToMarkdown('<p>a &lt; b &amp; c, AT&amp;T, &lt;3</p>')).toBe(
+      'a < b & c, AT&T, <3',
+    );
   });
 });
