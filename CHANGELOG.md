@@ -4,6 +4,13 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Planned
+
+- PlantUML support.
+- An email-safe export profile (table-based layout, fully inlined).
+
+## [2.0.1] - 2026-12-23
+
 ### Changed
 
 - **Video and Audio Notes give a narrow pane back to the picture.** With the notes panel under the video, the row above the scrubber that holds the note markers is closed until there is a note to mark; the panel is only as tall as its notes need, up to the 40% of the pane it always took before; its count, **Sort**, **Copy as Markdown** and **Close** share one row where the panel is about 450 px wide or more; from about 500 px its composer is one row too (**In**, **Out**, **Pin**, the note field and **Send**, without the second play button, and with a pending range on a line of its own above them only while it is set); and the timecode, the length and the frame rate stay beside the play buttons, folding onto two lines there, and the volume slider then narrowing, before they take a row of their own. In a pane 567 px wide and 647 px high, measured in headless Chrome, an empty Video Notes shows a 16:9 video 543 by 305 px (the full width) where it was 335 by 188 px, and one with three notes shows it 202 px high where it was 188 px, with 116 px of list where there were 51 px. The marker row closes beside the panel in a wide pane as well.
@@ -22,11 +29,6 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 - Dependency advisory: the lockfile has es-toolkit 1.54.0, which fixes a high-severity advisory about its `template` function running code placed in its options ([GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877), #388). es-toolkit comes with Mermaid, which is in the extension, but Mermaid does not use `template`, and that function is not in the published 2.0.0 package. `npm audit` reports no vulnerabilities.
 - Fuzzing: a nightly `markdown-html` failure was a false alarm in the script-address check, now fixed, with the input kept as a seed. The check dropped every control character before looking for `javascript:`, while a browser drops only tabs and newlines inside an address, so a form address with a DEL character inside the word was reported although no browser runs it. The URL parser now decides. No change to the extension ([#389](https://github.com/owenpkent/markcopy/issues/389)).
-
-### Planned
-
-- PlantUML support.
-- An email-safe export profile (table-based layout, fully inlined).
 
 ## [2.0.0] - 2026-12-17
 
@@ -864,7 +866,8 @@ Initial release.
 - GitHub and VS Code style profiles (`markcopy.styleProfile`) and a scroll-sync toggle (`markcopy.syncScroll`).
 - Mermaid diagrams and highlight.js syntax highlighting.
 
-[Unreleased]: https://github.com/owenpkent/markcopy/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/owenpkent/markcopy/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/owenpkent/markcopy/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/owenpkent/markcopy/compare/v1.10.2...v2.0.0
 [1.10.2]: https://github.com/owenpkent/markcopy/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/owenpkent/markcopy/compare/v1.10.0...v1.10.1
