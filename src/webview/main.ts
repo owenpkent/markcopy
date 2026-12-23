@@ -1156,7 +1156,7 @@ function copyGroups(target: HTMLElement, hasSelection: boolean): CopyGroup[] {
       noun: 'Block',
       actions: [
         { label: 'Rich Text', run: () => copyRichText(block) },
-        { label: 'Markdown', run: () => copyText(blockMarkdown(block)) },
+        { label: 'Markdown', run: () => copyBlockMarkdown(block) },
         { label: 'PNG', run: () => copyPng(block) },
       ],
     });
@@ -1525,6 +1525,19 @@ function buildSettingsEntries(): MenuEntry[] {
 // ---------------------------------------------------------------------------
 // Markdown slicing (for "copy as Markdown")
 // ---------------------------------------------------------------------------
+async function copyBlockMarkdown(block: HTMLElement): Promise<void> {
+  // A deck has no source text (the host sends ''): its slides carry a line number
+  // only to be right-click blocks, so there is nothing to slice. What is on
+  // screen is converted instead, as for a selection.
+  const hasSource = sourceLines.some((line) => line !== '');
+  const md = hasSource ? blockMarkdown(block) : await renderedMarkdown(block.cloneNode(true));
+  if (md) {
+    copyText(md);
+  } else {
+    toast('Nothing to copy');
+  }
+}
+
 function blockMarkdown(block: HTMLElement): string {
   const start = Number(block.dataset.sourceLine);
   if (Number.isNaN(start)) {
@@ -1543,6 +1556,17 @@ function blockMarkdown(block: HTMLElement): string {
   return sourceLines.slice(start, end).join('\n').trim();
 }
 
+/** Convert a detached copy of rendered content to Markdown, without the viewer's own chrome. */
+async function renderedMarkdown(...nodes: Node[]): Promise<string> {
+  const wrapper = document.createElement('div');
+  wrapper.append(...nodes);
+  // Rendered diagrams and raw SVG do not serialize to Markdown; drop them.
+  wrapper.querySelectorAll('svg, .mc-mermaid').forEach((n) => n.remove());
+  stripViewerChrome(wrapper);
+  await materializeMedia(wrapper);
+  return (await htmlToMarkdown(wrapper.innerHTML)).trim();
+}
+
 async function selectionMarkdown(): Promise<string> {
   // Exact: serialize just the selected fragment back to Markdown. Verbatim
   // source slicing is not possible (we only have block-level line mapping), so
@@ -1552,16 +1576,11 @@ async function selectionMarkdown(): Promise<string> {
   if (!sel || sel.rangeCount === 0) {
     return '';
   }
-  const wrapper = document.createElement('div');
+  const fragments: Node[] = [];
   for (let i = 0; i < sel.rangeCount; i++) {
-    wrapper.appendChild(sel.getRangeAt(i).cloneContents());
+    fragments.push(sel.getRangeAt(i).cloneContents());
   }
-  // Rendered diagrams and raw SVG do not serialize to Markdown; drop them.
-  wrapper.querySelectorAll('svg, .mc-mermaid').forEach((n) => n.remove());
-  stripViewerChrome(wrapper);
-  await materializeMedia(wrapper);
-  const md = (await htmlToMarkdown(wrapper.innerHTML)).trim();
-  return md || sel.toString();
+  return (await renderedMarkdown(...fragments)) || sel.toString();
 }
 
 /**
