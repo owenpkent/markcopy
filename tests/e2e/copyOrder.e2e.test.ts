@@ -6,9 +6,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { boot, type Harness } from '../webview/harness';
 
 let finishCapture: ((blob: Blob | null) => void) | undefined;
+let captures = 0;
 vi.mock('html-to-image', () => ({
   toBlob: () =>
     new Promise<Blob | null>((resolve) => {
+      captures++;
       finishCapture = resolve;
     }),
   toPng: () => Promise.resolve(''),
@@ -27,6 +29,7 @@ let h: Harness;
 let set = 0;
 let finishDecoding: (() => void) | undefined;
 let execCommand: typeof document.execCommand;
+let clipboard: Clipboard;
 
 beforeAll(async () => {
   h = await boot();
@@ -34,6 +37,7 @@ beforeAll(async () => {
   // test that expects no write pass before the write.
   await Promise.all([import('turndown'), import('turndown-plugin-gfm')]);
   execCommand = document.execCommand;
+  clipboard = navigator.clipboard;
   let n = 0;
   URL.createObjectURL = () => `blob:https://webview.test/${++n}`;
   URL.revokeObjectURL = () => undefined;
@@ -65,10 +69,17 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.execCommand = execCommand;
+  setClipboard(clipboard);
   delete (navigator.clipboard as { write?: unknown }).write;
+  window.getSelection()?.removeAllRanges();
 });
+
+function setClipboard(value: unknown): void {
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value });
+}
 
 const toastText = (): string | null | undefined => document.getElementById('mc-toast')?.textContent;
 
@@ -126,6 +137,95 @@ describe.each(SLOW)('a copy of %s that finishes late', (_name, target, path) => 
   });
 });
 
+describe('when the browser refuses the copy event', () => {
+  // Text (CSV) is written in the click; Markdown and rich text after a wait.
+  const COPIES: [string, string[]][] = [
+    ['CSV', ['Copy as', 'CSV']],
+    ['Markdown', ['Copy as', 'Markdown']],
+    ['rich text', ['Copy Table']],
+  ];
+
+  it.each(COPIES)('%s says it worked only once the fallback has', async (_name, path) => {
+    let finishWrite: () => void = () => undefined;
+    const writeText = vi.fn(() => new Promise<void>((resolve) => (finishWrite = resolve)));
+    setClipboard({ writeText });
+    refuseExecCommand();
+    void h.rightClick(h.find('#fast')).click(...path);
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    await h.settle();
+    expect(h.posted).toHaveLength(0);
+    finishWrite();
+    await vi.waitFor(() => expect(h.posted).toHaveLength(1));
+    expect(toastText()).toMatch(/^Copied/);
+  });
+
+  it.each(COPIES)('%s says it failed when the fallback does', async (_name, path) => {
+    setClipboard({ writeText: () => Promise.reject(new Error('refused')) });
+    refuseExecCommand();
+    await h.rightClick(h.find('#fast')).click(...path);
+    expect(toastText()).toBe('Copy failed');
+  });
+
+  it.each(COPIES)('%s says it failed when there is no fallback', async (_name, path) => {
+    setClipboard(undefined);
+    refuseExecCommand();
+    await h.rightClick(h.find('#fast')).click(...path);
+    expect(toastText()).toBe('Copy failed');
+  });
+
+  it('still reports when the event fired but the browser said no', async () => {
+    document.execCommand = (command) => {
+      execCommand.call(document, command);
+      return false;
+    };
+    await h.rightClick(h.find('#fast')).click('Copy as', 'CSV');
+    await h.settle();
+    expect(toastText()).toBe('Copied');
+  });
+});
+
+describe('a selection copied as rich text while its picture is decoded', () => {
+  function select(from: Node, to: Node): void {
+    const range = document.createRange();
+    range.setStartBefore(from);
+    range.setEndAfter(to);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+  }
+
+  beforeEach(async () => {
+    // jsdom drops the selection whenever something takes the focus, as the menu does.
+    // Browsers keep it.
+    vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(() => undefined);
+    select(h.find('h2'), h.find('p'));
+    await hold('h2', 'Copy Selection');
+  });
+
+  it('leaves nothing behind in the page for a newer copy to pick up', async () => {
+    void h.rightClick(h.find('#fast')).click('Copy Whole Document');
+    await h.settle();
+    finishDecoding?.();
+    await vi.waitFor(() => expect(h.clips).toHaveLength(1));
+    const page = document.createElement('div');
+    page.innerHTML = h.lastClip()?.html ?? '';
+    expect(Array.from(page.querySelectorAll('h2')).map((el) => el.textContent)).toEqual([
+      'Slow',
+      'Fast',
+    ]);
+  });
+
+  it('keeps both flavors from the selection it started with', async () => {
+    const other = h.content().querySelectorAll('h2')[1];
+    select(other, other);
+    finishDecoding?.();
+    await vi.waitFor(() => expect(h.clips).toHaveLength(1));
+    expect(h.lastClip()?.html).toContain('Slow');
+    expect(h.lastClip()?.html).not.toContain('Fast');
+    expect(h.lastClip()?.plain).toContain('Slow');
+    expect(h.lastClip()?.plain).not.toContain('Fast');
+  });
+});
+
 describe('copying a picture of a table', () => {
   function clipboardWrite(write: () => Promise<void>): void {
     (navigator.clipboard as unknown as { write: () => Promise<void> }).write = write;
@@ -153,6 +253,22 @@ describe('copying a picture of a table', () => {
     finishWrite();
     await h.settle();
     expect(toastText()).toBe('Copied');
+  });
+
+  it('keeps the page ready for the second capture when the first one ends', async () => {
+    clipboardWrite(() => Promise.resolve());
+    await hold('#fast', 'Copy as', 'PNG');
+    const finishFirst = finishCapture;
+    const started = captures;
+    void h.rightClick(h.find('#fast')).click('Copy as', 'PNG');
+    await vi.waitFor(() => expect(captures).toBe(started + 1));
+    finishFirst?.(new Blob(['x']));
+    await h.settle();
+    expect(h.find('#fast').className).toContain('mc-force-light');
+    finishCapture?.(new Blob(['x']));
+    await h.settle();
+    expect(h.find('#fast').className).not.toContain('mc-');
+    expect(toastText()).toBe('Copied as PNG');
   });
 
   it('says it worked, or that it failed', async () => {

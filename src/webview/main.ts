@@ -1603,12 +1603,13 @@ async function selectionMarkdown(): Promise<string | undefined> {
   if (!sel || sel.rangeCount === 0) {
     return '';
   }
+  const text = sel.toString();
   const fragments: Node[] = [];
   for (let i = 0; i < sel.rangeCount; i++) {
     fragments.push(sel.getRangeAt(i).cloneContents());
   }
   const md = await renderedMarkdown(fragments);
-  return md === '' ? sel.toString() : md;
+  return md === '' ? text : md;
 }
 
 /**
@@ -1660,7 +1661,10 @@ let latestCopy = 0;
  * capture to finish. One that finished after a newer copy would replace it, and
  * the user would paste the wrong thing after being told "Copied".
  *
- * `make` runs at once and a clip it returns directly is written in the same tick.
+ * `make` runs at once, and a clip it returns directly is written in the same tick.
+ * It has to take all it needs from the page before it first waits, and leave the
+ * page as it was: by the time it goes on, the selection may have moved, the
+ * preview may have been redrawn, or a newer copy may be reading the same page.
  */
 async function runCopy(make: () => Clip | Promise<Clip>): Promise<void> {
   const turn = ++latestCopy;
@@ -1671,28 +1675,29 @@ async function runCopy(make: () => Clip | Promise<Clip>): Promise<void> {
     if (turn !== latestCopy) {
       return;
     }
+    await clip.write?.();
     said = clip.said;
-    const writing = clip.write?.();
-    // Read after a synchronous write the count has moved on: that write's own copy
-    // event is counted below. Only one that took time can have been overtaken.
-    if (writing instanceof Promise) {
-      await writing;
-      if (turn !== latestCopy) {
-        return;
-      }
-    }
   } catch {
-    if (turn !== latestCopy) {
-      return;
-    }
     said = 'Copy failed';
   }
-  toast(said);
+  if (turn === latestCopy) {
+    toast(said);
+  }
 }
 
-// The browser's own Ctrl+C and Ctrl+X are newer copies too.
+// The browser's own Ctrl+C and Ctrl+X are newer copies too. writeClipboard sets off
+// the same event, but its copy has been counted already.
+let writingOwnCopy = false;
 for (const type of ['copy', 'cut']) {
-  document.addEventListener(type, () => void latestCopy++, true);
+  document.addEventListener(
+    type,
+    () => {
+      if (!writingOwnCopy) {
+        latestCopy++;
+      }
+    },
+    true,
+  );
 }
 
 function copyText(text: string): void {
@@ -1702,11 +1707,11 @@ function copyText(text: string): void {
 function copyRichText(el: HTMLElement): Promise<void> {
   return runCopy(async () => {
     const clone = inlineStyledClone(el);
+    const plain = visibleText(el);
     // Async, but writeClipboard's execCommand still runs inside the click's
     // transient activation window (seconds), which a few image decodes fit in.
     await materializeMedia(clone);
     const html = `<div>${clone.outerHTML}</div>`;
-    const plain = visibleText(el);
     return { write: () => writeClipboard(html, plain), said: 'Copied as rich text' };
   });
 }
@@ -1801,31 +1806,38 @@ async function copyRichFromSelection(): Promise<void> {
   if (!sel || sel.rangeCount === 0) {
     return;
   }
-  const range = sel.getRangeAt(0);
   await runCopy(async () => {
-    const wrapper = document.createElement('div');
-    wrapper.appendChild(range.cloneContents());
-    content.appendChild(wrapper); // attach so computed styles resolve
-    const clone = inlineStyledClone(wrapper);
+    const { clone, plain } = readSelection(sel);
     await materializeMedia(clone);
     const html = `<div>${clone.outerHTML}</div>`;
-    // The plain flavor must leave out the same chrome the HTML does. A selection
-    // with none keeps the browser's own text, so other previews are unchanged.
-    const hasChrome = wrapper.querySelector('[data-mc-ignore], mark[data-mc-comment]') !== null;
-    let plain = sel.toString();
-    if (hasChrome) {
-      stripViewerChrome(wrapper);
-      plain = blockText(wrapper);
-    }
-    wrapper.remove();
     return { write: () => writeClipboard(html, plain), said: 'Copied selection as rich text' };
   });
 }
 
+/** Both flavors of the selection as it is now: a detached, styled copy and its text. */
+function readSelection(sel: Selection): { clone: HTMLElement; plain: string } {
+  const wrapper = document.createElement('div');
+  wrapper.appendChild(sel.getRangeAt(0).cloneContents());
+  content.appendChild(wrapper); // attach so computed styles resolve
+  try {
+    const clone = inlineStyledClone(wrapper);
+    // The plain flavor must leave out the same chrome the HTML does. A selection
+    // with none keeps the browser's own text, so other previews are unchanged.
+    if (wrapper.querySelector('[data-mc-ignore], mark[data-mc-comment]') === null) {
+      return { clone, plain: sel.toString() };
+    }
+    stripViewerChrome(wrapper);
+    return { clone, plain: blockText(wrapper) };
+  } finally {
+    wrapper.remove();
+  }
+}
+
 // Synchronous copy-event write: the most reliable way to put text/html on the
 // clipboard from inside a VS Code webview iframe (async Clipboard API can be
-// permission-blocked). Falls back to writeText.
-function writeClipboard(html: string | null, plain: string): void {
+// permission-blocked). Falls back to writeText, which takes time: the promise is
+// how the caller learns whether it worked.
+function writeClipboard(html: string | null, plain: string): void | Promise<void> {
   const onCopy = (e: ClipboardEvent) => {
     if (e.clipboardData) {
       if (html) {
@@ -1836,21 +1848,36 @@ function writeClipboard(html: string | null, plain: string): void {
     e.preventDefault();
   };
   document.addEventListener('copy', onCopy);
-  const ok = document.execCommand('copy');
-  document.removeEventListener('copy', onCopy);
-  if (!ok) {
-    void navigator.clipboard?.writeText(plain);
+  writingOwnCopy = true;
+  let ok: boolean;
+  try {
+    ok = document.execCommand('copy');
+  } finally {
+    writingOwnCopy = false;
+    document.removeEventListener('copy', onCopy);
   }
+  if (ok) {
+    return;
+  }
+  if (!navigator.clipboard) {
+    throw new Error('no clipboard to write to');
+  }
+  return navigator.clipboard.writeText(plain);
 }
 
 // PNG copy via html-to-image + async Clipboard image write. Force the light
 // palette during capture so the image is dark-on-white regardless of the
 // preview theme (KaTeX and text inherit their color, so a dark theme would
 // otherwise render invisibly on the white background).
+const lastCapture = new WeakMap<HTMLElement, symbol>();
+
 function copyPng(el: HTMLElement): Promise<void> {
   return runCopy(async () => {
     // mc-copy-clean hides the viewer's own chrome (the CSV grid's row-number
-    // gutter) for the duration of the capture, so the image is the data.
+    // gutter) for the duration of the capture, so the image is the data. Copying
+    // the same element again takes the classes over; only the last one removes them.
+    const capture = Symbol('capture');
+    lastCapture.set(el, capture);
     el.classList.add('mc-force-light', 'mc-copy-clean');
     try {
       const { toBlob } = await import('html-to-image');
@@ -1861,7 +1888,9 @@ function copyPng(el: HTMLElement): Promise<void> {
       const item = new ClipboardItem({ 'image/png': blob });
       return { write: () => navigator.clipboard.write([item]), said: 'Copied as PNG' };
     } finally {
-      el.classList.remove('mc-force-light', 'mc-copy-clean');
+      if (lastCapture.get(el) === capture) {
+        el.classList.remove('mc-force-light', 'mc-copy-clean');
+      }
     }
   });
 }
