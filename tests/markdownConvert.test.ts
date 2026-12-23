@@ -68,6 +68,10 @@ describe('literal text in copied Markdown', () => {
     ['an entity', '&amp;copy; and &amp;#38; and &amp;lt;b&amp;gt;'],
     ['a tag split over elements', '&lt;<span>TBD</span>&gt;'],
     ['an entity split over elements', '&amp;<span>copy;</span>'],
+    ['an entity with part of it colored', '&amp;co<span>py;</span> &amp;<span>#3</span>8;'],
+    ['tildes with part of them colored', '~<span>~x~</span>~ and <span>~</span>~y~~'],
+    ['a row of tildes', '~~~ x'],
+    ['tildes after a backslash', '\\~~x~~ \\~~~'],
     ['a pipe', 'a | b'],
     ['a pipe after a backslash', 'a\\|b \\\\|c'],
     ['a private-use character', 'x\uE000y'],
@@ -91,6 +95,8 @@ describe('literal text in copied Markdown', () => {
   });
 
   it('leaves a plain comparison or ampersand as it reads', async () => {
+    expect(await htmlToMarkdown('<p>R&amp;D</p>')).toBe('R&D');
+    expect(await htmlToMarkdown('<p>~5 min; <b>Q&amp;A</b></p>')).toBe('~5 min; **Q&A**');
     expect(await htmlToMarkdown('<p>a &lt; b &amp; c, AT&amp;T, &lt;3</p>')).toBe(
       'a < b & c, AT&T, <3',
     );

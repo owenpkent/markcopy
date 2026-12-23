@@ -387,6 +387,8 @@ This is the core of MarkCopy, and the reason for the host/webview split.
 
 `vscode.env.clipboard.writeText` is text-only; there is no rich-HTML API on the extension host. Rich copy therefore has to run in the webview, which is a browser context with a full Clipboard API.
 
+In `src/webview/main.ts` every copy goes through `runCopy`. It takes a function that prepares the copy and returns what to write and what to say, and it drops the result when a newer copy has started since. Preparing can take a while (a picture to decode, Turndown to load, a PNG capture), so without this a slow copy could replace a newer one. The browser's own Ctrl+C and Ctrl+X count as newer copies. The function reads all it needs from the page before it first waits, because the selection or the page may have changed by the time it goes on. `runCopy` reports success only once the write has finished, including the `writeText` fallback used when `execCommand('copy')` is refused.
+
 ### Why the `copy`-event trick, not `navigator.clipboard.write`
 
 The async Clipboard API (`navigator.clipboard.write` with a `ClipboardItem`) can be blocked inside the VS Code webview iframe by its Permissions-Policy on some versions and platforms. The reliable path is a synchronous `copy`-event handler plus `document.execCommand('copy')`:

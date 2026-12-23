@@ -16,6 +16,7 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - **Copy as > Markdown works on a slide.** In the PowerPoint preview, right-clicking a slide with nothing selected and choosing **Copy as > Markdown** put empty text on the clipboard and said "Copied". It now copies the slide as Markdown: its title, text, lists, tables and notes. A slide with nothing on it says "Nothing to copy" and leaves the clipboard alone.
 - **A table cell with several paragraphs or bullets stays on one row when copied as Markdown.** In a Word document or a slide, such a cell broke its row in two, and the values after it were lost.
 - **Text such as `<TBD>` survives being copied as Markdown.** A selection, a table or a slide with literal tags, entities such as `&copy;` or `~~` in its text lost them once the Markdown was rendered. They are now escaped. A `|` in a table cell inside a selection is escaped too.
+- **The last copy wins.** In the Markdown, CSV, spreadsheet, Word, PowerPoint and file information previews, a copy that had to wait, for a large picture say, could finish after a newer one and replace it on the clipboard. It now gives way to the newer copy and says nothing. Text copied from a selection stays the text that was selected when the copy began. A copy that fails says "Copy failed" instead of "Copied" or nothing.
 
 ### Maintenance
 

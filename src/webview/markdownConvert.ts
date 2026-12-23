@@ -25,18 +25,25 @@ async function getTurndown(): Promise<TurndownService> {
   turndown.use(gfm);
 
   // Text on screen has to still be there when the Markdown is rendered. Turndown
-  // escapes most of Markdown's own syntax but not `~~`, and not HTML's, so a literal `<TBD>` came back as
-  // an unknown tag, which shows as nothing, and `&copy;` as a sign. This is where
-  // text becomes Markdown, so it holds for every copy, and code (which Turndown
-  // does not pass here) stays as it is. Only what could start a tag or an entity is
-  // touched: `a < b & c` reads the same. The end of a node counts, because the rest
-  // of the tag may be in the next one.
+  // escapes most of Markdown's own syntax but not `~~`, and not HTML's, so a
+  // literal `<TBD>` came back as an unknown tag, which shows as nothing, and
+  // `&copy;` as a sign. This is where text becomes Markdown, so it holds for every
+  // copy, and code (which Turndown does not pass here) stays as it is. Only what
+  // could start a tag or an entity is touched: `a < b & c` reads the same.
+  //
+  // Text arrives one node at a time, and a change of color in the middle of a word
+  // makes two nodes that are joined again afterwards. So a `<` or `~` at the end of
+  // a node is escaped whatever follows, and so is a `;` that could complete an
+  // entity begun in an earlier node (escaping the `&` there would spoil "R&D").
   const escapeMarkdown = turndown.escape.bind(turndown);
   turndown.escape = (text) =>
     escapeMarkdown(text)
       .replace(/<(?=[a-z/!?]|$)/gi, '\\<')
-      .replace(/&(?=#?\w+;|$)/g, '&amp;')
-      .replace(/~~/g, '~\\~');
+      .replace(/&(?=#?\w+;)/g, '&amp;')
+      .replace(/^(#?\w*);/, '$1\\;')
+      // Turndown escapes the first of three at the start; the rule below does all.
+      .replace(/^\\(?=~~~)/, '')
+      .replace(/~(?=~|$)/g, '\\~');
 
   // The plugin writes a cell as it comes. A '|' in it would end the cell and a line
   // break the row, and the values after either would move or vanish. Done on the
