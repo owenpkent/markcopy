@@ -21,6 +21,7 @@ Background and decisions for individual features, kept for maintainers:
 - [PowerPoint support](PPTX-DESIGN.md)
 - [Image viewer](IMAGE-DESIGN.md)
 - [Video review](VIDEO-REVIEW-DESIGN.md)
+- [Hidden data structure inspector](HIDDEN-DATA-DESIGN.md): proposed, not built
 - [Security and fuzzing prior art (VLC, GIMP)](FUZZING-PRIOR-ART.md)
 - [Binary viewer prior art (Ghidra, Detect It Easy, PE-bear and others)](BINARY-VIEWER-PRIOR-ART.md): what they show that the executable and package previews do not
 - [Binary reader prior art (Ghidra)](GHIDRA-PRIOR-ART.md): what Ghidra's PE, ELF, Mach-O and container readers do, and what MarkCopy could take

@@ -78,6 +78,8 @@ A grid you have resized also gets one non-copy row, **Reset Column Widths**, whi
 
 While a CSV cell is open for editing, the copy rows are replaced by ones that act on the text being typed: **Copy Selection** (when part of the value is selected), **Copy Cell** (the whole value, dropped when the selection already is the whole value), **Paste**, and **Select All**, with **Cut** above them when something is selected. An empty editor offers only **Paste**.
 
+Over any other text field (a note, a comment, the Markdown block editor, a zoom or page number box), the menu is **Cut**, **Copy**, **Paste** and **Select All**, as plain text.
+
 ### Mermaid diagram
 
 Top level:
@@ -149,7 +151,7 @@ Opening a `.tex`, `.ltx`, or `.latex` file compiles it to a PDF and shows that P
 
 ### Open in Default App
 
-Every preview's menu has **Open in Default App** directly above the Reveal row. It copies nothing: it hands the file to the operating system's default application for its type, and the webview sends no path, so the host always opens its own document. This covers the Markdown, CSV, Excel, PowerPoint, Word, PDF, and LaTeX previews, in addition to the image, GIF, and video viewers. The executable and package info previews are the exceptions: the default app for an executable is the executable, and for a package it is an installer (or, for a `.jar` or an AppImage, the file itself), so they have no such row. A document that is not a file on disk (untitled, remote, virtual) shows a status bar note instead, as Reveal does. In the LaTeX preview the row reads **Open PDF in Default App** and opens the compiled PDF, not the `.tex` source; it is greyed out until the first compile succeeds.
+Every preview's menu has **Open in Default App** directly above the Reveal row. It copies nothing: it hands the file to the operating system's default application for its type, and the webview sends no path, so the host always opens its own document. This covers the Markdown, CSV, Excel, PowerPoint, Word, PDF, and LaTeX previews, the Blender file page, and the image, GIF, video, audio, and 3D viewers. The executable and package info previews are the exceptions: the default app for an executable is the executable, and for a package it is an installer (or, for a `.jar` or an AppImage, the file itself), so they have no such row. A document that is not a file on disk (untitled, remote, virtual) shows a status bar note instead, as Reveal does. In the LaTeX preview the row reads **Open PDF in Default App** and opens the compiled PDF, not the `.tex` source; it is greyed out until the first compile succeeds.
 
 ### Always available
 
@@ -167,6 +169,10 @@ All four are also available without the preview focused, via the Command Palette
 **Save as Word writes a `.docx` in memory and needs nothing installed.** Where Save as PDF preserves the _look_ of the page, this preserves its _structure_, which is the part assistive software reads: headings become the built-in Heading 1-6 styles (so they carry an outline level and fill the Navigation Pane), a table's header row is marked as one, lists are real Word numbering, and images retain their supplied alt text (MarkCopy cannot invent alt text an image never had). Mermaid diagrams and equations are rasterized with their source as the alt text, so neither is silent. The export reports how many images had no alt text, since that is the one defect that quietly costs a document its audibility. See [Save as Word](guide/export.md#save-as-word).
 
 **Save as PowerPoint writes a `.pptx` in memory and needs nothing installed either.** Like Save as Word, it ships structure rather than a picture: headings become slide titles (a thematic break, `---`, also starts a new slide), lists are real bulleted paragraphs at their indent level, a table's header row is marked, images carry their alt text as the shape description, and links stay clickable. It differs from the docx export in one respect a page never has to worry about: a slide is a fixed canvas, not a flowing page, so content that overflows one is left overflowing rather than silently repaginated into a second slide, which would scramble a deliberate build. The export reports missing alt text the same way Save as Word does, plus images it could not embed and slides that likely ran past the bottom edge. See [Save as PowerPoint](guide/export.md#save-as-powerpoint).
+
+### Comments panel (Markdown)
+
+**Copy as Markdown** in the comments panel puts every comment on the clipboard as `text/plain`, written by the host, and saves the same text as `<name>.review.md` beside the document.
 
 ### Hidden characters notice (Markdown and CSV)
 
@@ -205,7 +211,7 @@ There is no cell editing, so no equivalent of the CSV grid's writeback: the docu
 
 ## Slides in the PowerPoint preview (.pptx / .pptm)
 
-A slide is a right-click block, so it offers exactly the same rows as [any other block](#any-other-block-paragraph-heading-list-blockquote-with-no-text-selected) above: **Copy Block** (`text/html` + `text/plain`) at the top level, and **Copy as** > **Markdown** and **PNG**. A table on a slide offers the full [table](#table) menu instead of the plain-block one: **Copy Table** at the top level, and **Copy as** > **Markdown**, **CSV**, **TSV**, and **PNG**, exactly as a Markdown table does.
+A slide is a right-click block, so it offers exactly the same rows as [any other block](#any-other-block-paragraph-heading-list-blockquote-with-no-text-selected) above: **Copy Block** (`text/html` + `text/plain`) at the top level, and **Copy as** > **Markdown** and **PNG**. Known problem: with nothing selected, **Copy as** > **Markdown** on a slide copies empty text, because a deck has no Markdown source to take the block from; select the text first, which converts what is on screen. A table on a slide offers the full [table](#table) menu instead of the plain-block one: **Copy Table** at the top level, and **Copy as** > **Markdown**, **CSV**, **TSV**, and **PNG**, exactly as a Markdown table does.
 
 Three differences are worth stating explicitly, and they run the opposite way from the spreadsheet preview above:
 
@@ -217,7 +223,7 @@ Three differences are worth stating explicitly, and they run the opposite way fr
 
 ## Word documents (.docx / .docm)
 
-The document is one scrollable column of ordinary semantic HTML, so every row of the Markdown preview applies unchanged: a paragraph, heading, list, quote, or code block offers the plain [block](#any-other-block-paragraph-heading-list-blockquote-with-no-text-selected) menu (**Copy Block**, **Copy as** > **Markdown** and **PNG**, where Markdown is produced from the HTML), a selection offers **Copy Selection** and **Copy as** > **Markdown**, a table offers the full [table](#table) menu (CSV, TSV, PNG; a row that starts after skipped grid columns keeps its empty leading cells, so values stay in their columns), and a link offers **Copy Link**. **Search Google** appears on a selection, as everywhere.
+The document is one scrollable column of ordinary semantic HTML, and most rows of the Markdown preview apply. The exception is the plain [block](#any-other-block-paragraph-heading-list-blockquote-with-no-text-selected) menu: there is no **Copy Block**, so on a paragraph, heading, list or quote with nothing selected the menu starts at **Copy Whole Document**. A selection offers **Copy Selection** and **Copy as** > **Markdown** (produced from the HTML), a code block offers **Copy Code**, a table offers the full [table](#table) menu (CSV, TSV, PNG; a row that starts after skipped grid columns keeps its empty leading cells, so values stay in their columns), and a link offers **Copy Link**. **Search Google** appears on a selection, as everywhere.
 
 Differences worth stating:
 
@@ -246,7 +252,7 @@ Differences worth stating:
 
 ## Package info (.deb, .rpm, .msi, .dmg, .pkg, .apk, .jar, ...)
 
-The page is ordinary semantic HTML in the shared shell, like the executable page: headings and tables, so a selection offers **Copy Selection** and **Copy as** > **Markdown**, any table on it (dependencies, files, partitions, components, requirements, permissions, sections, contents, and the File table) offers the full [table](#table) menu (**Copy Table** as rich text, **Copy as** > Markdown, CSV, TSV, PNG), and **Search Google** appears on a selection, as everywhere. It covers `.deb`, `.udeb`, `.rpm`, `.msi`, `.dmg`, `.pkg`, `.apk`, `.jar`, `.war`, `.ear`, `.vsix`, `.whl`, `.nupkg`, `.snupkg`, `.so`, `.elf`, `.ko`, `*.so.*` and `.AppImage`. Which tables appear depends on the format.
+The page is ordinary semantic HTML in the shared shell, like the executable page: headings and tables, so a selection offers **Copy Selection** and **Copy as** > **Markdown**, any table on it (dependencies, files, partitions, components, requirements, permissions, sections, contents, and the File table) offers the full [table](#table) menu (**Copy Table** as rich text, **Copy as** > Markdown, CSV, TSV, PNG), and **Search Google** appears on a selection, as everywhere. It covers `.deb`, `.udeb`, `.rpm`, `.msi`, `.dmg`, `.pkg`, `.apk`, `.jar`, `.war`, `.ear`, `.vsix`, `.whl`, `.nupkg`, `.snupkg`, `.so`, `.dylib`, `.elf`, `.ko`, `*.so.*`, `.AppImage`, `.7z`, `.rar`, `.gpg`, `.pgp`, `.age`, `.kdbx`, `.p12` and `.pfx`. `.pem`, `.key` and `.asc` files get the same page through **Reopen Editor With**, and a LUKS volume through **MarkCopy: Open as Package Info**. Which tables appear depends on the format.
 
 Differences worth stating:
 
@@ -297,7 +303,7 @@ Notes:
 - **Print Summary** is the overlay's lines for a sliced print or a G-code file (`Sliced print` or `G-code`, time, weight and filament (sliced prints only), layer and move counts, extents, grid and bed) with the file name.
 - **Copy parts list** writes a Markdown table of the model's parts with the columns `| Part | Assembly | Qty | Triangles |`. Assembly is the path of assemblies above the part joined by `/` (empty at the top level). Parts with the same name, path and triangle count are one row with their quantity, and Triangles is one part's. Names are written as literal text: ASCII Markdown punctuation is backslash-escaped, `<`, `>` and `&` become HTML entities (the preview renders HTML), and newlines are folded to spaces, so `<M6>` or `**Retainer**` renders as typed and a name cannot break the table. Rows are keyed on the assembly path as a list, so an assembly named `Machine / Arm` is not merged with Machine > Arm. It is in the viewer's own clipboard path (the same `copy` event as File Name), so it sends nothing to the host and needs no entry in the host's message allow-list. It is offered for every model, listing every part whether or not it is hidden, and not for a sliced print.
 - **Both view actions and Dimensions and Triangle Count are greyed out until a model has loaded.** File Name and Full Path work even when the file was refused.
-- **View** holds Fit View, the camera presets (Front, Back, Left, Right, Top, Bottom, Isometric), Wireframe, Section and Grid checkboxes that mirror the toolbar buttons, Print Bed, and Up Axis (an STL only). **Parts**, at the top level beside View, opens and closes the parts panel, and is absent for a one-part model. **Compare with** lists nearby models to overlay. **Preferences > Theme** writes `markcopy.theme`. **Open in Default App** and **Reveal in File Explorer** (Finder on macOS) act on the file.
+- **View** holds Fit View, the camera presets (Front, Back, Left, Right, Top, Bottom, Isometric), Wireframe, Section and Grid checkboxes that mirror the toolbar buttons, Print Bed, and Up Axis (STL, STEP and OBJ only). **Parts**, at the top level beside View, opens and closes the parts panel, and is absent for a one-part model. **Compare with** lists nearby models to overlay. **Preferences > Theme** writes `markcopy.theme`. **Open in Default App** and **Reveal in File Explorer** (Finder on macOS) act on the file.
 - **A right-drag pans and does not open the menu.** Only a right click that stays within a few pixels does. The menu key and Shift+F10 open it too.
 
 **Copy Whole Document as Rich Text**, **Save as PDF**, **Save as Word**, and **Save as PowerPoint** do not apply: all four serialize a rendered HTML document, and the 3D viewer renders into a WebGL canvas instead of one.

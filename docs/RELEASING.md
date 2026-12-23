@@ -27,7 +27,7 @@ How to cut a release and publish to both the VS Code Marketplace and Open VSX. T
 
 1. Open <https://marketplace.visualstudio.com/manage>, pick the `OwenPKent` publisher, and open its **Trusted Publishing** page.
 2. Add a policy: a name (`markcopy-release`), repository owner `owenpkent`, repository `markcopy`, workflow file `release.yml`, environment `release`.
-3. Save. The job needs `id-token: write` (it has it) and runs `npx @vscode/vsce publish --oidc`; see [Publishing extensions](https://code.visualstudio.com/api/working-with-extensions/publishing-extension).
+3. Save. The job needs `id-token: write` (it has it) and runs `npx vsce publish --oidc --packagePath dist-release/*.vsix`; see [Publishing extensions](https://code.visualstudio.com/api/working-with-extensions/publishing-extension).
 
 > **A personal Microsoft account publisher works.** `OwenPKent` is owned by a personal Microsoft account; its **Trusted Publishing** page accepted the policy, and v1.9.0 published through it on 2026-11-28. If a later publish is refused, follow [When a job fails](#when-a-job-fails) and, if the Marketplace is the registry missing the version, the [token fallback](#token-fallback-when-trusted-publishing-is-refused) before 2027-01-27 (it publishes the verified release file and never rebuilds). After that date the Marketplace has no token route: fix trusted publishing and re-run, as [When a job fails](#when-a-job-fails) says.
 
@@ -58,7 +58,7 @@ Then authenticate `vsce` with a **Personal Access Token (PAT)**. This publisher 
 
    Set the expiration to the maximum (1 year) while you are there. The default is 30 days, and a silently expired token is what broke publishing just before the 0.8.0 release. Copy the token; it is shown once.
 
-4. Publish with the PAT at release time: `npm run publish:vsce -- -p <PAT>`, or store it once with `npx vsce login OwenPKent` and then just `npm run publish:vsce`.
+4. Keep the PAT in `.env` (see [Publishing secrets](#publishing-secrets-env)). To publish with it, follow the [token fallback](#token-fallback-when-trusted-publishing-is-refused), which verifies the attested file and passes it to `vsce`. Do not run `npm run publish:vsce` on its own: without a package path it builds a new package from the checkout, with different bytes from the release.
 
 > ⚠️ **The Entra ID / `--azure-credential` path does NOT work for this publisher (do not waste time on it).** `az login` + `npm run publish:vsce:azure` (and even a hand-minted `az account get-access-token` used as a `--pat`) fail with `InvalidAccessException: "The requested operation is not allowed."`, even with `az login` done and the account as publisher **Owner**. That path requires an _organizational_ Entra identity added to the publisher as a member; a personal MSA and its auto-created "Default Directory" tenant are rejected. This is a known, unresolved vsce limitation ([microsoft/vscode-vsce#976](https://github.com/microsoft/vscode-vsce/issues/976)). The `publish:vsce:azure` script is kept only for a possible future move to a real Entra org tenant.
 

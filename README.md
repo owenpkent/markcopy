@@ -11,7 +11,7 @@ Repositories hold far more than code: notes and specs in Markdown, data in CSV a
 
 MarkCopy opens each one as what it is, inside the editor, safely, and lets you work with it:
 
-- **Read.** A rendered page, a spreadsheet grid, a slide deck, a PDF with selectable text, a playable video, a model you can orbit. Click a Markdown block or a CSV cell to change it in place. Every change is an ordinary edit to the file, so Ctrl+Z undoes it. Nothing else to install for most formats.
+- **Read.** A rendered page, a spreadsheet grid, a slide deck, a PDF with selectable text, a playable video, a model you can orbit. Switch on Edit mode and click a Markdown block, or double-click a CSV cell, to change it in place. Every change is an ordinary edit to the file, so Ctrl+Z undoes it. Nothing else to install for most formats.
 - **Review.** Leave timecoded notes on a video or an audio file, notes pinned to a point or an area of an image, comments on a PDF, and comments on selected text in a Markdown preview. They are kept in a plain file beside the original, so they travel with the repository.
 - **Inspect.** See what an executable, package, installer or Blender file is before you trust it: its version, signer, architecture, protections, dependencies, which install scripts it carries, and its SHA-256. It is read as bytes only, never run or installed.
 - **Hand it off.** Right-click anything to copy it in the format the destination wants: rich text that keeps its formatting in Word, Outlook, Gmail and Google Docs, a table as CSV, a diagram or video frame as PNG. Or save the whole document as PDF, Word, or PowerPoint, with real headings, lists and alt text so the result stays accessible.
@@ -47,7 +47,7 @@ Then open a Markdown or CSV file: its tab shows the rendered preview, and **Show
 
 Opening an executable or an installer never runs it. Previews of other people's files (Word, PowerPoint, Excel, PDF, executables, packages, Blender files) are read-only and need no Office install. An executable or a package is only read as bytes, never run or installed, and only when you ask: opening one shows its name and size and a **Read this file** button (the `markcopy.fileInfo.confirm` setting turns that off), and the reading happens in a worker with a memory and a time limit rather than in the extension host.
 
-Previews work in VS Code's Restricted Mode. Compiling LaTeX and the external media and PDF tools (ffmpeg, a Chromium browser) need a trusted workspace. Remote images are off by default, including in PDF exports. By default the LaTeX preview asks before running your installed TeX engine in each new preview; setting `markcopy.tex.compile` to `auto` compiles without asking, and `off` never compiles. See [Settings](docs/guide/settings.md#settings) and [SECURITY](.github/SECURITY.md).
+Previews work in VS Code's Restricted Mode. Compiling LaTeX and the external media, PDF and 3D tools (ffmpeg, a Chromium browser, Blender) need a trusted workspace. Remote images are off by default, including in PDF exports. By default the LaTeX preview asks before running your installed TeX engine in each new preview; setting `markcopy.tex.compile` to `auto` compiles without asking, and `off` never compiles. See [Settings](docs/guide/settings.md#settings) and [SECURITY](.github/SECURITY.md).
 
 ## Why rich copy matters
 
