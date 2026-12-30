@@ -1304,9 +1304,9 @@
       "katex": "$katex"
     },
     "@azure/msal-node": "^7.1.2",
-    "minimatch": "^11.0.10",
+    "minimatch": "^11.0.31",
     "glob": "^14.0.7",
-    "tar": "^8.0.5"
+    "tar": "^8.2.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
