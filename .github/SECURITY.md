@@ -43,10 +43,12 @@ from 9 and 10 to 11 to fix
 [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249), a
 denial of service through globparts amplification. It is checked by the full
 unit and integration suites and by confirming that `vsce ls` packages the same file
-list, since `vsce` uses `minimatch` to apply `.vscodeignore`. Its floor is 11.0.10,
+list, since `vsce` uses `minimatch` to apply `.vscodeignore`. Its floor is 11.0.31,
 past [GHSA-cf2h-pxjq-68xw](https://github.com/advisories/GHSA-cf2h-pxjq-68xw),
-[GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4) and
-[GHSA-hqmv-qgp3-jx75](https://github.com/advisories/GHSA-hqmv-qgp3-jx75). Remove this
+[GHSA-c859-jr93-m5j4](https://github.com/advisories/GHSA-c859-jr93-m5j4),
+[GHSA-hqmv-qgp3-jx75](https://github.com/advisories/GHSA-hqmv-qgp3-jx75) and
+[GHSA-p9q2-3w37-w9wr](https://github.com/advisories/GHSA-p9q2-3w37-w9wr) (superlinear
+compile time in `mergeRows`, fixed in 11.0.25). Remove this
 override once those packages depend on a patched `minimatch` 11 themselves.
 
 The root `package.json` override for `glob` moves the 13 copies under
@@ -61,10 +63,15 @@ file through the CLI. Remove this override when `@vscode/test-cli` resolves a
 patched `glob` on its own.
 
 The root `package.json` override for `tar` moves the copy that `cmake-js` pulls in
-for `@jazzer.js/core` (the fuzzing toolchain) from 7 to 8.0.5. tar 7 has many
+for `@jazzer.js/core` (the fuzzing toolchain) from 7 to 8. tar 7 has many
 extraction advisories, among them symlink containment bypasses and PAX header
 injection such as [GHSA-mpg7-vg3p-wc3m](https://github.com/advisories/GHSA-mpg7-vg3p-wc3m),
-fixed only in 8.0.0 to 8.0.2. `cmake-js` 8.0.0 declares `tar ^7.5.6`, and its
+fixed only in 8.0.0 to 8.0.2. Its floor is 8.2.3, past the tar 8 advisories that
+`npm audit` reports for versions up to 8.2.0, among them
+[GHSA-q6pp-gp3x-fc7h](https://github.com/advisories/GHSA-q6pp-gp3x-fc7h) (memory
+disclosure through `ReadEntry.arrayBuffer()`) and
+[GHSA-4fq2-59rh-c7cw](https://github.com/advisories/GHSA-4fq2-59rh-c7cw) (a symlink
+that points outside the extraction directory). `cmake-js` 8.0.0 declares `tar ^7.5.6`, and its
 Node header download does not work with tar 8: it pipes into `tar.extract()` as a
 stream, which tar 8 replaced with a promise that needs `input` or `file`, so it fails
 with `dest.on is not a function`. Nothing in MarkCopy reaches that code. `cmake-js`
