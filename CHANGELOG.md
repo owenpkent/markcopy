@@ -9,6 +9,10 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - PlantUML support.
 - An email-safe export profile (table-based layout, fully inlined).
 
+### Changed
+
+- **MarkCopy is now licensed under Apache-2.0.** Releases up to and including 2.0.1 were published under the MIT license and stay available under it; later releases carry the Apache License 2.0, which adds an explicit patent grant. Attributions for the bundled third-party code are in the new `NOTICE` file.
+
 ## [2.0.1] - 2026-12-23
 
 ### Changed
