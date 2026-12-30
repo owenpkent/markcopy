@@ -4,6 +4,10 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+
+- **G-code paths keep their position and scale.** The preview now follows `G92` axis resets, converts inches to millimetres and draws `G2` and `G3` radius arcs. Coordinates inside parentheses no longer move the nozzle in the preview.
+
 ### Planned
 
 - PlantUML support.

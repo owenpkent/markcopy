@@ -74,6 +74,54 @@ describe('extrusion', () => {
     expect(seg(tp, 2)).toEqual([20, 5, 0, 0, 0, 0]);
   });
 
+  it('keeps the physical position through partial G92 resets and relative moves', () => {
+    const tp = parseGcode(
+      lines(
+        'G0 X10 Y20 Z3',
+        'G92 X2 Y0 Z1 E0',
+        'G1 X3 Y4 Z2 E1',
+        'G91',
+        'G1 X1 Y-2 E1',
+        'G92 X0',
+        'G90',
+        'G1 X5 Y0 Z1 E3',
+      ),
+    );
+    expect(tp.travelMoves).toBe(1);
+    expect(tp.segments).toBe(3);
+    expect(seg(tp, 0)).toEqual([10, 20, 3, 11, 24, 4]);
+    expect(seg(tp, 1)).toEqual([11, 24, 4, 12, 22, 4]);
+    expect(seg(tp, 2)).toEqual([12, 22, 4, 17, 20, 3]);
+    expect(Array.from(tp.layerZ)).toEqual([4, 3]);
+  });
+
+  it('keeps G92 offsets and absolute E in millimetres across G20 and G21', () => {
+    const tp = parseGcode(
+      lines('G20', 'G0 X1', 'G92 X.5 E1', 'G1 X1 Y.5 Z.1 E1.5', 'G21', 'G1 X15 E30', 'G1 X20 E40'),
+    );
+    expect(tp.segments).toBe(2);
+    expect(seg(tp, 0)).toEqual([25.4, 0, 0, 38.1, 12.7, 2.54]);
+    expect(seg(tp, 1)).toEqual([27.7, 12.7, 2.54, 32.7, 12.7, 2.54]);
+    expect(tp.travelMoves).toBe(2);
+  });
+
+  it('skips parenthesis comments up to the closing parenthesis or the line end', () => {
+    const tp = parseGcode(
+      lines(
+        '(G20) G1 X10 (move X5) E1',
+        'G1X11(;LAYER:2 * G92)Y3(E9)E2',
+        'G1 X12 E3 (X99',
+        ';TYPE:Wall',
+        'G1 X13 E4',
+      ),
+    );
+    expect(tp.segments).toBe(4);
+    expect(seg(tp, 0)).toEqual([0, 0, 0, 10, 0, 0]);
+    expect(seg(tp, 1)).toEqual([10, 0, 0, 11, 3, 0]);
+    expect(seg(tp, 3)).toEqual([12, 3, 0, 13, 3, 0]);
+    expect(tp.features[tp.feature[3]]).toBe('Wall');
+  });
+
   it('reads CRLF, lowercase, no-space words, line numbers and checksums', () => {
     const tp = parseGcode(
       'M83\r\nG1X10Y5E1\r\ng1 x20 e1\r\nN5 G1 X30 E1*71\r\nG1 X40 E1 ; trailing comment\r\n',
@@ -277,10 +325,57 @@ describe('arcs', () => {
     expect(tp.segments).toBe(2);
   });
 
-  it('draws an arc given only a radius as a straight chord', () => {
-    const tp = parseGcode(lines('M83', 'G2 X10 Y0 R5 E1'));
-    expect(tp.segments).toBe(1);
-    expect(seg(tp, 0)).toEqual([0, 0, 0, 10, 0, 0]);
+  it('uses the same centre as I and J for both directions and signs of R', () => {
+    // Start at (0, 0) and end at (3, 3). The two centres give a quarter or three quarters.
+    for (const [code, radius, centre] of [
+      ['G3', '3', 'I0 J3'],
+      ['G2', '3', 'I3 J0'],
+      ['G3', '-3', 'I3 J0'],
+      ['G2', '-3', 'I0 J3'],
+    ]) {
+      const parsed = (words: string) => parseGcode(lines(`${code} X3 Y3 Z1 ${words} E1`));
+      const tp = parsed('R' + radius);
+      const reference = parsed(centre);
+      expect(tp.segments).toBe(reference.segments);
+      for (let i = 0; i < tp.positions.length; i++) {
+        expect(tp.positions[i]).toBeCloseTo(reference.positions[i], 5);
+      }
+    }
+  });
+
+  it('draws a semicircle at the diameter and keeps a straight fallback for an impossible R', () => {
+    const half = parseGcode(lines('G2 X10 R5 E1'));
+    expect(half.segments).toBe(105);
+    // With an odd number of chords the top lies between the middle two vertices.
+    expect(half.max[1]).toBeCloseTo(5 * Math.cos(Math.PI / 210), 5);
+    expect(seg(half, 104).slice(3)).toEqual([10, 0, 0]);
+    const short = parseGcode(lines('G2 X10 R4 E1'));
+    expect(short.segments).toBe(1);
+    expect(seg(short, 0)).toEqual([0, 0, 0, 10, 0, 0]);
+  });
+
+  it('scales both ways of giving an arc in inch mode and respects the segment cap', () => {
+    const tp = parseGcode(lines('G20', 'G3 X1 R.5 E1', 'G3 X0 I-.5 E2'));
+    expect(tp.min[1]).toBeCloseTo(-12.7, 2);
+    expect(tp.max[1]).toBeCloseTo(12.7, 2);
+    expect(tp.max[0]).toBeCloseTo(25.4, 3);
+    const capped = parseGcode(lines('G2 X1 R-1 E1'), { maxSegments: 3 });
+    expect(capped.segments).toBe(3);
+    expect(capped.truncated).toBe(true);
+  });
+
+  it('keeps a diagonal semicircle when decimal rounding puts the endpoint just past the diameter', () => {
+    const tp = parseGcode(lines('G2 X.353553390594 Y.353553390594 R.25 E1'));
+    expect(tp.segments).toBe(6);
+    expect(tp.positions[2 * 6 + 3]).toBeCloseTo(0, 6);
+    expect(tp.positions[2 * 6 + 4]).toBeCloseTo(Math.SQRT1_2 / 2, 6);
+  });
+
+  it('keeps the diameter after converting an offset and both endpoints from inches', () => {
+    const tp = parseGcode(lines('G20', 'G0 X1', 'G92 X0', 'G3 X.2 R.1 E1'));
+    expect(tp.segments).toBe(54);
+    expect(tp.min[1]).toBeCloseTo(-2.54, 5);
+    expect(seg(tp, 53).slice(3)).toEqual([30.48, 0, 0]);
   });
 
   it('does not draw an arc that does not extrude', () => {
