@@ -28,7 +28,7 @@ Right-click copy is per element, with a short top-level menu that names whatever
 - Table: top level copies **Rich Text**; **Copy as** has **Markdown**, **CSV**, **TSV** (both paste as real cells in Excel and Google Sheets), and **PNG**. This is also how a spreadsheet sheet leaves as a Markdown table.
 - Mermaid diagram: top level copies **PNG**; **Copy as** has **SVG**.
 - Equation (KaTeX): top level copies **PNG**; **Copy as** has **LaTeX**.
-- Any other block: top level copies **Rich Text**; **Copy as** has **Markdown source** and **PNG**.
+- Any other block: top level copies **Rich Text**; **Copy as** has **Markdown** and **PNG**.
 
 ## Copy as raw Markdown
 

@@ -113,8 +113,9 @@ MarkCopy declares limited support in VS Code Restricted Mode (`capabilities.untr
 MarkCopy renders untrusted content (any Markdown, CSV/TSV, spreadsheet, Word document, presentation, executable, package or installer, PDF, STL model, or image you open) into a webview. It can render Mermaid diagrams from fenced code, parses PDFs with pdf.js, and parses STL meshes with Three.js, and decodes GIFs with the browser. The areas that matter are script execution in the preview, diagram rendering, PDF parsing, unpacking and parsing a workbook, parsing a mesh whose header declares its own size, writing an edited CSV cell back to the file, and running a browser to render a PDF export.
 
 LaTeX preview adds a more privileged parser boundary: it runs an installed TeX
-engine against the opened source and its included files. Video, GIF, and image previews hand
-media to Chromium and can optionally run ffprobe and ffmpeg. A Blender file page can,
+engine against the opened source and its included files. Video, audio, GIF, and image previews hand
+media to Chromium. The video preview can optionally run ffprobe and ffmpeg, and the audio
+preview ffprobe. A Blender file page can,
 on a click in a trusted workspace, run an installed Blender to export a scene. Word export parses
 webview-produced XHTML and writes an OOXML package, including external links.
 

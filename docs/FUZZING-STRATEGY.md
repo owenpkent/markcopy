@@ -470,7 +470,7 @@ time, all four of which must agree.
   pointer; the old and new mesh count names (`totvert` and `verts_num`); no DNA1; no ENDB;
   cut off mid-block and inside the header; a block that declares a length past the file; and
   text with a `BLENDER` prefix that is not a blend file.
-- **Dictionary** (`fuzz/dict/blend.dict`, 62 entries): the six file headers, the gzip and
+- **Dictionary** (`fuzz/dict/blend.dict`, 68 entries): the six file headers, the gzip and
   Zstandard magics and the seek table's, block codes (`REND`, `TEST`, `GLOB`, `DNA1`, `ENDB`,
   `OB\0\0`, ...), the struct table's section tags, the struct and field names the reader
   asks for with their pointer and array spellings, and prototype names (`__proto__`,

@@ -21,7 +21,7 @@ Every command and setting, and how to change them without leaving the preview.
 
 ## Settings
 
-`markcopy.syncScroll`, `markcopy.autoPreview`, `markcopy.math`, `markcopy.footnotes`, `markcopy.wrapCode`, `markcopy.export.openAfter`, and `markcopy.theme` can also be changed live from the preview's right-click **Preferences** submenu or the gear icon in its title bar, not just here.
+`markcopy.syncScroll`, `markcopy.autoPreview`, `markcopy.math`, `markcopy.footnotes`, `markcopy.wrapCode`, `markcopy.export.openAfter`, and `markcopy.theme` can also be changed live from the preview's right-click **Preferences** submenu, not just here. The gear icon in the preview's title bar opens the Settings editor, filtered to MarkCopy.
 
 | Setting                        | Type                                                                       | Default        | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ------------------------------ | -------------------------------------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -75,6 +75,6 @@ Every command and setting, and how to change them without leaving the preview.
 
 ## Settings without leaving the preview
 
-Right-click for the **Preferences** submenu (**Theme**, **After Export**, and **Sync scroll** / **Auto-open preview** / **Math** / **Footnotes** / **Wrap code lines** toggles), or use the gear icon in the preview's title bar. Both write straight to your VS Code settings.
+Right-click for the **Preferences** submenu (**Theme**, **After Export**, and **Sync scroll** / **Auto-open preview** / **Math** / **Footnotes** / **Wrap code lines** toggles), which writes straight to your VS Code settings. The gear icon in the preview's title bar opens the Settings editor, filtered to MarkCopy.
 
 [Back to the user guide](README.md)

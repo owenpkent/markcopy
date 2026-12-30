@@ -46,7 +46,7 @@ Local images render in the preview. Relative and absolute paths (`![](media/x.pn
 
 Remote images are blocked by default. When a preview reports blocked images, its settings link opens MarkCopy settings. Enable `markcopy.allowRemoteImages` in your user settings to allow HTTPS images in previews and PDF exports. Plain HTTP images are always blocked.
 
-A display equation too long for the pane wraps onto further lines after an `=`, `+`, or similar operator, keeping its display size. One with nowhere to break (a single wide fraction, say), or one using `	ag` or an `align`-style environment, which only KaTeX's display mode supports, scrolls sideways inside its own box instead.
+A display equation too long for the pane wraps onto further lines after an `=`, `+`, or similar operator, keeping its display size. One with nowhere to break (a single wide fraction, say), or one using `\tag` or an `align`-style environment, which only KaTeX's display mode supports, scrolls sideways inside its own box instead.
 
 ## Edit mode
 
