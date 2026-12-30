@@ -11,7 +11,11 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ### Changed
 
-- **MarkCopy is now licensed under Apache-2.0.** Releases up to and including 2.0.1 were published under the MIT license and stay available under it; later releases carry the Apache License 2.0, which adds an explicit patent grant. The new `NOTICE` file carries the copyright line and the attributions for two third-party components, fzstd and occt-import-js. It is not an inventory of every bundled dependency: the package does not yet ship the notices of the others, which #415 tracks.
+- **MarkCopy is now licensed under Apache-2.0.** Releases up to and including 2.0.1 were published under the MIT license and stay available under it; later releases carry the Apache License 2.0, which adds an explicit patent grant. The new `NOTICE` file carries the copyright line and the attributions for the two third-party components kept in MarkCopy's own source or shipped as separate files, fzstd and occt-import-js.
+
+### Fixed
+
+- **The package now carries the license notices of its bundled dependencies.** The bundles are built from 90 packages (markdown-it, Mermaid and its dependency tree, KaTeX, pdf.js, Three.js and others; that counts every package the bundler read a file from, and a few contribute no code once unused code is removed), and most of their licenses ask for the copyright and permission notice to accompany copies. Releases up to 2.0.1 shipped without them: the bundle named markdown-it and its license, for example, but not its copyright holders. The package now has a `THIRD-PARTY-NOTICES.txt` beside `LICENSE` and `NOTICE` with each package's name, version, declared license and its license and notice files, among them Mermaid's own credit for code it took from another project. The build writes it from the list of files the bundler read, so it follows the dependencies, and a bundled package with no license text fails the build. CI and the release workflow check the packaged file: every runtime dependency and Mermaid must have its own section with its installed license files word for word (#415).
 
 ### Maintenance
 

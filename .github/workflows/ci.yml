@@ -46,6 +46,9 @@ jobs:
       - name: Package VSIX
         run: npm run vsix
 
+      - name: Check the VSIX carries the third-party notices
+        run: node scripts/check-vsix-notices.js ./*.vsix
+
       - name: Upload VSIX artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

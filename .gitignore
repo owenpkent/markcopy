@@ -21,6 +21,8 @@ media/video.js.map
 media/gif.js
 media/gif.js.map
 *.vsix
+# Written by the build (scripts/third-party-notices.js) from the installed packages.
+THIRD-PARTY-NOTICES.txt
 .DS_Store
 
 # Agent scratch: transcripts, and the git worktrees a subagent runs in.

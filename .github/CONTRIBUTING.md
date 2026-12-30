@@ -26,11 +26,12 @@ npm run compile     # type-check, then build all bundles
 npm run watch       # rebuild the extension host and webviews on change
 ```
 
-`compile` runs three steps:
+`compile` runs four steps:
 
 1. `check-types` (`tsc --noEmit`) type-checks the whole tree without emitting.
 2. `build:ext` (`esbuild.js`) bundles the Node extension to `dist/extension.js` and the file-information worker (`src/fileInfoWorker.ts`) to `dist/fileInfoWorker.js`.
 3. `build:web` (`esbuild.web.js`) bundles the webview to `media/webview.js`, plus `media/pdf.js` and `media/pdf.worker.js` for the PDF preview and `media/stl.js` (Three.js bundled in) for the STL preview, `media/video.js` for the video player, `media/gif.js` for the GIF viewer, `media/image.js` for the image viewer, and `media/audio.js` for the audio player.
+4. `notices` (`scripts/third-party-notices.js`) writes `THIRD-PARTY-NOTICES.txt` at the repository root: the license and notice files of every package the two builds read a file from, taken from esbuild's metafiles. The file is not committed; it ships in the VSIX. A package with no license text (no license file, a blank one, or only a notice) fails this step until its license text is saved as `scripts/third-party-licenses/<name>.txt`, with a line saying where the text came from.
 
 See [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) for why there are separate bundles.
 
