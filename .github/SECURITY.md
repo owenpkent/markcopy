@@ -60,12 +60,14 @@ AbortSignal cancellation bypass, and by 14.0.7
 patterns without the brace expansion limit). The floor is 15.0.5, past
 [GHSA-ph72-6qx5-m2gq](https://github.com/advisories/GHSA-ph72-6qx5-m2gq) (with
 `includeChildMatches: false`, an `ignore` pattern built from an unescaped directory name),
-for which the advisory lists no patched 14 release. glob 15 is also outside the ranges of
+for which the advisory lists no patched 14 release. 15.0.5 is also outside the ranges of
 [GHSA-hp5p-9wvv-f553](https://github.com/advisories/GHSA-hp5p-9wvv-f553) and
 [GHSA-c2rc-mfgr-7g6v](https://github.com/advisories/GHSA-c2rc-mfgr-7g6v) (an absolute
-`ignore` pattern dropped for some `root` paths), which affect 14 only. glob 15 requires
-`minimatch` 11.0.31, which the override above already supplies, and Node 20 or later. It still
-ships a CommonJS build, which Mocha and `test-exclude` load with `require`. The integration
+`ignore` pattern dropped for some `root` paths), which are fixed in 14.0.8 and 15.0.1, and in
+14.0.9 and 15.0.3. glob 15 requires
+`minimatch` 11.0.31, which the override above already supplies, and Node 20 or later. Mocha and
+`test-exclude` can still use `require('glob')`: Node gives them the ES module build where it can
+load one with `require`, and the CommonJS build otherwise. The integration
 suite still discovers and runs every test file through the CLI. Remove this override when `@vscode/test-cli` resolves a
 patched `glob` on its own.
 
