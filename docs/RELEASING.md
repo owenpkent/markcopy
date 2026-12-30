@@ -167,7 +167,7 @@ curl -s https://open-vsx.org/api/OwenPKent/markcopy    # Open VSX (see .version)
 
 Needs the [one-time setup](#one-time-setup-automated-release-github-actions) done.
 
-1. Pushing the tag (step 6) starts **Release** in the repository's Actions tab. The `build` job fails if the tag differs from `package.json`'s version or the tagged commit is not on `main`, packages the `.vsix` with `vsce package`, writes `markcopy-<version>.vsix.sha256`, and attests the file. `github-release` then creates the GitHub Release with both files and that version's CHANGELOG section as its notes.
+1. Pushing the tag (step 6) starts **Release** in the repository's Actions tab. The `build` job fails if the tag differs from `package.json`'s version or the tagged commit is not on `main`, packages the `.vsix` with `vsce package`, checks that it carries `THIRD-PARTY-NOTICES.txt` (`scripts/check-vsix-notices.js`), writes `markcopy-<version>.vsix.sha256`, and attests the file. `github-release` then creates the GitHub Release with both files and that version's CHANGELOG section as its notes.
 2. Wait for the GitHub Release to appear. The registry jobs sit at **Waiting**; do not approve them yet. Smoke-test the exact file they will publish. Download it into a clean directory and verify it:
    ```bash
    check=$(mktemp -d)    # a fresh directory every time, never one left over from a past release
@@ -399,7 +399,7 @@ The first 0.15.0 package came out at 69,611 files and 250.51 MB instead of 185 f
 
 ```bash
 git worktree list                                  # only the main checkout
-unzip -l markcopy-<version>.vsix | tail -1         # about 198 files
+unzip -l markcopy-<version>.vsix | tail -1         # about 199 files
 ```
 
 ### A stale `node_modules` fails `npm run vsix`

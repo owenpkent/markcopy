@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const { patchOcctGlue } = require('./scripts/occt-no-eval');
+const { recordBundled } = require('./scripts/third-party-notices');
 
 const production = process.argv.includes('--production');
 const watch = process.argv.includes('--watch');
@@ -67,23 +68,26 @@ const shared = {
   minify: production,
   sourcemap: !production,
   sourcesContent: false,
+  metafile: true, // which packages went in, for THIRD-PARTY-NOTICES.txt
 };
 
+// Resolves with the build's metafile, or with nothing in a watch session.
 async function run(options) {
   const ctx = await esbuild.context(options);
   if (watch) {
     await ctx.watch();
-  } else {
-    await ctx.rebuild();
-    await ctx.dispose();
+    return undefined;
   }
+  const result = await ctx.rebuild();
+  await ctx.dispose();
+  return result.metafile;
 }
 
 async function main() {
   removeStaleChunks();
   copyKatexAssets();
   copyStepEngine();
-  await Promise.all([
+  const metafiles = await Promise.all([
     // Markdown preview: ES module with code splitting so mermaid, katex,
     // html-to-image, and turndown load lazily as separate media/chunk-*.js files
     // instead of bloating the initial media/webview.js.
@@ -170,6 +174,8 @@ async function main() {
   ]);
   if (watch) {
     console.log('[esbuild] watching webview bundles...');
+  } else {
+    recordBundled('web', metafiles);
   }
 }
 

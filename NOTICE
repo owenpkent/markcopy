@@ -4,8 +4,10 @@ Copyright 2026 Owen P Kent
 Licensed under the Apache License, Version 2.0. See the LICENSE file.
 Releases up to and including 2.0.1 were published under the MIT License.
 
-This product includes third-party software under other licenses. This
-file names two components and is not a list of every bundled dependency:
+This product includes third-party software under other licenses. The
+packaged extension lists the packages bundled into it, with their license
+texts, in THIRD-PARTY-NOTICES.txt, which the build writes. Two more
+components are kept in MarkCopy's own source or shipped as separate files:
 
 - fzstd 0.1.1 (https://github.com/101arrowz/fzstd), MIT License,
   Copyright (c) 2020 Arjun Barrett. A modified copy is in

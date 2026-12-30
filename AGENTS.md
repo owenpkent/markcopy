@@ -28,6 +28,9 @@ boundary.
   worker's imports.
 - Edit source files and `media/preview.css`, not generated bundles. `esbuild.js`
   builds two host bundles (`dist/extension.js` and the worker `dist/fileInfoWorker.js`); `esbuild.web.js` builds webviews and copies KaTeX assets.
+  Both record which packages they bundled, and `scripts/third-party-notices.js` (the last step of
+  `compile` and `package`) writes those packages' license texts to `THIRD-PARTY-NOTICES.txt`, which
+  ships in the VSIX. A bundled package with no license file needs its text in `scripts/third-party-licenses/`.
 - Keep `vscode` external to the host bundle. Preserve CSP, sanitization, and
   host-side validation of webview messages. See [SECURITY](.github/SECURITY.md).
 

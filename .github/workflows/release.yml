@@ -67,6 +67,9 @@ jobs:
       - name: Package VSIX
         run: npx vsce package
 
+      - name: Check the VSIX carries the third-party notices
+        run: node scripts/check-vsix-notices.js ./*.vsix
+
       - name: Record SHA-256
         run: |
           set -e
