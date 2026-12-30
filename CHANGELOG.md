@@ -11,7 +11,7 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 
 ### Changed
 
-- **MarkCopy is now licensed under Apache-2.0.** Releases up to and including 2.0.1 were published under the MIT license and stay available under it; later releases carry the Apache License 2.0, which adds an explicit patent grant. Attributions for the bundled third-party code are in the new `NOTICE` file.
+- **MarkCopy is now licensed under Apache-2.0.** Releases up to and including 2.0.1 were published under the MIT license and stay available under it; later releases carry the Apache License 2.0, which adds an explicit patent grant. The new `NOTICE` file carries the copyright line and the attributions for two third-party components, fzstd and occt-import-js. It is not an inventory of every bundled dependency: the package does not yet ship the notices of the others, which #415 tracks.
 
 ### Maintenance
 

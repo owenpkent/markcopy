@@ -4,7 +4,7 @@ Thanks for helping improve MarkCopy. This guide covers the local setup, the buil
 
 Repository guidance for coding agents is in [AGENTS.md](../AGENTS.md).
 
-MarkCopy is licensed under [Apache-2.0](../LICENSE). A contribution you submit is under the same license, as its section 5 says.
+MarkCopy is licensed under [Apache-2.0](../LICENSE). Contributions are licensed under Apache-2.0 by default, subject to its section 5: you can state other terms when you submit, and a separate agreement with the maintainer still applies.
 
 ## Prerequisites
 

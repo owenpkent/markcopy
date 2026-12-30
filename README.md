@@ -73,6 +73,6 @@ The preview follows your VS Code theme with GitHub-light and GitHub-dark palette
 
 ## License
 
-[Apache-2.0](LICENSE), with attributions in [NOTICE](NOTICE). Releases up to and including 2.0.1 were published under the MIT license and stay available under it.
+[Apache-2.0](LICENSE); see also [NOTICE](NOTICE). Releases up to and including 2.0.1 were published under the MIT license and stay available under it.
 
 The 3D preview reads STEP files with [occt-import-js](https://github.com/kovacsv/occt-import-js) (LGPL-2.1), which is Open CASCADE Technology (LGPL-2.1 with the OCCT exception) compiled to WebAssembly. The WebAssembly engine ships unmodified (gzipped) as the separate file `media/occt-import-js.wasm.gz` with its license texts (`media/license.occt-import-js.txt`, `media/license.occt.txt`) beside it, so it can be replaced with a rebuilt copy. Its JavaScript glue is bundled into `media/stl.js` with one change, made at build time by [scripts/occt-no-eval.js](scripts/occt-no-eval.js): two embind helpers that build functions from strings are replaced with equivalent closures, so the viewer's Content Security Policy needs no `'unsafe-eval'`.
