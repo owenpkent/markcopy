@@ -56,6 +56,7 @@ export const MAX_TRAVEL = 1_000_000;
 // a circle reads as a circle without spending segments the eye cannot resolve.
 const CHORD_MM = 0.15;
 const MAX_CHORDS = 256;
+const ARC_EPSILON_MM = 1e-6;
 
 // Two extrusions at Z values closer than this are on the same layer. Slicers
 // write Z with three decimals, so anything below a tenth of a micron is noise.
@@ -189,6 +190,12 @@ export function parseGcode(
   let y = 0;
   let z = 0;
   let lastE = 0;
+  // Keep the nozzle and extrusion in millimetres. G92 changes the origin
+  // of absolute words without moving the nozzle or affecting relative steps.
+  let mm = 1;
+  let offsetX = 0;
+  let offsetY = 0;
+  let offsetZ = 0;
   let relativeXyz = false;
   let relativeE = false;
 
@@ -291,11 +298,33 @@ export function parseGcode(
     z1: number,
     i: number,
     j: number,
+    signedRadius: number,
     clockwise: boolean,
-    sink: typeof emit = emit,
+    sink: typeof emit,
   ): void => {
+    if (signedRadius !== 0) {
+      // The two possible centres lie on the perpendicular bisector. A short
+      // counter-clockwise arc has its centre on the left. Negative R chooses
+      // the other centre for the long arc.
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      const chord = Math.hypot(dx, dy);
+      const half = chord / 2;
+      const r = Math.abs(signedRadius);
+      // Decimal endpoints can put a semicircle just past its diameter.
+      // Allow the same nanometre the reader already ignores for tiny radii.
+      if (chord === 0 || half > r + ARC_EPSILON_MM) {
+        sink(x0, y0, z0, x1, y1, z1);
+        return;
+      }
+      const longArc = signedRadius < 0;
+      const side = clockwise === longArc ? 1 : -1;
+      const height = Math.sqrt(Math.max(0, r - half) * (r + half));
+      i = dx / 2 - side * (dy / chord) * height;
+      j = dy / 2 + side * (dx / chord) * height;
+    }
     const radius = Math.hypot(i, j);
-    if (!(radius > 1e-6)) {
+    if (!(radius > ARC_EPSILON_MM)) {
       sink(x0, y0, z0, x1, y1, z1);
       return;
     }
@@ -308,7 +337,7 @@ export function parseGcode(
     // the end is a full circle, which is how slicers write one.
     const raw = clockwise ? a0 - a1 : a1 - a0;
     let sweep = ((raw % turn) + turn) % turn;
-    if (sweep < 1e-9) {
+    if (sweep < 1e-9 && signedRadius <= 0) {
       sweep = turn;
     }
     const chords = Math.min(MAX_CHORDS, Math.max(2, Math.ceil((radius * sweep) / CHORD_MM)));
@@ -406,11 +435,22 @@ export function parseGcode(
     let we = 0;
     let wi = 0;
     let wj = 0;
+    let wr = 0;
     let commentAt = -1;
 
     let i = pos;
     while (i < end) {
       const c = text.charCodeAt(i);
+      if (c === 40) {
+        // Parenthesis comments can sit between words. Stay on this line
+        // even when the closing ')' is missing.
+        i++;
+        while (i < end && text.charCodeAt(i) !== 41) {
+          i++;
+        }
+        i++;
+        continue;
+      }
       if (c === 59) {
         commentAt = i + 1;
         break;
@@ -424,10 +464,16 @@ export function parseGcode(
         i++;
         continue;
       }
-      const value = readNumber(text, i + 1, end);
+      let value = readNumber(text, i + 1, end);
       i = Math.max(numEnd, i + 1);
       if (Number.isNaN(value)) {
         continue;
+      }
+      if (mm !== 1 && letter !== 71 && letter !== 77) {
+        value *= mm;
+        if (Math.abs(value) > MAX_COORD) {
+          continue;
+        }
       }
       switch (letter) {
         case 71: // G
@@ -461,6 +507,9 @@ export function parseGcode(
           hasJ = true;
           wj = value;
           break;
+        case 82:
+          wr = value;
+          break;
         default:
           break;
       }
@@ -468,9 +517,9 @@ export function parseGcode(
 
     if (cmdLetter === 71) {
       if (cmdNumber >= 0 && cmdNumber <= 3 && Number.isInteger(cmdNumber)) {
-        const nx = hasX ? (relativeXyz ? x + wx : wx) : x;
-        const ny = hasY ? (relativeXyz ? y + wy : wy) : y;
-        const nz = hasZ ? (relativeXyz ? z + wz : wz) : z;
+        const nx = hasX ? (relativeXyz ? x : offsetX) + wx : x;
+        const ny = hasY ? (relativeXyz ? y : offsetY) + wy : y;
+        const nz = hasZ ? (relativeXyz ? z : offsetZ) + wz : z;
         // E is relative when either G91 or M83 says so, as the slicers' own
         // readers take it, and its running total is kept in both modes: after
         // a stretch of relative moves, an absolute E is compared against where
@@ -481,43 +530,38 @@ export function parseGcode(
           extruding = nextE > lastE;
           lastE = nextE;
         }
-        if (extruding && (nx !== x || ny !== y || nz !== z)) {
-          if (cmdNumber >= 2) {
-            arc(x, y, z, nx, ny, nz, hasI ? wi : 0, hasJ ? wj : 0, cmdNumber === 2);
-          } else {
-            emit(x, y, z, nx, ny, nz);
-          }
-        } else if (!extruding && (nx !== x || ny !== y || nz !== z)) {
-          if (cmdNumber >= 2) {
-            arc(x, y, z, nx, ny, nz, hasI ? wi : 0, hasJ ? wj : 0, cmdNumber === 2, travelChord);
-          } else if (travelAt.length < maxTravel) {
-            travel.push6(x, y, z, nx, ny, nz);
-            travelAt.push(count);
-          }
-        } else if (cmdNumber >= 2 && (hasI || hasJ)) {
-          // A full circle ends where it began, so it did not move.
-          arc(
-            x,
-            y,
-            z,
-            nx,
-            ny,
-            nz,
-            hasI ? wi : 0,
-            hasJ ? wj : 0,
-            cmdNumber === 2,
-            extruding ? emit : travelChord,
-          );
+        const moved = nx !== x || ny !== y || nz !== z;
+        const sink = extruding ? emit : travelChord;
+        // Only I/J can describe a full circle with coincident endpoints.
+        if (cmdNumber >= 2 && (moved || hasI || hasJ)) {
+          arc(x, y, z, nx, ny, nz, wi, wj, hasI || hasJ ? 0 : wr, cmdNumber === 2, sink);
+        } else if (moved) {
+          sink(x, y, z, nx, ny, nz);
         }
         x = nx;
         y = ny;
         z = nz;
+      } else if (cmdNumber === 20) {
+        mm = 25.4;
+      } else if (cmdNumber === 21) {
+        mm = 1;
       } else if (cmdNumber === 90) {
         relativeXyz = false;
       } else if (cmdNumber === 91) {
         relativeXyz = true;
-      } else if (cmdNumber === 92 && hasE) {
-        lastE = we;
+      } else if (cmdNumber === 92) {
+        if (hasX) {
+          offsetX = x - wx;
+        }
+        if (hasY) {
+          offsetY = y - wy;
+        }
+        if (hasZ) {
+          offsetZ = z - wz;
+        }
+        if (hasE) {
+          lastE = we;
+        }
       }
     } else if (cmdLetter === 77) {
       if (cmdNumber === 82) {

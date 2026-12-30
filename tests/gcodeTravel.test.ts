@@ -54,6 +54,15 @@ describe('travel moves', () => {
 describe('travel arcs', () => {
   const chord = (tp: Toolpath, n: number) => Array.from(tp.travel.subarray(n * 6, n * 6 + 6));
 
+  it('draws R travel after a reset without moving the origin of relative words', () => {
+    const tp = parseGcode(lines('G1 X10 E1', 'G92 X0', 'G91', 'G2 X4 R2', 'G90', 'G1 X5 E2'));
+    expect(tp.travelMoves).toBe(42);
+    expect(travelOf(tp, 20).slice(3)).toEqual([12, 2, 0]);
+    expect(travelOf(tp, 41).slice(3)).toEqual([14, 0, 0]);
+    expect(new Set(tp.travelAt)).toEqual(new Set([1]));
+    expect(Array.from(tp.positions.slice(-6))).toEqual([14, 0, 0, 15, 0, 0]);
+  });
+
   it('tessellates a spiral Z-hop, circling and rising', () => {
     const tp = parseGcode(lines('M83', 'G1 X10 E1', 'G17', 'G3 Z1 I1 J0 P1', 'G1 X11 E1'));
     expect(tp.travelMoves).toBeGreaterThan(8);

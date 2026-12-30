@@ -156,7 +156,7 @@
     "src/review/timecode.ts": { "targets": ["review"], "minLineCoverage": 0 },
     "src/review/validate.ts": { "targets": ["messages"], "minLineCoverage": 36 },
     "src/videoProxy.ts": { "targets": ["video-probe"], "minLineCoverage": 26 },
-    "src/webview/gcode.ts": { "targets": ["3mf", "gcode"], "minLineCoverage": 81 },
+    "src/webview/gcode.ts": { "targets": ["3mf", "gcode"], "minLineCoverage": 82 },
     "src/webview/gifInfo.ts": { "targets": ["gif"], "minLineCoverage": 63 },
     "src/webview/glb.ts": { "targets": ["glb"], "minLineCoverage": 74 },
     "src/webview/imageInfo.ts": { "targets": ["image"], "minLineCoverage": 70 },

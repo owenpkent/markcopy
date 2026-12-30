@@ -215,6 +215,10 @@ A **playback bar** sits above the layer bar for any G-code: a **Play** button (a
 
 ### Plain G-code files
 
+The viewer uses millimetres. It follows `G20` (inches) and `G21` (millimetres) and keeps the nozzle in place when `G92` resets a coordinate. For example, after `G0 X10` and `G92 X0`, an absolute move to `X5` ends at 15 mm. Words in parentheses are comments.
+
+For `G2` and `G3` in the XY plane, give the centre as offsets `I` and `J` or use `R` for the radius. A negative radius takes the long way around. Use centre offsets for a full circle. If the radius cannot reach the endpoint, the preview shows a straight line.
+
 A `.gcode` or `.gco` file (either letter case) opens in the same viewer, by default, and is drawn exactly as a sliced print is: the extrusion moves as lines colored by feature, a layer bar with **This layer only**, and the overlay (`G-code`, the layer and move counts, the extents, grid and bed). There is no mesh, so the Parts panel, Section, Wireframe and Compare with do not apply. The right-click menu has **Open as Text** to read the file in the text editor instead (**Reopen Editor With...** reaches it too). `.g` files are not claimed.
 
 Only text G-code opens. A file with a NUL byte in its first 64 KiB, and Prusa's binary G-code (`.bgcode`, which starts with `GCDE` whatever its extension), are refused with a message; the 256 MiB size cap applies. A file with no extrusion moves says so instead of drawing nothing, and the right-click menu still offers **Open as Text**. Cura 5 writes its machine settings across several `;SETTING_3` lines; they are joined before the bed size is read.

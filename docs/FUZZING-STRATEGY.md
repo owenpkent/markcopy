@@ -570,6 +570,11 @@ Measured, 135 parsers and 9 non-parsers; 17,212 of 22,447 lines (76.7%) overall:
 | `src/review/`                        | 5       | 40.2%         | `markdown.ts` 6.7           | 0 to 53  |
 | `src/` and `src/webview/` standalone | 22      | 67.8%         | `webview/videoInfo.ts` 11.8 | 6 to 86  |
 
+The G-code entry was measured again on Windows with Node 22 after adding
+`inch-arcs.gcode` for units, position resets, parenthesis comments and radius arcs.
+The `gcode` fixtures alone covered 469 of 537 mapped lines in `src/webview/gcode.ts`
+(87.3%). The minimum is 82%. The `3mf` target also reaches this reader.
+
 The weak spots are the review sidecar (`session.ts`, `markdown.ts`, `timecode.ts`: the
 `review` target reaches the YAML parser but little of what reads its output),
 `docx/read/extras.ts`, `webview/parts.ts`, `videoProxy.ts` and `webview/videoInfo.ts`.
