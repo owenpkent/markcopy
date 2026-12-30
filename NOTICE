@@ -1,0 +1,18 @@
+MarkCopy
+Copyright 2026 Owen P Kent
+
+Licensed under the Apache License, Version 2.0. See the LICENSE file.
+Releases up to and including 2.0.1 were published under the MIT License.
+
+This product includes third-party software under other licenses. This
+file names two components and is not a list of every bundled dependency:
+
+- fzstd 0.1.1 (https://github.com/101arrowz/fzstd), MIT License,
+  Copyright (c) 2020 Arjun Barrett. A modified copy is in
+  src/pkg/fzstd.ts, which carries the full license text.
+
+- occt-import-js (https://github.com/kovacsv/occt-import-js), LGPL-2.1,
+  which is Open CASCADE Technology (LGPL-2.1 with the OCCT exception)
+  compiled to WebAssembly. The engine ships as the separate file
+  media/occt-import-js.wasm.gz, with its license texts beside it in
+  media/license.occt-import-js.txt and media/license.occt.txt.

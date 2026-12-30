@@ -4,6 +4,8 @@ Thanks for helping improve MarkCopy. This guide covers the local setup, the buil
 
 Repository guidance for coding agents is in [AGENTS.md](../AGENTS.md).
 
+MarkCopy is licensed under [Apache-2.0](../LICENSE). Contributions are licensed under Apache-2.0 by default, subject to its section 5: you can state other terms when you submit, and a separate agreement with the maintainer still applies.
+
 ## Prerequisites
 
 - Node.js 22 or newer (matches the version CI builds and tests on, and the floor for the `vsce` and `ovsx` packaging tools).

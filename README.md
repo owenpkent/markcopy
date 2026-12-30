@@ -3,7 +3,7 @@
 [![VS Code Marketplace](https://vsmarketplacebadges.dev/version-short/OwenPKent.markcopy.svg?label=VS%20Code%20Marketplace&color=007ACC)](https://marketplace.visualstudio.com/items?itemName=OwenPKent.markcopy)
 [![Open VSX](https://img.shields.io/open-vsx/v/OwenPKent/markcopy?label=Open%20VSX&color=a60ee5)](https://open-vsx.org/extension/OwenPKent/markcopy)
 [![CI](https://github.com/owenpkent/markcopy/actions/workflows/ci.yml/badge.svg)](https://github.com/owenpkent/markcopy/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 **Open any file in VS Code as the real thing.**
 
@@ -73,6 +73,6 @@ The preview follows your VS Code theme with GitHub-light and GitHub-dark palette
 
 ## License
 
-[MIT](LICENSE)
+[Apache-2.0](LICENSE); see also [NOTICE](NOTICE). Releases up to and including 2.0.1 were published under the MIT license and stay available under it.
 
 The 3D preview reads STEP files with [occt-import-js](https://github.com/kovacsv/occt-import-js) (LGPL-2.1), which is Open CASCADE Technology (LGPL-2.1 with the OCCT exception) compiled to WebAssembly. The WebAssembly engine ships unmodified (gzipped) as the separate file `media/occt-import-js.wasm.gz` with its license texts (`media/license.occt-import-js.txt`, `media/license.occt.txt`) beside it, so it can be replaced with a rebuilt copy. Its JavaScript glue is bundled into `media/stl.js` with one change, made at build time by [scripts/occt-no-eval.js](scripts/occt-no-eval.js): two embind helpers that build functions from strings are replaced with equivalent closures, so the viewer's Content Security Policy needs no `'unsafe-eval'`.

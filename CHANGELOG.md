@@ -9,6 +9,10 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - PlantUML support.
 - An email-safe export profile (table-based layout, fully inlined).
 
+### Changed
+
+- **MarkCopy is now licensed under Apache-2.0.** Releases up to and including 2.0.1 were published under the MIT license and stay available under it; later releases carry the Apache License 2.0, which adds an explicit patent grant. The new `NOTICE` file carries the copyright line and the attributions for two third-party components, fzstd and occt-import-js. It is not an inventory of every bundled dependency: the package does not yet ship the notices of the others, which #415 tracks.
+
 ### Maintenance
 
 - Development dependency advisories: the root overrides now require tar 8.2.3 and minimatch 11.0.31. tar 8.2.3 is past a high-severity advisory about `ReadEntry.arrayBuffer()` disclosing other process memory ([GHSA-q6pp-gp3x-fc7h](https://github.com/advisories/GHSA-q6pp-gp3x-fc7h)) and one about a symlink that points outside the extraction directory ([GHSA-4fq2-59rh-c7cw](https://github.com/advisories/GHSA-4fq2-59rh-c7cw)); minimatch 11.0.31 is past a denial of service through superlinear compile time ([GHSA-p9q2-3w37-w9wr](https://github.com/advisories/GHSA-p9q2-3w37-w9wr)). Both are development tools only: tar comes with the fuzzing toolchain, minimatch with the linter, the test runners and `vsce`, and neither is in the published extension. `vsce ls` packages the same file list as before, and `npm audit` reports no vulnerabilities.

@@ -54,4 +54,4 @@ coverage/**
 # git worktree left under .claude/worktrees/ is a full checkout with its own
 # node_modules: the first 0.15.0 package came out at 69,611 files and 250 MB.
 .claude/**
-# Keep: dist/**, media/**, README.md, LICENSE, package.json
+# Keep: dist/**, media/**, README.md, LICENSE, NOTICE, package.json
