@@ -9,6 +9,10 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - PlantUML support.
 - An email-safe export profile (table-based layout, fully inlined).
 
+### Maintenance
+
+- Development dependency advisories: the root override for `glob` now requires 15.0.5 (it installs 15.0.20), which clears three moderate advisories about `ignore` patterns that glob 14 dropped or built wrongly ([GHSA-ph72-6qx5-m2gq](https://github.com/advisories/GHSA-ph72-6qx5-m2gq), fixed only in 15, [GHSA-hp5p-9wvv-f553](https://github.com/advisories/GHSA-hp5p-9wvv-f553) and [GHSA-c2rc-mfgr-7g6v](https://github.com/advisories/GHSA-c2rc-mfgr-7g6v)). glob is used only by the integration test tooling and is not part of the published extension.
+
 ## [2.0.2] - 2026-12-30
 
 ### Changed

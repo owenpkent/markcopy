@@ -1306,7 +1306,7 @@
     },
     "@azure/msal-node": "^7.1.2",
     "minimatch": "^11.0.31",
-    "glob": "^14.0.7",
+    "glob": "^15.0.5",
     "tar": "^8.2.3"
   },
   "devDependencies": {
