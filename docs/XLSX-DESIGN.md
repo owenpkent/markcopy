@@ -260,7 +260,8 @@ Land first, with `npm test`, the integration suite, and a manual F5 pass on `sam
 Two follow-ups from this list have since shipped: the table copy group has a `Markdown` entry
 (`copyTableMarkdown` in `src/webview/main.ts`), and `tableToDelimited` handles `colspan` and
 `rowspan` (`expandSpans` in `src/webview/table.ts`), so a merge no longer shears the columns to
-its right in copied CSV.
+its right in copied CSV, up to a span of 1,000 cells (`MAX_SPAN`): a longer merge still shifts the
+values after it.
 
 ## What v1 deliberately skips
 

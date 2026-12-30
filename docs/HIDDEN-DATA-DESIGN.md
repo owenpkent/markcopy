@@ -58,7 +58,7 @@ finding is a fact with an offset and a length.
 **In the worker.** A new `kind: 'hidden'` on `FileInfoRequest` in
 [src/fileInfoTask.ts](../src/fileInfoTask.ts), dispatched by `runFileInfoTask` and run by
 `runInWorker()` in [src/isolate.ts](../src/isolate.ts) under the same 256 MB heap and time
-limits, 15 s plus 1 s for every 8 MiB the digest hashes (entry point [src/fileInfoWorker.ts](../src/fileInfoWorker.ts), which must keep
+limits, 15 s plus 1 s for every started 8 MiB of the file's size (entry point [src/fileInfoWorker.ts](../src/fileInfoWorker.ts), which must keep
 `vscode` out of its imports). Reasons: the files are exactly the hostile kind the worker
 exists for; the walks read most of the file, which the host should not do; and a bug in a
 walker then ends a thread, not the extension host. The host would be simpler for a 20-byte
@@ -97,7 +97,7 @@ export interface FileInfoRequest {
 ```
 
 The digest (SHA-256, streamed, up to 256 MB) stays: it identifies the file the report is
-about. It shares the worker timer (15 s, plus 1 s for every 8 MiB hashed), so the walk has its own 10 s soft deadline (see
+about. It shares the worker timer (15 s, plus 1 s for every started 8 MiB of the file's size, hashed or not), so the walk has its own 10 s soft deadline (see
 [Limits](#limits-and-budgets)).
 
 ## Composition with PR #279 and the encryption branch
@@ -375,16 +375,16 @@ Encryption labels (`feat/encryption-labels`) stay on the package page.
 
 ## Limits and budgets
 
-| Limit                         | Value                                                                                                                                                                       | Why                                                                                             |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| File size                     | 64 MB when the host reads it whole (remote files). Local: ranged reads, any size                                                                                            | Same as the file info pipeline                                                                  |
-| Read budget                   | 1,024 pages of 64 KiB (64 MiB) through `RangeReader`, 4 MiB per read                                                                                                        | Hidden-data walks read a linear pass; the package default (32 MiB) is too small for a 60 MB PNG |
-| Soft deadline                 | 10 s from the start of the walk; the report is returned with `stoppedEarly` set                                                                                             | Leaves 5 s for the digest and render before the worker timer (15 s plus the hashing allowance)  |
-| Chunk and segment caps        | PNG 100,000 chunks; JPEG 10,000 segments and 1,000 scans; GIF 100,000 blocks; zip `MAX_ZIP_ENTRIES` (100,000) and `MAX_DIRECTORY_BYTES` (12 MiB); PDF 64 `/Prev` hops       | A cap says "N more not listed" and never loops                                                  |
-| CRC and scans past the budget | PNG: chunks past the 64 MiB budget are listed without a CRC check and the page says so. JPEG: an entropy scan past the budget ends the walk with `stoppedEarly`             | An honest partial result, not a failure                                                         |
-| Strings                       | 256 bytes shown per region, 120 characters per comment or keyword, 20 attachment names, 200 findings                                                                        | Bounded page; `bound()` as in the package preview                                               |
-| Inflation                     | None. No `zTXt`, `iTXt`, PDF stream or zip entry is decompressed                                                                                                            | Removes the zip-bomb class                                                                      |
-| Truncated or malformed        | A walker never throws on file content: it returns what it read, a `stoppedEarly` reason and the offset. A format other than its extension says so and is read as what it is | Same contract as `readPackage`'s `ReadError` and per-table warnings                             |
+| Limit                         | Value                                                                                                                                                                       | Why                                                                                                        |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| File size                     | 64 MB when the host reads it whole (remote files). Local: ranged reads, any size                                                                                            | Same as the file info pipeline                                                                             |
+| Read budget                   | 1,024 pages of 64 KiB (64 MiB) through `RangeReader`, 4 MiB per read                                                                                                        | Hidden-data walks read a linear pass; the package default (32 MiB) is too small for a 60 MB PNG            |
+| Soft deadline                 | 10 s from the start of the walk; the report is returned with `stoppedEarly` set                                                                                             | Leaves 5 s for the digest and render before the worker timer (15 s plus the allowance for the file's size) |
+| Chunk and segment caps        | PNG 100,000 chunks; JPEG 10,000 segments and 1,000 scans; GIF 100,000 blocks; zip `MAX_ZIP_ENTRIES` (100,000) and `MAX_DIRECTORY_BYTES` (12 MiB); PDF 64 `/Prev` hops       | A cap says "N more not listed" and never loops                                                             |
+| CRC and scans past the budget | PNG: chunks past the 64 MiB budget are listed without a CRC check and the page says so. JPEG: an entropy scan past the budget ends the walk with `stoppedEarly`             | An honest partial result, not a failure                                                                    |
+| Strings                       | 256 bytes shown per region, 120 characters per comment or keyword, 20 attachment names, 200 findings                                                                        | Bounded page; `bound()` as in the package preview                                                          |
+| Inflation                     | None. No `zTXt`, `iTXt`, PDF stream or zip entry is decompressed                                                                                                            | Removes the zip-bomb class                                                                                 |
+| Truncated or malformed        | A walker never throws on file content: it returns what it read, a `stoppedEarly` reason and the offset. A format other than its extension says so and is read as what it is | Same contract as `readPackage`'s `ReadError` and per-table warnings                                        |
 
 ## Page layout
 
