@@ -53,13 +53,22 @@ override once those packages depend on a patched `minimatch` 11 themselves.
 
 The root `package.json` override for `glob` moves the 13 copies under
 `@vscode/test-cli` (its own, Mocha 12's, and `c8` through `test-exclude`)
-to 14 to fix
+to 15. glob 14 fixed
 [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4), an
-AbortSignal cancellation bypass. Its floor is 14.0.7, past
+AbortSignal cancellation bypass, and by 14.0.7
 [GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c) (`ignore`
-patterns without the brace expansion limit). glob 14 requires `minimatch` 11, which the override
-above already supplies. The integration suite still discovers and runs every test
-file through the CLI. Remove this override when `@vscode/test-cli` resolves a
+patterns without the brace expansion limit). The floor is 15.0.5, past
+[GHSA-ph72-6qx5-m2gq](https://github.com/advisories/GHSA-ph72-6qx5-m2gq) (with
+`includeChildMatches: false`, an `ignore` pattern built from an unescaped directory name),
+for which the advisory lists no patched 14 release. 15.0.5 is also outside the ranges of
+[GHSA-hp5p-9wvv-f553](https://github.com/advisories/GHSA-hp5p-9wvv-f553) and
+[GHSA-c2rc-mfgr-7g6v](https://github.com/advisories/GHSA-c2rc-mfgr-7g6v) (an absolute
+`ignore` pattern dropped for some `root` paths), which are fixed in 14.0.8 and 15.0.1, and in
+14.0.9 and 15.0.3. glob 15 requires
+`minimatch` 11.0.31, which the override above already supplies, and Node 20 or later. Mocha and
+`test-exclude` can still use `require('glob')`: Node gives them the ES module build where it can
+load one with `require`, and the CommonJS build otherwise. The integration
+suite still discovers and runs every test file through the CLI. Remove this override when `@vscode/test-cli` resolves a
 patched `glob` on its own.
 
 The root `package.json` override for `tar` moves the copy that `cmake-js` pulls in

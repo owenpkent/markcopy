@@ -2,7 +2,7 @@
   "name": "markcopy",
   "displayName": "MarkCopy: Rich Markdown, CSV, Excel, Word, PowerPoint, PDF, LaTeX, STL, Video, GIF & Image Preview",
   "description": "Open any file in VS Code as the real thing: Markdown, CSV, Excel, Word, PowerPoint, PDF, LaTeX, image, GIF, video, audio and 3D previews, plus read-only info pages for executables and installers that never run them. Edit in place, add review notes, and right-click copy as rich text, Markdown, CSV/TSV or PNG.",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "publisher": "OwenPKent",
   "license": "Apache-2.0",
   "author": "Owen P Kent",
@@ -1306,7 +1306,7 @@
     },
     "@azure/msal-node": "^7.1.2",
     "minimatch": "^11.0.31",
-    "glob": "^14.0.7",
+    "glob": "^15.0.5",
     "tar": "^8.2.3"
   },
   "devDependencies": {
