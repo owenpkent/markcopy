@@ -9,6 +9,8 @@ All notable changes to MarkCopy are documented here. The format follows [Keep a 
 - PlantUML support.
 - An email-safe export profile (table-based layout, fully inlined).
 
+## [2.0.2] - 2026-12-30
+
 ### Changed
 
 - **MarkCopy is now licensed under Apache-2.0.** Releases up to and including 2.0.1 were published under the MIT license and stay available under it; later releases carry the Apache License 2.0, which adds an explicit patent grant. The new `NOTICE` file carries the copyright line and the attributions for the two third-party components kept in MarkCopy's own source or shipped as separate files, fzstd and occt-import-js.
@@ -878,7 +880,8 @@ Initial release.
 - GitHub and VS Code style profiles (`markcopy.styleProfile`) and a scroll-sync toggle (`markcopy.syncScroll`).
 - Mermaid diagrams and highlight.js syntax highlighting.
 
-[Unreleased]: https://github.com/owenpkent/markcopy/compare/v2.0.1...HEAD
+[Unreleased]: https://github.com/owenpkent/markcopy/compare/v2.0.2...HEAD
+[2.0.2]: https://github.com/owenpkent/markcopy/compare/v2.0.1...v2.0.2
 [2.0.1]: https://github.com/owenpkent/markcopy/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/owenpkent/markcopy/compare/v1.10.2...v2.0.0
 [1.10.2]: https://github.com/owenpkent/markcopy/compare/v1.10.1...v1.10.2
