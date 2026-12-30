@@ -33,6 +33,25 @@ updates:
       # the tsconfig together, not an automated bump.
       - dependency-name: 'typescript'
         update-types: ['version-update:semver-major']
+      # Mermaid is a devDependency but is bundled into the webview, so a major
+      # changes what users see. Mermaid 13 removes `mermaid.mermaidAPI`, which
+      # src/webview/main.ts calls, so the bump fails type-checking. It also moves
+      # full HTML labels and the ELK layout into separate plugin packages and
+      # freezes the config after `initialize()`. Migrate in a deliberate PR with
+      # a manual pass over diagrams, not an automated bump.
+      - dependency-name: 'mermaid'
+        update-types: ['version-update:semver-major']
+      # html-to-image is bundled into the webview as well, and draws PNG copy and
+      # the diagram and math figures in Word export. In 2, an image that cannot be
+      # downloaded or decoded rejects the capture by default. The tests mock the
+      # library, so CI cannot see a regression: upgrade with a manual pass over
+      # both paths.
+      - dependency-name: 'html-to-image'
+        update-types: ['version-update:semver-major']
+      # @vscode/test-electron 4 requires Node 24.5 or later, and CI runs Node 22.
+      # Raise this when CI moves.
+      - dependency-name: '@vscode/test-electron'
+        update-types: ['version-update:semver-major']
     groups:
       dev-dependencies:
         dependency-type: development
