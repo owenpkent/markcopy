@@ -17,8 +17,19 @@ const path = require('path');
 const OUTPUT = 'THIRD-PARTY-NOTICES.txt';
 const LIST_DIR = path.join('out', 'third-party');
 
-// The license files a package ships at its top level, whatever it calls them.
-const LICENSE_FILE = /^(licen[sc]e|copying|notice|unlicense)([._-].*)?$/i;
+// A package's top-level files are read in two groups, and only text counts:
+// a name with no extension or one of these. `license-update.mjs` is a script.
+const TEXT_EXTENSION = /^(|\.txt|\.md|\.markdown|\.rst)$/i;
+
+// The license itself, whatever the package calls it (LICENSE, LICENSE-MIT.txt,
+// license.md, COPYING, UNLICENSE). Every package needs one of these, or a
+// supplied text, and it has to say something.
+const LICENSE_FILE = /^(licen[sc]e|copying|unlicense)([._-]|$)/i;
+
+// Notices that come with the license and do not replace it: a NOTICE file, a
+// list of third-party code the package contains (Mermaid's THIRD_PARTY_NOTICES
+// credits code it took from elsewhere), authors, patents. Copied when present.
+const EXTRA_FILE = /notice|third[-_ ]?party|^(copyright|authors|patents)([._-]|$)/i;
 
 // A few packages publish no license file. For each, a text kept in this folder
 // as <package name>.txt stands in (a scoped name's slash becomes two
@@ -41,7 +52,11 @@ function packageDirOf(input) {
   return parts.slice(0, end).join('/');
 }
 
-/** The package folders a metafile's bundles took files from, sorted. */
+/**
+ * The package folders a build read files from, sorted. That is esbuild's list
+ * of inputs, so it includes a package whose code tree shaking then removed: the
+ * list errs on the side of naming a package.
+ */
 function packageDirs(metafile) {
   const dirs = new Set();
   for (const input of Object.keys(metafile.inputs)) {
@@ -55,7 +70,7 @@ function packageDirs(metafile) {
   return [...dirs].sort();
 }
 
-/** Records which packages one build bundled, for the script run that follows. */
+/** Records which packages one build read, for the script run that follows. */
 function recordBundled(name, metafiles) {
   const dirs = new Set();
   for (const metafile of metafiles) {
@@ -67,12 +82,24 @@ function recordBundled(name, metafiles) {
   fs.writeFileSync(path.join(LIST_DIR, `${name}.json`), JSON.stringify([...dirs].sort(), null, 2));
 }
 
+/**
+ * The text files at a package's top level that are its license (`licenses`) or
+ * a notice that goes with it (`extras`), each list sorted by name.
+ */
 function licenseFiles(dir) {
-  return fs
-    .readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && LICENSE_FILE.test(entry.name))
-    .map((entry) => entry.name)
-    .sort();
+  const licenses = [];
+  const extras = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !TEXT_EXTENSION.test(path.extname(entry.name))) {
+      continue;
+    }
+    if (LICENSE_FILE.test(entry.name)) {
+      licenses.push(entry.name);
+    } else if (EXTRA_FILE.test(entry.name)) {
+      extras.push(entry.name);
+    }
+  }
+  return { licenses: licenses.sort(), extras: extras.sort() };
 }
 
 function repositoryOf(manifest) {
@@ -100,17 +127,26 @@ function suppliedText(suppliedDir, name) {
   if (!fs.existsSync(file)) {
     return [];
   }
-  return [{ file: 'supplied by MarkCopy', text: readText(file) }];
+  return [{ file: 'supplied by MarkCopy', text: readText(file) }].filter(hasText);
 }
 
 function readText(file) {
   return fs.readFileSync(file, 'utf8').replace(/\r\n?/g, '\n').trim();
 }
 
+function hasText(one) {
+  return one.text !== '';
+}
+
+function readAll(dir, names) {
+  return names.map((file) => ({ file, text: readText(path.join(dir, file)) })).filter(hasText);
+}
+
 /**
  * Reads each package folder (relative to `root`). Two folders holding the same
- * name and version are one entry. `missing` names the packages that have no
- * license file and no text in `suppliedDir` either.
+ * name and version are one entry. `missing` names the packages with no license
+ * text: no license file that says anything, and no text in `suppliedDir`
+ * either. A notice file alone does not count, and is kept in either case.
  */
 function collect(root, dirs, suppliedDir = SUPPLIED_DIR) {
   const byKey = new Map();
@@ -122,11 +158,12 @@ function collect(root, dirs, suppliedDir = SUPPLIED_DIR) {
     if (byKey.has(key)) {
       continue;
     }
-    let texts = licenseFiles(abs).map((file) => ({ file, text: readText(path.join(abs, file)) }));
-    if (texts.length === 0) {
-      texts = suppliedText(suppliedDir, manifest.name);
+    const found = licenseFiles(abs);
+    let licenses = readAll(abs, found.licenses);
+    if (licenses.length === 0) {
+      licenses = suppliedText(suppliedDir, manifest.name);
     }
-    if (texts.length === 0) {
+    if (licenses.length === 0) {
       missing.push(key);
     }
     byKey.set(key, {
@@ -134,7 +171,7 @@ function collect(root, dirs, suppliedDir = SUPPLIED_DIR) {
       version: manifest.version,
       license: licenseOf(manifest),
       source: repositoryOf(manifest),
-      texts,
+      texts: [...licenses, ...readAll(abs, found.extras)],
     });
   }
   const entries = [...byKey.values()].sort(
@@ -150,30 +187,49 @@ function render(entries) {
     'MarkCopy third-party notices',
     '============================',
     '',
-    "MarkCopy's bundles (dist/ and media/ in the packaged extension) contain code",
-    'from the packages below. Each entry gives the name, version and declared license',
-    'of a package, then the license files that package ships, unchanged. Where a',
-    'package ships none, a text supplied by MarkCopy stands in and says where it',
-    'came from.',
+    "MarkCopy's bundles (dist/ and media/ in the packaged extension) are built from",
+    'the packages below. Each entry gives the name, version and declared license of',
+    'a package, then the license and notice files that package ships, unchanged.',
+    'Where a package ships no license file, a text supplied by MarkCopy stands in',
+    'and says where it came from.',
     '',
     'This file is generated when MarkCopy is built, by scripts/third-party-notices.js,',
-    'from the list of files the bundler reports it put in the bundles. NOTICE, beside',
-    "this file, covers the third-party code kept in MarkCopy's own source.",
+    'from the list of files the bundler read. A package is listed when the bundler',
+    'read any file from it, so a few of these contribute no code to the bundles once',
+    'unused code has been removed. NOTICE, beside this file, covers the third-party',
+    "code kept in MarkCopy's own source.",
     '',
     `Packages: ${entries.length}`,
     '',
   ];
   for (const entry of entries) {
-    out.push(RULE, `${entry.name} ${entry.version}`, `License: ${entry.license}`);
-    if (entry.source) {
-      out.push(`Source: ${entry.source}`);
-    }
-    for (const { file, text } of entry.texts) {
-      out.push('', `[${file}]`, '', text);
-    }
-    out.push('');
+    out.push(RULE, renderEntry(entry), '');
   }
   return out.join('\n');
+}
+
+/** One package's section, as it stands in the file between two rules. */
+function renderEntry(entry) {
+  const out = [`${entry.name} ${entry.version}`, `License: ${entry.license}`];
+  if (entry.source) {
+    out.push(`Source: ${entry.source}`);
+  }
+  for (const { file, text } of entry.texts) {
+    out.push('', `[${file}]`, '', text);
+  }
+  return out.join('\n');
+}
+
+/**
+ * The entries whose section is not in `text` exactly as it would be written
+ * today, as `name@version`. A section is looked for between two rules, so one
+ * package's credit turning up in another's section does not stand in for it.
+ */
+function missingSections(text, entries) {
+  const sections = new Set(text.split(`\n${RULE}\n`).map((section) => section.trim()));
+  return entries
+    .filter((entry) => !sections.has(renderEntry(entry)))
+    .map((entry) => `${entry.name}@${entry.version}`);
 }
 
 function main() {
@@ -191,7 +247,7 @@ function main() {
   const { entries, missing } = collect(root, [...dirs].sort());
   if (missing.length > 0) {
     throw new Error(
-      `These bundled packages have no license file:\n  ${missing.join('\n  ')}\n` +
+      `These bundled packages have no license text:\n  ${missing.join('\n  ')}\n` +
         'Find the license each one is under and save it as scripts/third-party-licenses/<name>.txt.',
     );
   }
@@ -199,7 +255,16 @@ function main() {
   console.log(`[notices] ${OUTPUT}: ${entries.length} packages`);
 }
 
-module.exports = { collect, licenseFiles, packageDirOf, packageDirs, recordBundled, render };
+module.exports = {
+  collect,
+  licenseFiles,
+  missingSections,
+  packageDirOf,
+  packageDirs,
+  recordBundled,
+  render,
+  renderEntry,
+};
 
 if (require.main === module) {
   try {
