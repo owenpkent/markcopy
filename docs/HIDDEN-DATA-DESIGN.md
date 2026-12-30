@@ -57,8 +57,8 @@ finding is a fact with an offset and a length.
 
 **In the worker.** A new `kind: 'hidden'` on `FileInfoRequest` in
 [src/fileInfoTask.ts](../src/fileInfoTask.ts), dispatched by `runFileInfoTask` and run by
-`runInWorker()` in [src/isolate.ts](../src/isolate.ts) under the same 256 MB heap and 15 s
-limits (entry point [src/fileInfoWorker.ts](../src/fileInfoWorker.ts), which must keep
+`runInWorker()` in [src/isolate.ts](../src/isolate.ts) under the same 256 MB heap and time
+limits, 15 s plus 1 s for every started 8 MiB of the file's size (entry point [src/fileInfoWorker.ts](../src/fileInfoWorker.ts), which must keep
 `vscode` out of its imports). Reasons: the files are exactly the hostile kind the worker
 exists for; the walks read most of the file, which the host should not do; and a bug in a
 walker then ends a thread, not the extension host. The host would be simpler for a 20-byte
@@ -88,7 +88,7 @@ does. So:
 
 ```ts
 export interface FileInfoRequest {
-  kind: 'exe' | 'package' | 'hidden'; // 'hidden' is new
+  kind: 'exe' | 'package' | 'blend' | 'hidden'; // 'hidden' is new
   fileName: string;
   path?: string;
   bytes?: Uint8Array;
@@ -97,31 +97,31 @@ export interface FileInfoRequest {
 ```
 
 The digest (SHA-256, streamed, up to 256 MB) stays: it identifies the file the report is
-about. It shares the 15 s timer, so the walk has its own 10 s soft deadline (see
+about. It shares the worker timer (15 s, plus 1 s for every started 8 MiB of the file's size, hashed or not), so the walk has its own 10 s soft deadline (see
 [Limits](#limits-and-budgets)).
 
 ## Composition with PR #279 and the encryption branch
 
 PR #279's `src/binary/signatures.ts` has the structural tests the tail classifier needs:
-`findZipEnd`, `looksLikePe`, `hasPdfHeader`, and the package `PROBES` table. They take a
+`findZipEnd`, `looksLikePe` and `hasPdfHeader`; the package `PROBES` table is in
+`src/pkg/index.ts`. They take a
 `RangeReader` and look at the head and the last 64 KiB. For a tail at an arbitrary offset,
 the inspector adds one helper, `sliceSource(source, start, length)`, a `ByteSource` view
 that makes the tail look like a whole file, so the existing probes apply unchanged to
 `new RangeReader(sliceSource(...))`. No signature is copied. Two additions are expected in
-`signatures.ts` after #279 merges: a `sniffHead(head)` that returns a name for the leading
+`signatures.ts`: a `sniffHead(head)` that returns a name for the leading
 bytes (PK, MZ with PE check, `%PDF-`, PNG, GIF8, `FF D8 FF`, `ftyp` at +4, `7z`, `Rar!`,
 gzip, ELF), and `looksLikePng`/`looksLikeJpeg`.
 
 The division of labour with #279: it says a file is also a second format and reads it;
 the inspector says where the second structure sits, how long it is, and whether the host
 file declares it. The PE overlay note (`readAppended`) stays in the executable preview and
-is not repeated here. This feature depends on #279's merge. Until then nothing here may be
-imported from it.
+is not repeated here. #279 has merged, so this feature can import from it.
 
 From `feat/encryption-labels` the inspector reuses `openZip` and `ZipEntry` (entries,
 offsets, `MAX_ZIP_ENTRIES`, `MAX_DIRECTORY_BYTES`) and does not label encryption itself;
-the panel says "encryption: see the package page". If the branch changes `ZipEntry` to
-omit the local header offset, the zip walker adds it in `src/hidden/zip.ts`.
+the panel says "encryption: see the package page". `ZipEntry` carries `localHeaderOffset`,
+which the zip walker needs.
 
 ## Output model
 
@@ -375,16 +375,16 @@ Encryption labels (`feat/encryption-labels`) stay on the package page.
 
 ## Limits and budgets
 
-| Limit                         | Value                                                                                                                                                                       | Why                                                                                             |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| File size                     | 64 MB when the host reads it whole (remote files). Local: ranged reads, any size                                                                                            | Same as the file info pipeline                                                                  |
-| Read budget                   | 1,024 pages of 64 KiB (64 MiB) through `RangeReader`, 4 MiB per read                                                                                                        | Hidden-data walks read a linear pass; the package default (32 MiB) is too small for a 60 MB PNG |
-| Soft deadline                 | 10 s from the start of the walk; the report is returned with `stoppedEarly` set                                                                                             | Leaves 5 s for the digest and render before the 15 s worker timer                               |
-| Chunk and segment caps        | PNG 100,000 chunks; JPEG 10,000 segments and 1,000 scans; GIF 100,000 blocks; zip `MAX_ZIP_ENTRIES` (100,000) and `MAX_DIRECTORY_BYTES` (12 MiB); PDF 64 `/Prev` hops       | A cap says "N more not listed" and never loops                                                  |
-| CRC and scans past the budget | PNG: chunks past the 64 MiB budget are listed without a CRC check and the page says so. JPEG: an entropy scan past the budget ends the walk with `stoppedEarly`             | An honest partial result, not a failure                                                         |
-| Strings                       | 256 bytes shown per region, 120 characters per comment or keyword, 20 attachment names, 200 findings                                                                        | Bounded page; `bound()` as in the package preview                                               |
-| Inflation                     | None. No `zTXt`, `iTXt`, PDF stream or zip entry is decompressed                                                                                                            | Removes the zip-bomb class                                                                      |
-| Truncated or malformed        | A walker never throws on file content: it returns what it read, a `stoppedEarly` reason and the offset. A format other than its extension says so and is read as what it is | Same contract as `readPackage`'s `ReadError` and per-table warnings                             |
+| Limit                         | Value                                                                                                                                                                       | Why                                                                                                        |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| File size                     | 64 MB when the host reads it whole (remote files). Local: ranged reads, any size                                                                                            | Same as the file info pipeline                                                                             |
+| Read budget                   | 1,024 pages of 64 KiB (64 MiB) through `RangeReader`, 4 MiB per read                                                                                                        | Hidden-data walks read a linear pass; the package default (32 MiB) is too small for a 60 MB PNG            |
+| Soft deadline                 | 10 s from the start of the walk; the report is returned with `stoppedEarly` set                                                                                             | Leaves 5 s for the digest and render before the worker timer (15 s plus the allowance for the file's size) |
+| Chunk and segment caps        | PNG 100,000 chunks; JPEG 10,000 segments and 1,000 scans; GIF 100,000 blocks; zip `MAX_ZIP_ENTRIES` (100,000) and `MAX_DIRECTORY_BYTES` (12 MiB); PDF 64 `/Prev` hops       | A cap says "N more not listed" and never loops                                                             |
+| CRC and scans past the budget | PNG: chunks past the 64 MiB budget are listed without a CRC check and the page says so. JPEG: an entropy scan past the budget ends the walk with `stoppedEarly`             | An honest partial result, not a failure                                                                    |
+| Strings                       | 256 bytes shown per region, 120 characters per comment or keyword, 20 attachment names, 200 findings                                                                        | Bounded page; `bound()` as in the package preview                                                          |
+| Inflation                     | None. No `zTXt`, `iTXt`, PDF stream or zip entry is decompressed                                                                                                            | Removes the zip-bomb class                                                                                 |
+| Truncated or malformed        | A walker never throws on file content: it returns what it read, a `stoppedEarly` reason and the offset. A format other than its extension says so and is read as what it is | Same contract as `readPackage`'s `ReadError` and per-table warnings                                        |
 
 ## Page layout
 
@@ -435,7 +435,7 @@ request, and a finding becomes the fix plus a unit test plus a seed.
   JavaScript action (no executable-action claim, no notable finding).
 - **Jazzer targets** in `fuzz/targets/`: `hidden-png`, `hidden-jpeg`, `hidden-gif`,
   `hidden-svg`, `hidden-pdf`, `hidden-zip`, and a catch-all `hidden` for routing. Seeds from
-  `scripts/make-fuzz-seeds.ts`; dictionaries `fuzz/dict/hidden.dict` (chunk names, markers,
+  `scripts/make-fuzz-seeds.js`; dictionaries `fuzz/dict/hidden.dict` (chunk names, markers,
   `PK\5\6`, `%%EOF`, `/JS`, `#4A`, `caBX`, `SEFT`, `APK Sig Block 42`).
 - **Oracles**, per input: the documented error class or a report; time (deadline holds);
   heap plus array buffers; `findings.length <= 200`; every `region` inside `[0, size)`;
@@ -485,12 +485,12 @@ files trigger it and every triggering file is explained by a documented cause. S
 
 ## Phasing
 
-| Phase | Ships                                                                                                                                                                        | Depends on                                                                                                      |
-| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| 0     | `sliceSource`, `sniffHead`, `Finding` model, `hidden` request kind, panel and command, SECURITY.md section, COPY-MATRIX unaffected (nothing is copied), ARCHITECTURE section | PR #279 merged                                                                                                  |
-| 1     | PNG, JPEG (including XMP Container and MPF declaration), zip checks; fixtures, fuzz targets, first measurements                                                              | Phase 0; `feat/encryption-labels` merged (for `openZip` entries) or the zip walker takes its own directory read |
-| 2     | GIF and SVG                                                                                                                                                                  | Phase 1                                                                                                         |
-| 3     | PDF: tail, revisions, signed-range fact, keyword inventory                                                                                                                   | Phase 1 and a PDF fixture builder                                                                               |
+| Phase | Ships                                                                                                                                                                        | Depends on                                                        |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| 0     | `sliceSource`, `sniffHead`, `Finding` model, `hidden` request kind, panel and command, SECURITY.md section, COPY-MATRIX unaffected (nothing is copied), ARCHITECTURE section | PR #279 (merged)                                                  |
+| 1     | PNG, JPEG (including XMP Container and MPF declaration), zip checks; fixtures, fuzz targets, first measurements                                                              | Phase 0; `feat/encryption-labels` (merged, for `openZip` entries) |
+| 2     | GIF and SVG                                                                                                                                                                  | Phase 1                                                           |
+| 3     | PDF: tail, revisions, signed-range fact, keyword inventory                                                                                                                   | Phase 1 and a PDF fixture builder                                 |
 
 Each phase ships with its fixture tests, fuzz target, seeds, user guide page under
 `docs/guide/`, a changelog entry and its measured false-positive table. Nothing later is
@@ -524,8 +524,7 @@ names alone stay info (recommended; matches how such files are triaged).
 B. Info only, so the severity never reads as a verdict.
 
 **Q6. Should this wait for PR #279 and the encryption branch to merge?**
-A. Yes, build Phase 0 on top of both (recommended).
-B. Build now with a local `sniffHead`, then reconcile.
+Settled: both have merged, so Phase 0 builds on top of them.
 
 ## Corrections to the research notes
 

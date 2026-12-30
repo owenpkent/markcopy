@@ -43,7 +43,7 @@ Copy as:
 
 A selection also adds a **Search Google for "..."** row (the first 30 characters of the selection are shown), which opens the search in your browser and writes nothing to the clipboard.
 
-This takes over from "Copy Table" / "Copy Block" below whenever there's an active selection. If the selection sits inside a table, the **Copy as** submenu splits into headed sections, one for the selection and one for the table it's in (for example `SELECTION > Markdown` and `TABLE > Rich Text, Markdown, CSV, TSV, PNG`), so every format for both contexts stays reachable.
+This takes over from "Copy Table" / "Copy Block" below whenever there's an active selection. If the selection sits inside a table, the **Copy as** submenu splits into headed sections, one for the selection, one for the table it's in and, when the clicked cell has text, one for the cell (for example `SELECTION > Markdown`, `TABLE > Rich Text, Markdown, CSV, TSV, PNG` and `CELL > Cell Text`), so every format for both contexts stays reachable.
 
 ### Code block
 
@@ -74,7 +74,7 @@ This applies to the CSV/TSV/`.tab` grid too: a previewed `.csv`, `.tsv`, or `.ta
 
 A single cell is reachable too. **Copy as** carries a `CELL` section holding **Cell Text**, the clicked cell's own text; and when that text contains an email address or a URL, the menu leads with **Copy Email Address** / **Copy Link** for it instead of **Copy Table**. Nothing linkifies a grid, so an address in a `.csv` or a spreadsheet is plain characters with no link to right-click, and this is the only route to it that isn't a careful drag across part of a cell. An ordinary cell leaves **Copy Table** at the top where it has always been.
 
-A grid you have resized also gets one non-copy row, **Reset Column Widths**, which restores the automatic column sizing.
+An editable CSV or TSV grid also has **Insert** and **Delete** submenus for rows and columns, which copy nothing. A grid you have resized gets one more non-copy row, **Reset Column Widths**, which restores the automatic column sizing.
 
 While a CSV cell is open for editing, the copy rows are replaced by ones that act on the text being typed: **Copy Selection** (when part of the value is selected), **Copy Cell** (the whole value, dropped when the selection already is the whole value), **Paste**, and **Select All**, with **Cut** above them when something is selected. An empty editor offers only **Paste**.
 
@@ -192,7 +192,8 @@ When the file holds invisible Unicode characters that nothing legitimate explain
 - **Rich text is inline-styled.** Styles are baked into `style` attributes so formatting survives Gmail and Outlook, which discard `<style>` blocks and external CSS.
 - **CSV and TSV both offered.** TSV pastes as individual cells in Excel and Google Sheets most reliably (nothing to confuse it, since cell text rarely contains tabs). CSV is there for importers and tools that expect commas; it follows RFC 4180, quoting any field that contains a comma, quote, or newline.
 - **PNG copy needs clipboard image support.** It uses the async Clipboard API with a `ClipboardItem`. If the host blocks image writes you get a toast saying so, never a silent failure.
-- **Selection vs block Markdown.** "Copy Selection > Markdown" converts exactly the selected HTML back to Markdown (Turndown), so partial paragraphs and multi-block selections come through faithfully, though delimiters may be normalized (for example `*` for emphasis). An empty table in the selection (`<table></table>`) is left out, and the rest of the selection still copies. "Copy Block > Markdown" instead returns the verbatim source of the whole block.
+- **Selection vs block Markdown.** "Copy Selection > Markdown" converts exactly the selected HTML back to Markdown (Turndown), so partial paragraphs and multi-block selections come through faithfully, though delimiters may be normalized (for example `*` for emphasis). An empty table in the selection (`<table></table>`) is left out, and the rest of the selection still copies. "Copy Block > Markdown" instead returns the verbatim source of the whole block. A slide has no source, so there the slide is converted as it is on screen, and a slide with nothing on it says "Nothing to copy".
+- **The newest copy wins, among the copies the page makes.** In the Markdown, CSV, spreadsheet, Word, PowerPoint and file information previews, a copy from the right-click menu or the keyboard that is still waiting (on a large picture, say) when a newer one of those starts gives way to it and says nothing, up to the moment its own clipboard write begins. A copy that fails says "Copy failed". Copies the host writes are outside this: **Copy without hidden characters** on the hidden-character notice and **Copy as Markdown** in the comments panel go to the clipboard directly, so an older copy that finishes after one of them can still replace it.
 - **Everything else (Preferences, Theme, sync scroll, and so on) lives under the "Preferences" submenu**, not in this matrix; see the [user guide](guide/settings.md#settings-without-leaving-the-preview) and [Architecture](ARCHITECTURE.md#context-menu) for those.
 
 ## Spreadsheet sheets (.xlsx / .xlsm)
@@ -375,21 +376,21 @@ Notes:
 
 The image viewer's menu is about getting the picture, or a reference to it, somewhere else.
 
-| Action                                   | Clipboard flavor                  | Pastes cleanly into                                     |
-| ---------------------------------------- | --------------------------------- | ------------------------------------------------------- |
-| **Copy Image as PNG**                    | `image/png`                       | Word, Outlook, Gmail, Google Docs, Slack, image editors |
-| **Save as PNG…**                         | (writes a file)                   | Anywhere, via a save dialog                             |
-| **Copy as > File Name**                  | `text/plain`                      | Anywhere                                                |
-| **Copy as > Full Path**                  | `text/plain`                      | A terminal, a script, another editor                    |
-| **Copy as > Markdown Image**             | `text/plain`                      | A Markdown file in the same workspace                   |
-| **Copy as > HTML Image**                 | `text/plain`                      | An HTML file, an HTML email source                      |
-| **Copy as > Data URI**                   | `text/plain`                      | CSS, HTML, or Markdown that must carry the picture      |
-| **Copy SVG Source** (SVG only)           | `text/plain`                      | A text editor, a code file, an issue                    |
-| **Copy notes as Markdown** (notes panel) | `text/plain` (also writes a file) | A chat, an issue, an editor, an agent in the folder     |
+| Action                             | Clipboard flavor                  | Pastes cleanly into                                     |
+| ---------------------------------- | --------------------------------- | ------------------------------------------------------- |
+| **Copy Image as PNG**              | `image/png`                       | Word, Outlook, Gmail, Google Docs, Slack, image editors |
+| **Save as PNG…**                   | (writes a file)                   | Anywhere, via a save dialog                             |
+| **Copy as > File Name**            | `text/plain`                      | Anywhere                                                |
+| **Copy as > Full Path**            | `text/plain`                      | A terminal, a script, another editor                    |
+| **Copy as > Markdown Image**       | `text/plain`                      | A Markdown file in the same workspace                   |
+| **Copy as > HTML Image**           | `text/plain`                      | An HTML file, an HTML email source                      |
+| **Copy as > Data URI**             | `text/plain`                      | CSS, HTML, or Markdown that must carry the picture      |
+| **Copy SVG Source** (SVG only)     | `text/plain`                      | A text editor, a code file, an issue                    |
+| **Copy as Markdown** (notes panel) | `text/plain` (also writes a file) | A chat, an issue, an editor, an agent in the folder     |
 
 Notes:
 
-- **Copy notes as Markdown is plain text only**, written by the host like the video's, and only in Image Notes (a button on the notes panel, not a right-click row, disabled while there is no `<name>.review.yaml`). It saves the same text as `<name>.review.md` beside the image (`photo.png.review.md`) without a dialog, shows "Copied 3 notes, saved photo.png.review.md", and the file is rewritten after every note edit. A notes file that is invalid, another version or a video's is refused with an error and nothing is written. The format is the okstudio-video-kit's `export_markdown` for an image: a `# Review notes: photo.png` heading, an `image, status none` line, then a heading per note with where it is (`## n1  area 10%, 21%, 30% x 40%  note`, `pin 42% from left, 30% from top`, or `whole image`) and its text.
+- **Copy as Markdown is plain text only**, written by the host like the video's, and only in Image Notes (a button on the notes panel, not a right-click row, disabled while there is no `<name>.review.yaml`). It saves the same text as `<name>.review.md` beside the image (`photo.png.review.md`) without a dialog, shows "Copied 3 notes, saved photo.png.review.md", and the file is rewritten after every note edit. A notes file that is invalid, another version or a video's is refused with an error and nothing is written. The format is the okstudio-video-kit's `export_markdown` for an image: a `# Review notes: photo.png` heading, an `image, status none` line, then a heading per note with where it is (`## n1  area 10%, 21%, 30% x 40%  note`, `pin 42% from left, 30% from top`, or `whole image`) and its text.
 - **The picture is copied at its own size**, not the size it is zoomed to, from any source format: the viewer draws it onto a canvas and exports a PNG. For a raster the size is the decoded one, so an EXIF-rotated JPEG copies as portrait, matching how it is shown; the header size is used only before the picture has loaded.
 - **An SVG has no pixel size**, so **Copy as > SVG Scale** sets one: 1x, 2x (the default), or 4x of its size. That size is the browser-resolved one when the root has a `width` or `height` (any CSS length), else the `viewBox`, else the decoded size. An SVG with `<foreignObject>` still exports, because it is loaded from a `data:` URL rather than a Blob URL. The choice lasts for the session and a side is capped at 16384 px. **Copy SVG Source** is unaffected by it: it is the file's text, uninterpreted, in the encoding the file uses (UTF-8, or UTF-16 LE or BE) and decoded to plain text.
 - **Markdown Image** is `![name](path)`, where `name` is the file name without its extension and `path` is relative to the workspace folder containing the file, with forward slashes and spaces and reserved characters (including `&`) percent-encoded. Outside a workspace the path is the bare file name. **HTML Image** is `<img src alt width height>` with the same path and the picture's dimensions when known (the decoded size once loaded); it omits `width` and `height` when the file failed to decode.

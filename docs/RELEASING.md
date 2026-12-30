@@ -399,7 +399,7 @@ The first 0.15.0 package came out at 69,611 files and 250.51 MB instead of 185 f
 
 ```bash
 git worktree list                                  # only the main checkout
-unzip -l markcopy-<version>.vsix | tail -1         # about 185 files
+unzip -l markcopy-<version>.vsix | tail -1         # about 198 files
 ```
 
 ### A stale `node_modules` fails `npm run vsix`

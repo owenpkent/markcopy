@@ -45,11 +45,11 @@ npm run format:check  # prettier --check . (what CI runs)
 
 A separate nightly workflow fuzzes the file parsers, link handling, sanitized Markdown output and the webview message parsers (`npm run fuzz -- <target> [seconds]`; the nightly list is the matrix in `.github/workflows/fuzz.yml`, and the targets are described in [TESTING](../docs/TESTING.md#fuzzing)).
 
-CI runs two jobs on every push and PR: a build job (`lint`, `format:check`, type-check, unit tests, build, package) and an integration-test job (VS Code under xvfb). Run `npm run format` before committing so `format:check` stays green. A separate CodeQL workflow analyses the sources with the `security-extended` suite on main, pull requests and weekly; its findings appear under the repository's Security tab.
+CI runs two jobs on every pull request and every push to `main`: a build job (`lint`, `format:check`, type-check, unit tests, build, package) and an integration-test job (VS Code under xvfb). Run `npm run format` before committing so `format:check` stays green. A separate CodeQL workflow analyses the sources with the `security-extended` suite on main, pull requests and weekly; its findings appear under the repository's Security tab.
 
 Optional local secret scanning (matches folio): `pip install pre-commit && pre-commit install` wires gitleaks and Action SHA-pinning into your git hooks (see `.pre-commit-config.yaml`).
 
-`npm run screenshot` regenerates the README and user guide images into `docs/media/` (the context menu, the rendered Markdown/math/diagram shot, the green terminal palette, the CSV grid in light and dark, and the PDF viewer) by rendering the real preview bundles with `media/preview.css` in headless Chrome or Edge (see `scripts/make-screenshot.js`). Because it drives the real bundles, it doubles as a way to eyeball a layout change that unit tests cannot see.
+`npm run screenshot` regenerates the README and user guide images into `docs/media/` (the context menu, the rendered Markdown/math/diagram shot, the green terminal palette, the CSV grid in light and dark, the Word preview, Edit mode in light and dark, and the PDF viewer) by rendering the real preview bundles with `media/preview.css` in headless Chrome or Edge (see `scripts/make-screenshot.js`). Because it drives the real bundles, it doubles as a way to eyeball a layout change that unit tests cannot see.
 
 ## Tests
 
@@ -96,7 +96,7 @@ CI runs them on every pull request. A local run opens a second VS Code window fo
 
 ### Manual testing
 
-The manual test plan is [docs/TESTING.md](../docs/TESTING.md): checklists for the Markdown preview, the CSV/TSV grid, the spreadsheet preview, the executable info preview, the package info preview, the PDF viewer, the STL viewer, the video player, the GIF viewer, the image viewer, the LaTeX preview, and the paste targets outside VS Code. It is the pre-release gate (see [RELEASING.md](../docs/RELEASING.md)). Rows marked ☑ there are covered by one of the automated layers above and want a glance rather than a careful pass; what is left is the part that needs a real browser or a real eye. Its fixtures are `sample.md`, `sample.csv`, `sample.xlsx`, `sample.docx`, `sample.pptx`, `sample.tex`, `sample.stl`, and `sample.mov` (all committed), plus `sample.pdf` from `node scripts/make-sample-pdf.js` (gitignored).
+The manual test plan is [docs/TESTING.md](../docs/TESTING.md): checklists for the Markdown preview, the CSV/TSV grid, the spreadsheet preview, the Word and PowerPoint previews, the executable info preview, the package info preview, the Blender file preview, the PDF viewer, the STL viewer, the audio player, the video player, video review, the GIF viewer, the image viewer, the LaTeX preview, and the paste targets outside VS Code. It is the pre-release gate (see [RELEASING.md](../docs/RELEASING.md)). Rows marked ☑ there are covered by one of the automated layers above and want a glance rather than a careful pass; what is left is the part that needs a real browser or a real eye. Its fixtures are `sample.md`, `sample.csv`, `sample.xlsx`, `sample.docx`, `sample.pptx`, `sample.tex`, `sample.stl`, and `sample.mov` (all committed), plus `sample.pdf` from `node scripts/make-sample-pdf.js` (gitignored).
 
 ## Debug
 
@@ -159,7 +159,7 @@ To debug the webview itself, open **Developer: Open Webview Developer Tools** fr
 | `media/preview.css`                                               | Style profiles (light/dark palette), PDF layout, menu, toast.                                                                                                            |
 | `scripts/make-screenshot.js`                                      | Regenerates the README screenshots (`npm run screenshot`).                                                                                                               |
 | `scripts/make-sample-pdf.js`                                      | Generates `sample.pdf`, the manual-test fixture (docs/TESTING.md).                                                                                                       |
-| `docs/`                                                           | Architecture and copy-matrix reference.                                                                                                                                  |
+| `docs/`                                                           | User guide, architecture, testing, releasing and design notes (see docs/README.md).                                                                                      |
 | `esbuild.js`, `esbuild.web.js`                                    | The bundlers.                                                                                                                                                            |
 
 ## Coding conventions

@@ -29,7 +29,7 @@ See [RELEASING.md](../RELEASING.md) for how releases are cut and published.
 
 To grab everything at once, run **MarkCopy: Copy Whole Document as Rich Text**, or **MarkCopy: Save as PDF** to export the whole preview to a PDF file.
 
-Local images in the document render automatically, and the right-click menu's **Preferences** submenu (or the gear icon in the preview's title bar) lets you change theme, sync scroll, math, and auto-preview without leaving the preview.
+Local images in the document render automatically, and the right-click menu's **Preferences** submenu lets you change theme, sync scroll, math, and auto-preview without leaving the preview. The gear icon in the preview's title bar opens MarkCopy's settings in the Settings editor.
 
 ## Show Preview and Show Source
 

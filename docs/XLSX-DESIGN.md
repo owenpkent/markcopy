@@ -256,10 +256,12 @@ Land first, with `npm test`, the integration suite, and a manual F5 pass on `sam
   exactly as the PDF viewer does today.
 - `styles.xml` fidelity: fonts, solid fills, borders, theme and tint colors, as deduplicated CSS
   classes.
-- A `Markdown` entry in the table CopyGroup (`main.ts:515-525`), which fills the ecosystem gap
-  nobody occupies and improves Markdown tables too.
-- `colspan`/`rowspan` handling in `tableToDelimited` (`table.ts:14-23` has none, so a merge shears
-  every column to its right in copied CSV).
+
+Two follow-ups from this list have since shipped: the table copy group has a `Markdown` entry
+(`copyTableMarkdown` in `src/webview/main.ts`), and `tableToDelimited` handles `colspan` and
+`rowspan` (`expandSpans` in `src/webview/table.ts`), so a merge no longer shears the columns to
+its right in copied CSV, up to a span of 1,000 cells (`MAX_SPAN`): a longer merge still shifts the
+values after it.
 
 ## What v1 deliberately skips
 
